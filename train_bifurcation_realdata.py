@@ -10,9 +10,10 @@ from torchdiffeq import odeint
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 from sklearn.cluster import KMeans
+from tslearn.clustering import TimeSeriesKMeans
 import gseapy as gp
 
-EPOCHS = 1000
+EPOCHS = 30
 
 # ==========================================
 # 1. Dataset & Preprocessing
@@ -166,7 +167,7 @@ class LatentODE(nn.Module):
 # ==========================================
 def train_brain_ode():
     # 設定
-    enable_kinetic_loss = False
+    enable_kinetic_loss = True
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Using device: {device}")
     
@@ -417,8 +418,9 @@ def train_brain_ode():
     gene_trajectories = traj_mean.T 
     
     # K-Means クラスタリング (例: 6クラスタ)
-    n_clusters = 6
-    kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+    n_clusters = 12
+    # kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+    kmeans = TimeSeriesKMeans(n_clusters=n_clusters, metric="euclidean", random_state=42)
     labels = kmeans.fit_predict(gene_trajectories)
     
     # クラスタごとの平均軌跡をプロット
@@ -426,8 +428,9 @@ def train_brain_ode():
     for i in range(n_clusters):
         cluster_genes = gene_trajectories[labels == i]
         cluster_mean = cluster_genes.mean(axis=0).ravel()
-        
-        plt.subplot(2, 3, i+1)
+        n_cols = 4
+        n_rows = (n_clusters + n_cols - 1) // n_cols
+        plt.subplot(n_rows, n_cols, i+1)
         plt.plot(t_span_real.ravel(), cluster_mean, linewidth=3, label='Cluster Mean')
         # いくつかの個別の遺伝子も薄く表示
         for j in range(min(10, len(cluster_genes))):
@@ -445,28 +448,30 @@ def train_brain_ode():
     
     # GO Enrichment Analysis (Cluster 0 を例に)
     # インターネット接続が必要
-    try:
-        print("Performing GO Enrichment for Cluster 0...")
-        cluster0_indices = np.where(labels == 0)
-        cluster0_gene_names = dataset.gene_names[cluster0_indices].tolist()
+    for n_cluster in range(n_clusters):
+        print(f"Performing GO Enrichment for Cluster {n_cluster}...")
+        cluster_indices = np.where(labels == n_cluster)
+        cluster_gene_names = dataset.gene_names[cluster_indices].tolist()
         
-        enr = gp.enrichr(gene_list=cluster0_gene_names,
-                         gene_sets='GO_Biological_Process_2021',
-                         organism='Human', 
-                         outdir=None)
+        enr = gp.enrichr(gene_list=cluster_gene_names,
+                        gene_sets='GO_Biological_Process_2021',
+                        organism='Human', 
+                        cutoff=0.1,
+                        outdir=None)
         
         # 上位パスウェイを表示
         print(enr.results.head(30))
         
         # ドットプロットの保存
         from gseapy import dotplot
-        dotplot(enr.results, title='GO Enrichment (Cluster 0)', cmap='viridis', top_term=10)
-        c0_go_enrichment_fig_name = f"cluster0_go_enrichment_epochs{EPOCHS}{suffix_kinetic}.png"
-        plt.savefig(c0_go_enrichment_fig_name, bbox_inches="tight")
-        print(f"Saved '{c0_go_enrichment_fig_name}'")
-        
-    except Exception as e:
-        print(f"GO Analysis failed (possibly no internet or empty cluster): {e}")
+        top_term = 20
+        try:
+            dotplot(enr.results, title=f'GO Enrichment (Cluster {n_cluster})', cmap='viridis', top_term=top_term)
+            cluster_go_enrichment_fig_name = f"cluster{n_cluster}_go_enrichment_epochs{EPOCHS}{suffix_kinetic}_top{top_term}.png"
+            plt.savefig(cluster_go_enrichment_fig_name, bbox_inches="tight")
+            print(f"Saved '{cluster_go_enrichment_fig_name}'")
+        except Exception as e:
+            print(f"GO Analysis failed (possibly no internet or empty cluster): {e}")
 
 if __name__ == "__main__":
     train_brain_ode()
