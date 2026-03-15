@@ -79,88 +79,189 @@ def load_brainspan(data_dir):
 
     return adata
 
-def load_gtex(gtex_expr_path, metadata_path):
+# def load_gtex(gtex_expr_path, metadata_path):
+#     print("Loading GTEx data...")
+    
+#     # --- 1. 発現データの読み込み ---
+#     # 最初の2行（ヘッダー情報）をスキップ
+#     # index_col=1 ('Description' = Gene Symbol) をインデックスに使用
+#     df = pd.read_csv(gtex_expr_path, sep="\t", skiprows=2, index_col=1)
+#     df = df.drop(columns=["Name"]) # Ensembl ID列を削除
+    
+#     # 転置 (行:サンプル, 列:遺伝子)
+#     expr = df.T
+    
+#     # --- 2. メタデータの読み込みと加工 ---
+#     print(f"Loading metadata from {metadata_path}...")
+#     try:
+#         meta_df = pd.read_csv(metadata_path, sep="\t")
+#     except FileNotFoundError:
+#         print(f"Error: Metadata file not found at {metadata_path}")
+#         return None
+
+#     # Subject ID (GTEX-XXXX) をインデックスにする
+#     meta_df = meta_df.set_index("SUBJID")
+
+#     # 年齢の範囲文字列（'20-29'）を数値（中央値）に変換する関数
+#     def parse_age_range(age_str):
+#         try:
+#             # '20-29' -> [1, 2] -> 平均 24.5
+#             start, end = map(int, age_str.split('-'))
+#             return (start + end) / 2.0
+#         except:
+#             return np.nan 
+
+#     # 'AGE'列を数値化して新しい列を作成
+#     meta_df["age_numerical"] = meta_df["AGE"].apply(parse_age_range)
+    
+#     # --- 3. 発現データとメタデータの紐付け ---
+#     # 発現データのSample ID (GTEX-1117F-0003...) から Subject ID (GTEX-1117F) を抽出
+#     sample_ids = expr.index
+#     # ハイフンで分割して最初の2要素を結合 (例: GTEX-1117F)
+#     subject_ids_from_samples = ["-".join(x.split("-")[:2]) for x in sample_ids]
+    
+#     # AnnData用のobs（細胞/サンプル属性）を作成
+#     obs = pd.DataFrame(index=sample_ids)
+#     obs["dataset"] = "GTEx"
+#     obs["subject_id"] = subject_ids_from_samples
+    
+#     # Subject IDをキーにして、年齢をマッピング
+#     # mapにはDataFrameではなく、特定のSeries (列) を渡す必要があります
+#     obs["age_numerical"] = obs["subject_id"].map(meta_df["age_numerical"])
+    
+#     # 性別 (1=Male, 2=Female) もマッピング
+#     # map(meta_df) で性別の列を指定します
+#     # obs["sex"] = obs["subject_id"].map(meta_df["SEX"]).map({1: 'Male', 2: 'Female'})
+#     obs["sex"] = obs["subject_id"].map(meta_df["SEX"])
+
+#     # 年齢が欠損している場合の処理（平均値で埋める）
+#     if obs["age_numerical"].isna().any():
+#         n_missing = obs['age_numerical'].isna().sum()
+#         print(f"Warning: {n_missing} samples missing age. Filling with mean.")
+#         obs["age_numerical"] = obs["age_numerical"].fillna(obs["age_numerical"].mean())
+
+#     adata = sc.AnnData(X=expr.values, obs=obs, var=pd.DataFrame(index=expr.columns))
+    
+#     # 【重要】遺伝子名の重複を解消する
+#     adata.var_names_make_unique(join='-')
+#     adata.var_names_make_unique(join='-')
+
+#     return adata
+
+def load_gtex(gtex_expr_path, sample_meta_path, subject_meta_path):
+    """
+    GTExデータを読み込み、組織・年齢・性別を統合したAnnDataを作成する。
+    """
     print("Loading GTEx data...")
     
-    # --- 1. 発現データの読み込み ---
-    # 最初の2行（ヘッダー情報）をスキップ
-    # index_col=1 ('Description' = Gene Symbol) をインデックスに使用
+    # 1. 発現データの読み込み (GCT形式)
+    # index_col=1 ('Description' = Gene Symbol) を使用
     df = pd.read_csv(gtex_expr_path, sep="\t", skiprows=2, index_col=1)
-    df = df.drop(columns=["Name"]) # Ensembl ID列を削除
+    df = df.drop(columns=["Name"])  # Ensembl ID列を削除
+    expr = df.T  # 転置 (Samples x Genes)
     
-    # 転置 (行:サンプル, 列:遺伝子)
-    expr = df.T
+    # 2. メタデータの読み込み (Sample=組織情報, Subject=個人属性)
+    print("Loading metadata...")
+    # サンプル属性 (SAMPIDキー)
+    sample_meta = pd.read_csv(sample_meta_path, sep="\t", index_col="SAMPID")
+    # サブジェクト属性 (SUBJIDキー)
+    subject_meta = pd.read_csv(subject_meta_path, sep="\t", index_col="SUBJID")
+
+    # 3. obs（サンプル属性）の構築
+    sample_ids = expr.index
+    obs = pd.DataFrame(index=sample_ids)
     
-    # --- 2. メタデータの読み込みと加工 ---
-    print(f"Loading metadata from {metadata_path}...")
-    try:
-        meta_df = pd.read_csv(metadata_path, sep="\t")
-    except FileNotFoundError:
-        print(f"Error: Metadata file not found at {metadata_path}")
+    # サンプルIDからSubject IDを抽出 (例: GTEX-1117F)
+    obs["subject_id"] = ["-".join(x.split("-")[:2]) for x in sample_ids]
+    
+    # --- 組織情報のマッピング (SampleAttributesより) ---
+    # 発現データのIDがメタデータに存在する場合のみマッピング
+    obs["tissue"] = obs.index.map(sample_meta["SMTS"])
+    obs["tissue_detail"] = obs.index.map(sample_meta["SMTSD"])
+    
+    # --- 個人属性のマッピング (SubjectPhenotypesより) ---
+    obs["age_range"] = obs["subject_id"].map(subject_meta["AGE"])
+    obs["sex"] = obs["subject_id"].map(subject_meta["SEX"]).map({1: 'Male', 2: 'Female'})
+
+    # 年齢の数値化 (中央値)
+    def parse_age(age_str):
+        try:
+            start, end = map(int, str(age_str).split('-'))
+            return (start + end) / 2.0
+        except: return np.nan
+    obs["age_numerical"] = obs["age_range"].apply(parse_age)
+
+    # 4. AnnDataの作成 (ご指定の形式)
+    # Xには値を、obsには構築したメタデータを、varには遺伝子名をインデックスにしたDFを渡す
+    adata = sc.AnnData(
+        X=expr.values, 
+        obs=obs, 
+        var=pd.DataFrame(index=expr.columns)
+    )
+    
+    # 重複遺伝子名の処理
+    adata.var_names_make_unique(join='-')
+    adata.var_names_make_unique(join='-')
+
+    print(f"Loaded AnnData with {adata.n_obs} samples and {adata.n_vars} genes.")
+    return adata
+
+def filter_adata_by_tissue(adata, target_tissues, use_detail=False, copy=True):
+    """
+    AnnDataオブジェクトから特定の組織を抽出する
+    
+    Args:
+        adata (sc.AnnData): 全組織が含まれた AnnData
+        target_tissues (str or list): 抽出したい組織名（例: "Liver", ["Brain", "Heart"]）
+        use_detail (bool): Trueなら詳細部位(SMTSD)、Falseなら大分類(SMTS)で検索
+        copy (bool): Trueなら新しいオブジェクトとしてコピーを返す（推奨）
+        
+    Returns:
+        sc.AnnData: フィルタリング後の AnnData
+    """
+    # 検索対象のカラムを選択
+    obs_col = "tissue_detail" if use_detail else "tissue"
+    
+    if obs_col not in adata.obs.columns:
+        raise KeyError(f"adata.obs に '{obs_col}' 列が見つかりません。load_gtex で正しく付与されているか確認してください。")
+
+    # ターゲットをリスト形式に統一
+    if isinstance(target_tissues, str):
+        target_tissues = [target_tissues]
+
+    # フィルタリングの実行
+    # isin を使うことで、リストに含まれるいずれかの組織に一致する行を抽出
+    adata_sub = adata[adata.obs[obs_col].isin(target_tissues)]
+    
+    if adata_sub.n_obs == 0:
+        print(f"Warning: 指定された組織 '{target_tissues}' はデータ内に存在しません。")
+        print(f"利用可能な組織例: {adata.obs[obs_col].unique()[:5]}")
         return None
 
-    # Subject ID (GTEX-XXXX) をインデックスにする
-    meta_df = meta_df.set_index("SUBJID")
-
-    # 年齢の範囲文字列（'20-29'）を数値（中央値）に変換する関数
-    def parse_age_range(age_str):
-        try:
-            # '20-29' -> [1, 2] -> 平均 24.5
-            start, end = map(int, age_str.split('-'))
-            return (start + end) / 2.0
-        except:
-            return np.nan 
-
-    # 'AGE'列を数値化して新しい列を作成
-    meta_df["age_numerical"] = meta_df["AGE"].apply(parse_age_range)
-    
-    # --- 3. 発現データとメタデータの紐付け ---
-    # 発現データのSample ID (GTEX-1117F-0003...) から Subject ID (GTEX-1117F) を抽出
-    sample_ids = expr.index
-    # ハイフンで分割して最初の2要素を結合 (例: GTEX-1117F)
-    subject_ids_from_samples = ["-".join(x.split("-")[:2]) for x in sample_ids]
-    
-    # AnnData用のobs（細胞/サンプル属性）を作成
-    obs = pd.DataFrame(index=sample_ids)
-    obs["dataset"] = "GTEx"
-    obs["subject_id"] = subject_ids_from_samples
-    
-    # Subject IDをキーにして、年齢をマッピング
-    # mapにはDataFrameではなく、特定のSeries (列) を渡す必要があります
-    obs["age_numerical"] = obs["subject_id"].map(meta_df["age_numerical"])
-    
-    # 性別 (1=Male, 2=Female) もマッピング
-    # map(meta_df) で性別の列を指定します
-    # obs["sex"] = obs["subject_id"].map(meta_df["SEX"]).map({1: 'Male', 2: 'Female'})
-    obs["sex"] = obs["subject_id"].map(meta_df["SEX"])
-
-    # 年齢が欠損している場合の処理（平均値で埋める）
-    if obs["age_numerical"].isna().any():
-        n_missing = obs['age_numerical'].isna().sum()
-        print(f"Warning: {n_missing} samples missing age. Filling with mean.")
-        obs["age_numerical"] = obs["age_numerical"].fillna(obs["age_numerical"].mean())
-
-    adata = sc.AnnData(X=expr.values, obs=obs, var=pd.DataFrame(index=expr.columns))
-    
-    # 【重要】遺伝子名の重複を解消する
-    adata.var_names_make_unique(join='-')
-    adata.var_names_make_unique(join='-')
-
-    return adata
+    if copy:
+        adata_sub = adata_sub.copy()
+        
+    print(f"Filtered: {adata_sub.n_obs} samples remain ({', '.join(target_tissues)}).")
+    return adata_sub
 
 # --- メイン処理 ---
 
 # ファイルパスの設定（実際のファイル名に合わせてください）
+# wget https://storage.googleapis.com/adult-gtex/annotations/v8/metadata-files/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt
 GTEX_EXPR_FILE = "GTEx/data/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_tpm.gct.gz"
+GTEX_SAMPLE_META_FILE = "GTEx/data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt"
 GTEX_META_FILE = "GTEx/data/GTEx_Analysis_v8_Annotations_SubjectPhenotypesDS.txt"
 BRAINSPAN_DIR = "BrainSpan_Analysis/genes_matrix_csv"
 
 # 1. データの読み込み
 adata_bs = load_brainspan(BRAINSPAN_DIR)
-adata_gtex = load_gtex(GTEX_EXPR_FILE, GTEX_META_FILE)
+adata_gtex = load_gtex(GTEX_EXPR_FILE, GTEX_SAMPLE_META_FILE, GTEX_META_FILE)
 
-adata_bs.write("brain_aging_bs.h5ad")
-adata_gtex.write("brain_aging_gtex.h5ad")
+adata_bs.write("brainspan.h5ad")
+adata_gtex.write("gtex.h5ad")
+
+adata_gtex_brain = filter_adata_by_tissue(adata_gtex, target_tissues="Brain", use_detail=False)
+adata_gtex_brain.write("gtex_brain.h5ad")
 
 print("BrainSpan genes unique?", adata_bs.var_names.is_unique)
 print("GTEx genes unique?", adata_gtex.var_names.is_unique)
