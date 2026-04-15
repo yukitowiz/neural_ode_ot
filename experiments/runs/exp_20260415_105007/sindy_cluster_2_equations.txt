@@ -1,0 +1,5 @@
+(Gene_17)' = -0.577 Gene_17 + -0.264 Gene_60 +  0.311 REST +  0.523 Gene_56
+(Gene_60)' = -0.726 Gene_17 + -0.128 Gene_60 +  0.264 REST +  0.219 Gene_68 +  0.508 Gene_56
+(REST)' = -0.788 Gene_17 + -0.297 Gene_60 +  0.376 REST +  0.689 Gene_56
+(Gene_68)' = -0.691 Gene_17 + -0.352 Gene_60 +  0.466 REST + -0.058 Gene_68 +  0.620 Gene_56
+(Gene_56)' =  0.285 Gene_17 + -0.246 Gene_60 +  0.080 REST + -0.221 Gene_68

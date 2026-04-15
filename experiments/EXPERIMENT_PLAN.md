@@ -7,6 +7,8 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - SINDy の過学習抑制、Neural ODE / OT の manifold 保存性 (scTRAM) 改善を系統的に評価する。
 - 各実験を「差分で比較」できるようにし、再現性・追跡可能性を担保する運用ルールを定める。
 - 実験の仮説、観察、次の打ち手をこのノートに継続記録し、後から比較可能にする。
+- 現時点の有力候補は `SmoothedFiniteDifference + threshold=0.05 + degree=2`。
+- 次の比較対象は `FiniteDifference + threshold=0.05` と `degree=1` 版、さらに `alpha` の感度確認。
 
 ## 追加メモ: 今回の考察（2026-04-14）
 - `exp_20260414_231139` を baseline、`exp_20260414_231921` を `SmoothedFiniteDifference` 版として比較した。
@@ -17,6 +19,7 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - したがって次の優先課題は、微分法の比較だけでなく、threshold / alpha / degree の再調整と、forward simulation による安定性確認である。
 - まずは短期計画として `SmoothedFiniteDifference` 版で threshold スイープ、続いて degree=1 の比較を行う。
 - 必要に応じて、微分法そのものの診断（FiniteDifference と SmoothedFiniteDifference の dX/dt 分布比較）も行う。
+- `Spline` は今回の設定では SINDy がほぼ成立しなかったため、現時点では採用候補から外す。
 
 ## 追加メモ: threshold sweep の結果（2026-04-15）
 - `SmoothedFiniteDifference` を固定したうえで threshold をスイープした。
@@ -25,7 +28,8 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - `threshold=0.1` では `sindy_total_nonzero_terms=73` まで減るが、`R^2` が大きく落ちる。
 - `threshold=0.2` ではほぼ落としすぎで、一部クラスタの `R^2` が負になった。
 - したがって、次の基準候補は `SmoothedFiniteDifference + threshold=0.05` とする。
-- 今後はこの設定を起点に、`degree=1`、`FiniteDifference` / `Spline`、`alpha` の調整、forward stability の確認を進める。
+- `degree=1` は解釈性は高いが、説明力が下がるため補助候補として扱う。
+- 今後はこの設定を起点に、`FiniteDifference` との比較、`alpha` の調整、forward stability の確認を進める。
 
 目次
 1. 高レベル方針
@@ -164,11 +168,12 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
    - CNF / Neural SDE を使った分布再現性の検証（大きな改修）。
 
 ## 今回の結果を踏まえた直近の実験順
-- 1) `exp_002_sindy_smoothed_diff` を基準に threshold スイープを行う。
-- 2) threshold を大きくして、非ゼロ項数と最大係数が減るか確認する。
-- 3) `degree=1` の線形化実験を併走させ、二次項が過剰かどうかを判定する。
-- 4) 必要に応じて `alpha` を上げるか、微分法を `Spline` に切り替えて比較する。
-- 5) SINDy の安定性が改善したら、その後に NODE / OT 側の分布ロス導入へ進む。
+- 1) `exp_004_sindy_smoothed_thresh_0_05` を主基準として扱う。
+- 2) `exp_005_finite_thresh_0_05` と比較して、微分法の違いによる変化を確認する。
+- 3) `exp_007_degree1_smoothed_thresh_0_05` を補助候補として確認し、二次項の必要性を判断する。
+- 4) `alpha` を 0.01 / 0.05 / 0.1 で振り、係数安定性と項数の変化を確認する。
+- 5) forward stability を導入し、発散しないモデルのみを採用候補にする。
+- 6) SINDy の安定性が改善したら、その後に NODE / OT 側の分布ロス導入へ進む。
 
 ----------------------------------------------------------------
 7. 実行フロー（初回）

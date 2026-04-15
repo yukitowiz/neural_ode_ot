@@ -1,0 +1,19 @@
+{
+  "EMD": 0.5197935704750783,
+  "smoothness": 0.3986860513687134,
+  "scTRAM": 0.017674405127763748,
+  "sindy_total_nonzero_terms": 194,
+  "sindy_max_coeff_abs": 0.7641364336013794,
+  "sindy_cluster_0_r2": 0.989222773119083,
+  "sindy_cluster_0_nonzero": 64,
+  "sindy_cluster_0_max_coeff": 0.6062001585960388,
+  "sindy_cluster_1_r2": 0.9705502327375214,
+  "sindy_cluster_1_nonzero": 42,
+  "sindy_cluster_1_max_coeff": 0.4367874264717102,
+  "sindy_cluster_2_r2": 0.9744572910627888,
+  "sindy_cluster_2_nonzero": 55,
+  "sindy_cluster_2_max_coeff": 0.7641364336013794,
+  "sindy_cluster_5_r2": 0.8887004321196894,
+  "sindy_cluster_5_nonzero": 33,
+  "sindy_cluster_5_max_coeff": 0.28142842650413513
+}

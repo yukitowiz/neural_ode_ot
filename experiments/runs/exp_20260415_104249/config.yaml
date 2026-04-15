@@ -1,0 +1,31 @@
+data:
+  gtex_all_h5ad: ./data/gtex.h5ad
+  gtex_brain_h5ad: ./data/gtex_brain.h5ad
+  use_demo: true
+name: exp_005_finite_thresh_0_05
+node:
+  cov_loss_weight: 0.0
+  use_covariance_loss: false
+notes: FiniteDifference + threshold=0.05 as the current balanced SINDy baseline.
+ot:
+  sinkhorn_eps: 0.1
+  unbalanced: false
+outputs:
+  keep_code_snapshot: true
+  save_equations: true
+  save_metrics: true
+  save_plots: true
+seed: 42
+sindy:
+  alpha: 0.05
+  degree: 2
+  differentiation: FiniteDifference
+  feature_standardize: true
+  optimizer: STLSQ
+  threshold: 0.05
+training:
+  autoencoder_finetune_epochs: 30
+  autoencoder_pretrain_epochs: 30
+  mc_dropout_samples: 30
+  node_training_steps: 150
+  t_continuous_steps: 100

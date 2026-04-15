@@ -1,0 +1,8 @@
+Cluster 0 Fit Failed: module 'pysindy' has no attribute 'Spline'
+
+Cluster 1 Fit Failed: module 'pysindy' has no attribute 'Spline'
+
+Cluster 2 Fit Failed: module 'pysindy' has no attribute 'Spline'
+
+Cluster 5 Fit Failed: module 'pysindy' has no attribute 'Spline'
+
