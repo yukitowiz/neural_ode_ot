@@ -100,24 +100,9 @@ def load_or_make_mock(n_samples=2000, n_genes=200, seed=42):
         adata_all = ad.read_h5ad(GTEX_ALL_H5AD)
         adata_brain = ad.read_h5ad(GTEX_BRAIN_H5AD)
     else:
-        log("H5ADファイルが見つかりません。モックデータを生成します...")
-        lam = np.random.gamma(shape=2.0, scale=2.0, size=(n_samples, n_genes))
-        X = np.random.poisson(lam=lam).astype(np.float32)
-        tissues_tuple = ('Brain', 'Liver', 'Heart', 'Skin', 'Muscle')
-        obs = pd.DataFrame({
-            'age_numerical': np.random.uniform(0, 80, n_samples),
-            'tissue': np.random.choice(tissues_tuple, n_samples)
-        })
-        var_df = pd.DataFrame(index=[f"Gene_{i}" for i in range(n_genes)])
-        # いくつか既知マーカー名を埋める（存在しない場合は無視される）
-        mock_markers = list(("BDNF", "CAMK2A", "DCX", "GFAP", "AIF1", "REST", "APE1"))
-        for i, m in enumerate(mock_markers):
-            if i < n_genes:
-                var_df.rename(index={f"Gene_{i}": m}, inplace=True)
-        adata_all = ad.AnnData(X=X, obs=obs, var=var_df)
-        sc.pp.normalize_total(adata_all, target_sum=1e4)
-        sc.pp.log1p(adata_all)
-        adata_brain = adata_all[adata_all.obs['tissue'] == 'Brain'].copy()
+        raise FileNotFoundError(
+            f"Required H5AD files not found: {GTEX_ALL_H5AD}, {GTEX_BRAIN_H5AD}"
+        )
     return adata_all, adata_brain
 
 adata_all, adata_brain = load_or_make_mock()

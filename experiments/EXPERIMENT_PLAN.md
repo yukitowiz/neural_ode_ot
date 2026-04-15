@@ -3,6 +3,42 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 作成日: 2026-04-14
 最終更新: 2026-04-15
 
+## Figure 情報の整理
+### 保存先
+- すべての図は各 run ディレクトリ内の `plots/` に保存する。
+- 例: `experiments/runs/exp_YYYYMMDD_HHMMSS/plots/`
+
+### 主要 figure とファイル名
+| 分類 | ファイル名 | 内容 | 主に見るべき点 |
+|---|---|---|---|
+| UMAP | `kinematic_umap_clusters.png` | 速度・加速度を含む遺伝子動態の UMAP | cluster 分離、marker の位置 |
+| 代表軌道 | `cluster_{c}_top_trajectories.png` | 各クラスタの代表遺伝子軌道 | 時系列の形、代表性 |
+| 不確実性 | `uncertainty_bands_top_genes.png` | top genes の平均軌道と不確実性帯 | ばらつき、潰れ具合 |
+| 類似遺伝子 | `similar_genes_correlation_heatmap.png` | 代表遺伝子同士の相関ヒートマップ | 類似軌道、モジュール性 |
+| marker 要約 | `marker_cluster_summary.png` | marker と cluster の対応表 | 既知 marker の整合性 |
+| SDE 診断 | `sde_uncertainty_diagnostics.png` | SDE の drift / diffusion に由来する揺らぎ | diffusion の強さ、分布幅 |
+
+### figure の読み方
+- UMAP は「遺伝子の動態がどのクラスタに分かれたか」を見る入口。
+- 代表軌道は「そのクラスタの動きが biologically らしいか」を確認する図。
+- 不確実性帯は「NODE / SDE がどれくらい多様性を保持しているか」を見る図。
+- 類似遺伝子ヒートマップは「代表遺伝子の周辺に似た動きをする遺伝子が集まっているか」を確認する図。
+- marker 要約は「既知 marker が想定クラスタに落ちているか」を一目で確認する図。
+- SDE 診断は「drift と diffusion の寄与の違い」を見るための図。
+
+### 出力確認の最低チェック
+- `plots/` が生成されているか
+- `kinematic_umap_clusters.png` が出ているか
+- `marker_cluster_summary.png` で既知 marker の対応が見えるか
+- `uncertainty_bands_top_genes.png` で帯が極端に潰れていないか
+- SDE 実験では `sde_uncertainty_diagnostics.png` が出ているか
+
+## 追加メモ: Trapping SINDy の優先度引き上げ
+- 優先度中の `unbalanced OT` の前に、SINDy 側の安定性をさらに強める `Trapping SINDy` を先に検討する。
+- 現時点では `FiniteDifference + degree=1 + threshold=0.05` が forward stable だが、より強い理論的安定性を目指すため、Lyapunov 型の拘束や発散抑制ペナルティを追加する。
+- 次の段階では、`Trapping SINDy` を短期〜中期の境目に置き、`forward stability` より厳しい採用条件として扱う。
+- 現状、Trapping SINDy の実装フックは追加済みで、次は trapping penalty の重みと degree 1 / 2 の比較を回す段階である。
+
 ## 追加メモ: Trapping SINDy の優先度引き上げ
 - 優先度中の `unbalanced OT` の前に、SINDy 側の安定性をさらに強める `Trapping SINDy` を先に検討する。
 - 現時点では `FiniteDifference + degree=1 + threshold=0.05` が forward stable だが、より強い理論的安定性を目指すため、Lyapunov 型の拘束や発散抑制ペナルティを追加する。
@@ -25,20 +61,22 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 | 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
 | 未検討項目 | `unbalanced OT`, `Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
 
-## まとめ用の実験表
-| 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
-|---|---|---|---|---|
-| SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
-| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity` | covariance loss 0.1 が第一候補 |
-| OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
-| 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
-| 未検討項目 | `unbalanced OT`, `MMD / Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
 
 ## まとめ用の実験表
 | 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
 |---|---|---|---|---|
 | SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
-| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity` | covariance loss 0.1 が第一候補 |
+| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5`, `exp_021_node_swd_0_1`, `exp_022_node_swd_0_5`, `exp_029_node_sde_0_1`, `exp_030_node_sde_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity`, `sctram_sequential_emd`, `sde_diffusion_mean`, `sde_diffusion_std` | covariance loss 0.1 が第一候補 |
+| OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
+| 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
+| 未検討項目 | `unbalanced OT`, `MMD / Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
+
+
+## まとめ用の実験表
+| 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
+|---|---|---|---|---|
+| SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
+| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5`, `exp_021_node_swd_0_1`, `exp_022_node_swd_0_5`, `exp_029_node_sde_0_1`, `exp_030_node_sde_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity`, `sctram_sequential_emd`, `sde_diffusion_mean`, `sde_diffusion_std` | covariance loss 0.1 が第一候補 |
 | OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
 | 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
 | 未検討項目 | `unbalanced OT`, `MMD / Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
@@ -97,6 +135,46 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
   - 理由: 中間的な平滑化でバランスがよい
 - OT 保守候補: `exp_018_ot_eps_0_5`
   - 理由: 過平滑化寄りだが比較用として保持
+
+## 追加メモ: NODE / OT の結果（2026-04-15）
+- NODE に covariance loss を入れた `exp_015_node_covloss_0_1` と `exp_016_node_covloss_0_5` は、SINDy 側の項数を大きく減らし、EMD も baseline より改善した。
+- `cov_loss_weight=0.1` は `EMD=0.4676`, `scTRAM=0.0239`, `sindy_total_nonzero_terms=58` でバランスが良い。
+- `cov_loss_weight=0.5` は `EMD=0.4658` とやや良い一方、`scTRAM=0.0212` と少し下がるため、やや強めの正則化として扱う。
+- OT の `sinkhorn_eps=0.05` は中間的で、`sinkhorn_eps=0.5` は過平滑化寄りになり `scTRAM` が悪化した。
+- したがって NODE 側は `cov_loss_weight=0.1` を第一候補、OT 側は `sinkhorn_eps=0.05` 近辺を比較候補として扱う。
+
+## 追加メモ: MMD / SWD / SDE / Unbalanced OT / Trapping の結果（2026-04-15）
+- `MMD` は `exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` で比較済みで、`exp_019` の方が `EMD` と `scTRAM` のバランスがよかった。
+- `Sliced-Wasserstein` は `exp_023_node_swd_0_1` と `exp_024_node_swd_0_5` で比較済みで、`0.1` は連続性寄り、`0.5` は EMD 寄りの傾向だった。
+- `unbalanced OT` は `exp_025_unbalanced_ot_eps_0_05` と `exp_026_unbalanced_ot_eps_0_05_regm_2` を比較済みで、`reg_m=1.0` が第一候補になった。
+- `Trapping SINDy` は `exp_027_trapping_sindy_degree1` と `exp_028_trapping_sindy_degree2` を比較済みで、degree=1 は安定、degree=2 は forward stability を満たせなかった。
+- `SDE` は `exp_029_node_sde` と `exp_030_node_sde_strong` を比較済みで、`sde_diffusion_mean` / `sde_diffusion_std` を使って drift / diffusion の寄与が確認できた。
+
+## SDE の推奨条件
+- `exp_029_node_sde`
+  - 理由: diffusion の寄与がやや強く、stochasticity を見たいときの基準候補
+  - 指標: `sde_diffusion_mean=0.0361`, `sde_diffusion_std=0.0880`
+- `exp_030_node_sde_strong`
+  - 理由: diffusion をより抑えた比較候補
+  - 指標: `sde_diffusion_mean=0.0320`, `sde_diffusion_std=0.0265`
+- SDE の主な評価軸:
+  - `EMD`
+  - `scTRAM`
+  - `sctram_local_continuity`
+  - `sctram_sequential_emd`
+  - `sde_diffusion_mean`
+  - `sde_diffusion_std`
+- drift / diffusion の見方:
+  - drift は平均軌道の追従性
+  - diffusion は分散や不確実性の表現
+  - `sde_diffusion_std` が大きいほど stochasticity が強い傾向
+
+## まだ残っている未検討項目
+- `SDE / generative model` の本格化
+- `DFM`
+- `Trapping SINDy` のさらなる微調整
+- `Sliced-Wasserstein` の weight 微調整
+- `unbalanced OT` の細かな感度確認
 
 ## 現在の到達点
 - 短期 1〜2 はほぼ完了し、短期 3「モデル選択基準導入」も forward stability を含めて完了した。

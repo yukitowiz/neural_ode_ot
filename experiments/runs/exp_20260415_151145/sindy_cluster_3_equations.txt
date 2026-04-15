@@ -1,5 +1,0 @@
-(Gene_52)' = -0.166 Gene_52 + -0.143 Gene_43 +  0.198 Gene_89 +  0.211 CAMK2A + -0.156 Gene_20
-(Gene_43)' = -0.132 Gene_52 + -0.450 Gene_43 +  0.577 Gene_89
-(Gene_89)' = -0.093 Gene_52 + -0.296 Gene_43 +  0.438 Gene_89 + -0.106 Gene_20
-(CAMK2A)' = -0.212 Gene_52 + -0.151 Gene_43 +  0.361 Gene_89 +  0.148 CAMK2A + -0.209 Gene_20
-(Gene_20)' = -0.299 Gene_52 + -0.484 Gene_43 +  0.548 Gene_89 +  0.297 CAMK2A + -0.055 Gene_20

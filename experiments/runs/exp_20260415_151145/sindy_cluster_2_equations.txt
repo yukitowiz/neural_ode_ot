@@ -1,5 +1,0 @@
-(REST)' = -0.202 REST +  0.109 Gene_53 +  0.133 Gene_72
-(Gene_40)' = -0.213 REST +  0.314 Gene_53 + -0.206 Gene_9 +  0.206 Gene_72
-(Gene_53)' = -0.111 Gene_40 +  0.135 Gene_53 + -0.080 Gene_9
-(Gene_9)' = -0.270 REST +  0.105 Gene_53 +  0.175 Gene_72
-(Gene_72)' =  0.323 REST + -0.169 Gene_40 +  0.101 Gene_53 + -0.104 Gene_9 + -0.203 Gene_72

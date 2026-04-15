@@ -1,5 +1,0 @@
-(Gene_21)' = -0.293 Gene_21 REST +  0.084 Gene_45 Gene_40 + -0.201 Gene_40^2 +  0.218 Gene_40 REST +  0.242 REST^2
-(Gene_94)' = -0.062 1 +  0.235 Gene_21 Gene_40 + -0.168 Gene_94^2 + -0.107 Gene_40^2 + -0.188 Gene_40 REST +  0.271 REST^2
-(Gene_45)' = -0.010 Gene_21 +  0.949 Gene_94 + -0.261 Gene_45 +  0.145 Gene_40 + -0.974 REST + -0.033 Gene_21^2 +  1.908 Gene_21 Gene_94 +  0.348 Gene_21 Gene_45 + -0.560 Gene_21 Gene_40 + -2.320 Gene_21 REST + -1.260 Gene_94^2 + -0.545 Gene_94 Gene_45 +  1.083 Gene_94 Gene_40 + -0.092 Gene_94 REST +  0.040 Gene_45 Gene_40 +  0.414 Gene_45 REST + -0.403 Gene_40^2 +  0.145 Gene_40 REST +  1.366 REST^2
-(Gene_40)' = -0.061 Gene_40 +  0.134 REST + -0.108 Gene_21 Gene_94 + -0.096 Gene_21 Gene_45 + -0.092 Gene_21 Gene_40 +  0.179 Gene_94 Gene_45 +  0.126 Gene_45 Gene_40 + -0.178 Gene_45 REST +  0.185 REST^2
-(REST)' = -0.110 1 +  0.163 Gene_21 Gene_40 + -0.093 Gene_94^2 + -0.214 Gene_40 REST +  0.207 REST^2

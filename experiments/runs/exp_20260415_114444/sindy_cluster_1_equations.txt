@@ -1,5 +1,0 @@
-(Gene_74)' = -0.104 1 +  0.099 Gene_23 + -0.160 Gene_63 + -0.106 Gene_35 +  0.103 Gene_74^2 +  0.063 Gene_23^2 + -0.115 Gene_23 Gene_18
-(Gene_23)' = -0.117 1 + -0.092 Gene_18 + -0.100 Gene_35 +  0.117 Gene_74 Gene_23 +  0.135 Gene_23^2 + -0.167 Gene_23 Gene_18 + -0.141 Gene_23 Gene_63 +  0.075 Gene_18^2
-(Gene_18)' = -0.225 1 + -0.125 Gene_63 + -0.150 Gene_35 +  0.173 Gene_74^2 + -0.128 Gene_74 Gene_18 +  0.245 Gene_74 Gene_63 +  0.141 Gene_23^2 + -0.153 Gene_23 Gene_18 + -0.085 Gene_23 Gene_63 +  0.109 Gene_18^2 + -0.014 Gene_63^2 + -0.198 Gene_63 Gene_35
-(Gene_63)' =  0.148 Gene_18 + -0.057 Gene_63 +  0.098 Gene_23 Gene_63 + -0.188 Gene_63 Gene_35
-(Gene_35)' = -0.085 1 +  0.090 Gene_23 + -0.077 Gene_18 + -0.036 Gene_35 +  0.615 Gene_74^2 + -0.031 Gene_74 Gene_23 + -0.493 Gene_74 Gene_18 + -0.650 Gene_74 Gene_63 +  0.122 Gene_23^2 + -0.104 Gene_23 Gene_18 +  0.069 Gene_23 Gene_63 +  0.126 Gene_18^2 +  0.364 Gene_18 Gene_63

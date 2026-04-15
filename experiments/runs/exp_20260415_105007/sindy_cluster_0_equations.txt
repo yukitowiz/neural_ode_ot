@@ -1,5 +1,0 @@
-(Gene_79)' =  0.175 Gene_79 + -0.315 CAMK2A +  0.196 Gene_42 + -0.140 Gene_32
-(CAMK2A)' =  0.210 Gene_79 + -0.220 CAMK2A +  0.212 Gene_42 + -0.146 Gene_32 + -0.058 Gene_64
-(Gene_42)' =  0.252 Gene_79 + -0.417 CAMK2A +  0.104 Gene_42 + -0.214 Gene_32 +  0.189 Gene_64
-(Gene_32)' =  0.192 Gene_79 + -0.214 CAMK2A +  0.262 Gene_42 + -0.134 Gene_32 + -0.143 Gene_64
-(Gene_64)' =  0.338 Gene_79 + -0.141 Gene_42 + -0.113 Gene_32 + -0.099 Gene_64

@@ -1,5 +1,0 @@
-(AIF1)' = -0.060 AIF1 +  0.273 Gene_28 +  0.146 Gene_14 + -0.279 BDNF + -0.070 Gene_13
-(Gene_28)' = -0.163 AIF1 +  0.085 Gene_14 +  0.092 Gene_13
-(Gene_14)' =  0.113 Gene_28 + -0.151 Gene_14 + -0.078 BDNF +  0.135 Gene_13
-(BDNF)' =  0.142 AIF1 +  0.319 Gene_28 + -0.175 Gene_14 + -0.233 BDNF
-(Gene_13)' = -0.127 AIF1 +  0.152 Gene_28 + -0.069 BDNF

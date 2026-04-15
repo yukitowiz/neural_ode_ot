@@ -1,5 +1,0 @@
-(Gene_84)' =  0.130 CAMK2A +  0.115 GFAP + -0.220 Gene_25
-(Gene_57)' =  0.199 Gene_84 + -0.209 Gene_57 +  0.125 GFAP + -0.125 Gene_25
-(CAMK2A)' =  0.095 Gene_84 + -0.181 Gene_57 +  0.052 CAMK2A +  0.177 GFAP + -0.172 Gene_25
-(GFAP)' =  0.207 Gene_84 + -0.195 Gene_57 +  0.114 GFAP + -0.142 Gene_25
-(Gene_25)' = -0.255 Gene_57 +  0.196 CAMK2A +  0.397 GFAP + -0.216 Gene_25

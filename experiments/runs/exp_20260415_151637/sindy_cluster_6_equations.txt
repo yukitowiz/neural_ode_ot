@@ -1,5 +1,0 @@
-(Gene_21)' = -0.619 Gene_21 +  0.430 Gene_94 +  0.144 Gene_45 +  0.206 Gene_40 + -0.082 REST
-(Gene_94)' = -0.310 Gene_21 +  0.304 Gene_94
-(Gene_45)' = -1.402 Gene_21 +  1.278 Gene_94 +  0.107 Gene_45 +  0.350 Gene_40 + -0.322 REST
-(Gene_40)' = -0.401 Gene_21 +  0.343 Gene_94 +  0.091 REST
-(REST)' = -0.246 Gene_21 +  0.239 Gene_94

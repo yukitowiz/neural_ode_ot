@@ -1,5 +1,0 @@
-(Gene_17)' = -0.257 Gene_60 +  0.336 REST + -0.388 Gene_68 +  0.120 Gene_56 + -0.181 Gene_60^2 +  0.166 Gene_60 REST + -0.085 REST^2 +  0.154 REST Gene_56
-(Gene_60)' = -0.081 1 + -0.168 Gene_60 +  0.176 REST + -0.166 Gene_68 +  0.107 Gene_56 +  0.125 Gene_17 Gene_60 + -0.169 Gene_60^2 +  0.200 Gene_60 REST + -0.120 Gene_60 Gene_68 + -0.079 REST^2 +  0.112 Gene_56^2
-(REST)' = -0.297 Gene_60 +  0.311 REST + -0.415 Gene_68 +  0.219 Gene_56 + -0.138 Gene_17 Gene_68 +  0.182 Gene_17 Gene_56 + -0.192 Gene_60^2 +  0.272 Gene_60 REST + -0.152 REST^2 +  0.156 REST Gene_68 + -0.060 Gene_68^2
-(Gene_68)' =  0.069 1 + -0.432 Gene_17 + -0.162 Gene_60 +  0.467 REST + -0.319 Gene_68 +  0.289 Gene_56 +  0.106 Gene_17^2 +  0.164 Gene_17 Gene_60 + -0.343 Gene_17 Gene_68 + -0.248 Gene_60^2 +  0.307 Gene_60 REST + -0.273 Gene_60 Gene_56 + -0.260 REST^2 +  0.223 REST Gene_68 +  0.233 REST Gene_56 +  0.120 Gene_68 Gene_56
-(Gene_56)' = -0.120 1 + -0.141 Gene_68 + -0.108 Gene_60 Gene_56 +  0.175 Gene_56^2
