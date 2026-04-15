@@ -1,0 +1,5 @@
+(BDNF)' = -0.115 BDNF +  0.113 Gene_29
+(Gene_9)' = -0.441 BDNF + -0.125 Gene_9 +  0.107 Gene_48 +  0.329 Gene_29 +  0.129 REST
+(Gene_48)' = -0.093 BDNF + -0.095 Gene_9 +  0.103 Gene_29 +  0.082 REST
+(Gene_29)' = -0.189 BDNF + -0.072 Gene_9 +  0.113 Gene_29 +  0.137 REST
+(REST)' = -0.396 BDNF +  0.333 Gene_48 +  0.124 Gene_29 + -0.070 REST

@@ -1,0 +1,8 @@
+{
+  "git_hash": "e83dae4113c8c98f065a45adff685fffb1e20e76",
+  "git_uncommitted_files": [
+    "experiments/EXPERIMENT_PLAN.md",
+    "experiments/summary.csv",
+    "train_timeseries_uncertainty_v11.py"
+  ]
+}

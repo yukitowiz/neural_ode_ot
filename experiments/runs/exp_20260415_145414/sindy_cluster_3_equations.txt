@@ -1,0 +1,5 @@
+(Gene_33)' =  0.068 GFAP + -0.299 CAMK2A +  0.217 Gene_76
+(GFAP)' =  0.000
+(DCX)' = -0.214 Gene_33 +  0.172 GFAP +  0.103 DCX + -0.680 CAMK2A +  0.644 Gene_76
+(CAMK2A)' =  0.000
+(Gene_76)' =  0.000

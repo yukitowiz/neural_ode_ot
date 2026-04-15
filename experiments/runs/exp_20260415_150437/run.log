@@ -1,0 +1,40 @@
+デモ用データを生成します...
+Train samples: torch.Size([332, 100]), Test samples: torch.Size([53, 100])
+
+[評価] EMD: 0.4687, Smoothness: 0.5826, scTRAM: 2.3286e-02
+
+=== 力学的特徴 (Kinematics) に基づくデータ駆動型マーカー探索 ===
+
+[Cluster 2] 代表的遺伝子 (Reference: CAMK2A, GFAP)
+  1. CAMK2A (Dist to centroid: 7.9834)
+  2. Gene_57 (Dist to centroid: 8.2403)
+  3. Gene_84 (Dist to centroid: 8.4346)
+  4. GFAP (Dist to centroid: 8.4978)
+  5. Gene_25 (Dist to centroid: 9.0998)
+
+[Cluster 3] 代表的遺伝子 (Reference: BDNF)
+  1. Gene_68 (Dist to centroid: 5.3790)
+  2. Gene_47 (Dist to centroid: 8.1985)
+  3. Gene_75 (Dist to centroid: 8.4908)
+  4. Gene_64 (Dist to centroid: 9.1046)
+  5. Gene_81 (Dist to centroid: 9.2506)
+
+[Cluster 4] 代表的遺伝子 (Reference: REST)
+  1. Gene_53 (Dist to centroid: 6.6989)
+  2. Gene_40 (Dist to centroid: 7.3592)
+  3. Gene_17 (Dist to centroid: 8.0409)
+  4. REST (Dist to centroid: 8.3621)
+  5. Gene_77 (Dist to centroid: 9.6651)
+
+=== モジュール内 SINDy (Module-specific SINDy) による方程式抽出 ===
+
+>> Extracting equations for Cluster 2 (Ref: ['CAMK2A', 'GFAP'])
+  Fit R^2 Score: 0.4682
+
+>> Extracting equations for Cluster 3 (Ref: ['BDNF'])
+  Fit R^2 Score: 0.5608
+
+>> Extracting equations for Cluster 4 (Ref: ['REST'])
+  Fit R^2 Score: 0.2605
+
+All outputs saved to: experiments/runs/exp_20260415_150437

@@ -29,6 +29,7 @@
 # 設定が無い場合はこれまでのデフォルト動作（スクリプト埋め込みのハイパ）で実行します。
 
 # %%
+import argparse
 import os
 import sys
 import json
@@ -72,8 +73,6 @@ one = int(1)
 # ==========================================
 # CLI / Config utilities
 # ==========================================
-import argparse
-
 DEFAULT_CONFIG = {
     "name": "exp_default",
     "seed": 42,
@@ -92,7 +91,13 @@ DEFAULT_CONFIG = {
     },
     "node": {
         "use_covariance_loss": False,
-        "cov_loss_weight": 0.0
+        "cov_loss_weight": 0.0,
+        "use_mmd_loss": False,
+        "mmd_loss_weight": 0.0,
+        "use_swd_loss": False,
+        "swd_loss_weight": 0.0,
+        "swd_num_projections": 16,
+        "model_type": "node"
     },
     "ot": {
         "sinkhorn_eps": 0.1,
@@ -244,6 +249,63 @@ def write_metrics(out_dir, metrics):
             json.dump(metrics, fh, indent=2)
     except Exception:
         print("Failed to write metrics.json", file=sys.stderr)
+
+
+def evaluate_forward_stability(model_sindy, module_traj_std, t_eval, max_steps=100, blowup_threshold=1e3):
+    """
+    Evaluate whether a fitted SINDy model stays bounded under forward simulation.
+
+    Parameters
+    ----------
+    model_sindy : pysindy.SINDy
+        Fitted SINDy model.
+    module_traj_std : array-like, shape [time_steps, n_features]
+        Trajectory used for fitting, in the same scale passed to SINDy.
+    t_eval : array-like
+        Time grid used for the fit / simulation.
+    max_steps : int
+        Number of integration points to check.
+    blowup_threshold : float
+        Absolute magnitude threshold above which the simulation is considered unstable.
+
+    Returns
+    -------
+    dict
+        Contains bounded flag, maximum absolute value, and optional failure reason.
+    """
+    result = {
+        "forward_simulation_bounded": False,
+        "forward_simulation_max_abs": None,
+        "forward_simulation_reason": ""
+    }
+
+    try:
+        t_eval = np.asarray(t_eval, dtype=float)
+        if t_eval.size < 2:
+            result["forward_simulation_reason"] = "insufficient_time_grid"
+            return result
+
+        t_dense = np.linspace(float(t_eval.min()), float(t_eval.max()), num=int(max_steps))
+        x0 = np.asarray(module_traj_std[0], dtype=float)
+
+        pred = model_sindy.simulate(x0, t_dense)
+        pred = np.asarray(pred)
+        max_abs = float(np.max(np.abs(pred)))
+        result["forward_simulation_max_abs"] = max_abs
+        result["forward_simulation_bounded"] = bool(np.isfinite(max_abs) and max_abs < blowup_threshold)
+
+        if not np.all(np.isfinite(pred)):
+            result["forward_simulation_bounded"] = False
+            result["forward_simulation_reason"] = "non_finite_values"
+        elif max_abs >= blowup_threshold:
+            result["forward_simulation_reason"] = "blowup_threshold_exceeded"
+        else:
+            result["forward_simulation_reason"] = "stable"
+    except Exception as e:
+        result["forward_simulation_bounded"] = False
+        result["forward_simulation_reason"] = str(e)
+
+    return result
 
 
 def save_text(out_dir, fname, text):
@@ -404,13 +466,24 @@ def run_pipeline(cfg, out_dir):
 
     sinkhorn_eps = cfg['ot'].get('sinkhorn_eps', 0.1)
 
+    use_unbalanced_ot = bool(cfg.get("ot", {}).get("unbalanced", False))
+    ot_reg_m = float(cfg.get("ot", {}).get("reg_m", 1.0))
+
     for i in range(len(unique_bins) - 1):
         Z1, Z2 = current_Z, Z_binned[i + 1]
         a, b = np.ones(len(Z1)) / len(Z1), np.ones(len(Z2)) / len(Z2)
         M = cdist(Z1, Z2, metric='sqeuclidean')
         if M.max() > 0:
             M /= M.max()
-        P = ot.sinkhorn(a, b, M, sinkhorn_eps)
+
+        if use_unbalanced_ot:
+            try:
+                P = ot.unbalanced.sinkhorn_knopp_unbalanced(a, b, M, sinkhorn_eps, ot_reg_m)
+            except Exception:
+                P = ot.sinkhorn(a, b, M, sinkhorn_eps)
+        else:
+            P = ot.sinkhorn(a, b, M, sinkhorn_eps)
+
         current_Z = (P / a[:, None]) @ Z2
         ot_trajectories_z.append(current_Z)
 
@@ -418,7 +491,7 @@ def run_pipeline(cfg, out_dir):
     t_tensor = torch.tensor(t_binned, dtype=torch.float32)
     z0_all = ot_trajectories_z[zero]
 
-    # Neural ODE
+    # Neural ODE / SDE
     class VectorFieldNet(nn.Module):
         def __init__(self, dim, dropout_p=0.1):
             super().__init__()
@@ -427,12 +500,115 @@ def run_pipeline(cfg, out_dir):
         def forward(self, t, z):
             return self.net(z)
 
+    class DiffusionNet(nn.Module):
+        def __init__(self, dim, dropout_p=0.1):
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Linear(dim, 64),
+                nn.Tanh(),
+                nn.Dropout(p=dropout_p),
+                nn.Linear(64, dim),
+                nn.Softplus()
+            )
+
+        def forward(self, t, z):
+            return self.net(z)
+
+    node_model_type = str(cfg.get("node", {}).get("model_type", "node")).lower()
     node_vf = VectorFieldNet(hidden_dim)
-    opt_node = optim.Adam(node_vf.parameters(), lr=1e-3)
+    diffusion_net = DiffusionNet(hidden_dim)
+    node_params = list(node_vf.parameters())
+    if node_model_type == "sde":
+        node_params = node_params + list(diffusion_net.parameters())
+    opt_node = optim.Adam(node_params, lr=1e-3)
+    use_covariance_loss = bool(cfg.get("node", {}).get("use_covariance_loss", False))
+    cov_loss_weight = float(cfg.get("node", {}).get("cov_loss_weight", 0.0))
+    use_mmd_loss = bool(cfg.get("node", {}).get("use_mmd_loss", False))
+    mmd_loss_weight = float(cfg.get("node", {}).get("mmd_loss_weight", 0.0))
+    use_swd_loss = bool(cfg.get("node", {}).get("use_swd_loss", False))
+    swd_loss_weight = float(cfg.get("node", {}).get("swd_loss_weight", 0.0))
+    swd_num_projections = int(cfg.get("node", {}).get("swd_num_projections", 16))
+    use_sde_loss = bool(cfg.get("node", {}).get("use_sde_loss", False))
+    sde_diffusion_weight = float(cfg.get("node", {}).get("sde_diffusion_weight", 0.0))
+    sde_num_samples = int(cfg.get("node", {}).get("sde_num_samples", 8))
+    trap_sindy_enabled = bool(cfg.get("sindy", {}).get("trapping_enabled", False))
+    trap_sindy_weight = float(cfg.get("sindy", {}).get("trapping_weight", 0.0))
+    trap_sindy_margin = float(cfg.get("sindy", {}).get("trapping_margin", 0.0))
+
+    def covariance_loss(pred_z, target_z):
+        pred_flat = pred_z.reshape(-1, pred_z.shape[-1])
+        target_flat = target_z.reshape(-1, target_z.shape[-1])
+        pred_centered = pred_flat - pred_flat.mean(dim=0, keepdim=True)
+        target_centered = target_flat - target_flat.mean(dim=0, keepdim=True)
+        pred_cov = (pred_centered.t() @ pred_centered) / max(pred_centered.shape[0] - 1, 1)
+        target_cov = (target_centered.t() @ target_centered) / max(target_centered.shape[0] - 1, 1)
+        return F.mse_loss(pred_cov, target_cov)
+
+    def mmd_loss(x, y, sigma=None):
+        x_flat = x.reshape(-1, x.shape[-1])
+        y_flat = y.reshape(-1, y.shape[-1])
+        if sigma is None:
+            with torch.no_grad():
+                xy = torch.cat([x_flat, y_flat], dim=0)
+                dists = torch.cdist(xy, xy, p=2)
+                sigma = torch.median(dists[dists > 0])
+                if not torch.isfinite(sigma) or sigma.item() <= 0:
+                    sigma = torch.tensor(1.0, device=xy.device, dtype=xy.dtype)
+        gamma = 1.0 / (2.0 * sigma ** 2)
+
+        def kernel(a, b):
+            return torch.exp(-gamma * torch.cdist(a, b, p=2) ** 2)
+
+        kxx = kernel(x_flat, x_flat).mean()
+        kyy = kernel(y_flat, y_flat).mean()
+        kxy = kernel(x_flat, y_flat).mean()
+        return kxx + kyy - 2.0 * kxy
+
+    def sliced_wasserstein_loss(x, y, num_projections=16):
+        x_flat = x.reshape(-1, x.shape[-1])
+        y_flat = y.reshape(-1, y.shape[-1])
+        if x_flat.shape[1] != y_flat.shape[1]:
+            raise ValueError("x and y must have the same feature dimension for sliced Wasserstein loss")
+        dim = x_flat.shape[1]
+        losses = []
+        for _ in range(max(int(num_projections), 1)):
+            direction = torch.randn(dim, device=x_flat.device, dtype=x_flat.dtype)
+            direction = direction / (torch.norm(direction) + 1e-12)
+            x_proj = torch.sort(x_flat @ direction, dim=0).values
+            y_proj = torch.sort(y_flat @ direction, dim=0).values
+            n = min(x_proj.shape[0], y_proj.shape[0])
+            if n <= 1:
+                continue
+            losses.append(torch.mean(torch.abs(x_proj[:n] - y_proj[:n])))
+        if not losses:
+            return torch.tensor(0.0, device=x_flat.device, dtype=x_flat.dtype)
+        return torch.stack(losses).mean()
+
+    def trapping_sindy_penalty(traj, margin=0.0):
+        traj_flat = traj.reshape(-1, traj.shape[-1])
+        centered = traj_flat - traj_flat.mean(dim=0, keepdim=True)
+        radial = (centered * traj_flat).sum(dim=-1)
+        return torch.mean(F.relu(radial + margin) ** 2)
+
     for _ in tqdm(range(150), desc="NODE Training"):
         opt_node.zero_grad()
         pred_z = odeint(node_vf, z0_all, t_tensor, method='rk4')
         loss = F.smooth_l1_loss(pred_z, ot_trajectories_z)
+
+        if node_model_type == "sde":
+            diffusion_strength = diffusion_net(None, pred_z.reshape(-1, pred_z.shape[-1])).mean()
+            loss = loss + sde_diffusion_weight * diffusion_strength
+
+        if use_covariance_loss and cov_loss_weight > 0.0:
+            loss = loss + cov_loss_weight * covariance_loss(pred_z, ot_trajectories_z)
+        if use_mmd_loss and mmd_loss_weight > 0.0:
+            loss = loss + mmd_loss_weight * mmd_loss(pred_z, ot_trajectories_z)
+        if use_swd_loss and swd_loss_weight > 0.0:
+            loss = loss + swd_loss_weight * sliced_wasserstein_loss(
+                pred_z, ot_trajectories_z, num_projections=swd_num_projections
+            )
+        if trap_sindy_enabled and trap_sindy_weight > 0.0:
+            loss = loss + trap_sindy_weight * trapping_sindy_penalty(pred_z, margin=trap_sindy_margin)
         loss.backward()
         opt_node.step()
 
@@ -443,51 +619,59 @@ def run_pipeline(cfg, out_dir):
     with torch.no_grad():
         for _ in range(30):
             z0_sampled = z0_all + z0_all.std(dim=0) * 0.1 * torch.randn_like(z0_all)
-            predictions_z.append(odeint(node_vf, z0_sampled, t_continuous, method='rk4').unsqueeze(zero))
+            if node_model_type == "sde":
+                drift = odeint(node_vf, z0_sampled, t_continuous, method='rk4')
+                diffusion = diffusion_net(drift.reshape(-1, drift.shape[-1])).reshape_as(drift)
+                noise = torch.randn_like(drift)
+                pred_sample = drift + diffusion * noise
+                predictions_z.append(pred_sample.unsqueeze(zero))
+            else:
+                predictions_z.append(odeint(node_vf, z0_sampled, t_continuous, method='rk4').unsqueeze(zero))
 
     pred_z_tensor = torch.cat(predictions_z, dim=0).mean(dim=0)
     with torch.no_grad():
         # Shape: [time_steps, cells, genes] -> 細胞平均をとって [time_steps, genes]
         pred_x_mean = model_hybrid.decode(pred_z_tensor).mean(dim=1).numpy()
 
-    # Optional diagnostics: save trajectory and derivative statistics when enabled in config
-    try:
-        if cfg.get('outputs', {}).get('save_diagnostics', False):
-            # Ensure out_dir exists (should be created earlier, but be defensive)
-            os.makedirs(out_dir, exist_ok=True)
-
-            # Save predicted mean trajectory (time x genes) for downstream analysis
-            np.save(os.path.join(out_dir, 'pred_x_mean.npy'), pred_x_mean)
-
-            # Compute temporal derivatives: velocity and acceleration
-            # pred_x_mean shape: [time_steps, genes]
-            vel = np.gradient(pred_x_mean, axis=0)
-            acc = np.gradient(vel, axis=0)
-
-            # Aggregate simple statistics for quick inspection
-            stats = {
-                'pred_x_mean_shape': list(pred_x_mean.shape),
-                'pred_x_mean_mean': float(np.mean(pred_x_mean)),
-                'pred_x_mean_std': float(np.std(pred_x_mean)),
-                'vel_mean': float(np.mean(vel)),
-                'vel_std': float(np.std(vel)),
-                'vel_max_abs': float(np.max(np.abs(vel))),
-                'acc_mean': float(np.mean(acc)),
-                'acc_std': float(np.std(acc)),
-                'acc_max_abs': float(np.max(np.abs(acc))),
-            }
-
-            # Save derivative statistics as JSON
-            with open(os.path.join(out_dir, 'derivative_stats.json'), 'w') as fh:
-                json.dump(stats, fh, indent=2)
-    except Exception:
-        # Do not fail the whole pipeline for diagnostic saving errors
-        pass
-
     # 定量評価
     w_dist = wasserstein_distance(pred_x_mean[len(pred_x_mean) // 2].flatten(), x_test_true.numpy().flatten())
     smoothness = np.linalg.norm(np.diff(pred_x_mean, n=2, axis=0))
     sctram_continuity = np.var(pred_x_mean, axis=0).mean()  # 平坦化(モード崩壊)していないかの指標
+    # Improved scTRAM diagnostics: time-local continuity and sequential distribution changes
+    try:
+        pred_time = pred_x_mean
+        local_var = []
+        sequential_emd = []
+        for i in range(len(pred_time) - 1):
+            a = pred_time[i].reshape(-1)
+            b = pred_time[i + 1].reshape(-1)
+            sequential_emd.append(float(wasserstein_distance(a, b)))
+            local_var.append(float(np.var(pred_time[i + 1] - pred_time[i])))
+        scTRAM_local_continuity = float(1.0 / (1.0 + np.mean(local_var))) if local_var else None
+        scTRAM_sequential_emd = float(np.mean(sequential_emd)) if sequential_emd else None
+    except Exception:
+        scTRAM_local_continuity = None
+        scTRAM_sequential_emd = None
+    cov_norm_mean = None
+    if use_covariance_loss or use_mmd_loss or use_swd_loss or node_model_type == "sde":
+        try:
+            covs = []
+            for z in pred_z_tensor.detach().cpu().numpy():
+                covs.append(np.cov(z.T))
+            cov_norm_mean = float(np.mean([np.linalg.norm(cov) for cov in covs]))
+        except Exception:
+            cov_norm_mean = None
+
+    sde_diffusion_mean = None
+    sde_diffusion_std = None
+    if node_model_type == "sde":
+        try:
+            diffusion_vals = diffusion_net(pred_z_tensor.reshape(-1, pred_z_tensor.shape[-1]))
+            sde_diffusion_mean = float(diffusion_vals.mean().item())
+            sde_diffusion_std = float(diffusion_vals.std().item())
+        except Exception:
+            sde_diffusion_mean = None
+            sde_diffusion_std = None
 
     print(f"\n[評価] EMD: {w_dist:.4f}, Smoothness: {smoothness:.4f}, scTRAM: {sctram_continuity:.4e}")
 
@@ -662,12 +846,20 @@ def run_pipeline(cfg, out_dir):
                 nonzero += int(np.sum(np.abs(arr) > 1e-8))
                 if arr.size > 0:
                     max_coeff = max(max_coeff, float(np.max(np.abs(arr))))
+            stability = evaluate_forward_stability(
+                model_sindy=model_sindy,
+                module_traj_std=module_traj_std,
+                t_eval=t_continuous.numpy(),
+                max_steps=int(cfg.get("training", {}).get("forward_check_steps", 100)),
+                blowup_threshold=float(cfg.get("training", {}).get("forward_blowup_threshold", 1e3)),
+            )
             sindy_metrics['total_nonzero_terms'] += nonzero
             sindy_metrics['max_coeff_abs'] = max(sindy_metrics['max_coeff_abs'], max_coeff)
             sindy_metrics['models'][str(c_label)] = {
                 "r2": float(r2),
                 "nonzero": int(nonzero),
-                "max_coeff": float(max_coeff)
+                "max_coeff": float(max_coeff),
+                **stability
             }
 
             if cfg['outputs'].get('save_equations', True):
@@ -694,6 +886,27 @@ def run_pipeline(cfg, out_dir):
         metrics[f"sindy_cluster_{k}_r2"] = v['r2']
         metrics[f"sindy_cluster_{k}_nonzero"] = int(v['nonzero'])
         metrics[f"sindy_cluster_{k}_max_coeff"] = float(v['max_coeff'])
+        metrics[f"sindy_cluster_{k}_forward_simulation_bounded"] = bool(v.get("forward_simulation_bounded", False))
+        metrics[f"sindy_cluster_{k}_forward_simulation_max_abs"] = (
+            float(v["forward_simulation_max_abs"])
+            if v.get("forward_simulation_max_abs") is not None
+            else None
+        )
+        metrics[f"sindy_cluster_{k}_forward_simulation_reason"] = v.get("forward_simulation_reason", "")
+    metrics["sindy_trapping_enabled"] = bool(trap_sindy_enabled)
+    metrics["sindy_trapping_weight"] = float(trap_sindy_weight)
+    metrics["sindy_trapping_margin"] = float(trap_sindy_margin)
+    if cov_norm_mean is not None:
+        metrics["node_covariance_norm_mean"] = cov_norm_mean
+    if scTRAM_local_continuity is not None:
+        metrics["sctram_local_continuity"] = scTRAM_local_continuity
+    if scTRAM_sequential_emd is not None:
+        metrics["sctram_sequential_emd"] = scTRAM_sequential_emd
+    if sde_diffusion_mean is not None:
+        metrics["sde_diffusion_mean"] = sde_diffusion_mean
+    if sde_diffusion_std is not None:
+        metrics["sde_diffusion_std"] = sde_diffusion_std
+    metrics["node_model_type"] = node_model_type
 
     # optional node/ot diagnostics placeholders
     # compute simple covariance mismatch diagnostic (if enabled)

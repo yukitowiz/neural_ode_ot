@@ -1,0 +1,24 @@
+Cluster 2 (Ref: ['BDNF'])
+(Gene_68)' =  0.201 Gene_68 + -0.397 Gene_45 +  0.134 Gene_60 + -0.294 Gene_50 +  0.309 Gene_86
+(Gene_45)' =  0.208 Gene_68 + -0.383 Gene_45 +  0.209 Gene_60 + -0.310 Gene_50 +  0.225 Gene_86
+(Gene_60)' =  0.347 Gene_68 + -0.552 Gene_45 +  0.193 Gene_60 + -0.489 Gene_50 +  0.384 Gene_86
+(Gene_50)' =  0.300 Gene_68 + -0.340 Gene_45 +  0.121 Gene_60 + -0.363 Gene_50 +  0.288 Gene_86
+(Gene_86)' = -0.139 Gene_45 +  0.110 Gene_60 + -0.090 Gene_50 +  0.098 Gene_86
+
+
+Cluster 4 (Ref: ['CAMK2A', 'GFAP'])
+(Gene_42)' = -1.862 Gene_42 +  1.229 GFAP + -1.046 Gene_79 +  2.274 Gene_52 + -0.555 Gene_33
+(GFAP)' = -1.498 Gene_42 +  1.140 GFAP + -1.060 Gene_79 +  2.060 Gene_52 + -0.543 Gene_33
+(Gene_79)' = -1.644 Gene_42 +  1.279 GFAP + -1.134 Gene_79 +  2.053 Gene_52 + -0.398 Gene_33
+(Gene_52)' = -1.619 Gene_42 +  1.110 GFAP + -0.941 Gene_79 +  1.819 Gene_52 + -0.322 Gene_33
+(Gene_33)' = -1.135 Gene_42 +  0.960 GFAP + -1.021 Gene_79 +  1.761 Gene_52 + -0.438 Gene_33
+
+
+Cluster 5 (Ref: ['REST'])
+(Gene_48)' =  0.465 Gene_48 +  0.101 Gene_29 + -0.524 Gene_17 +  0.165 Gene_70 + -0.232 Gene_53
+(Gene_29)' =  0.457 Gene_48 +  0.076 Gene_29 + -0.454 Gene_17 +  0.059 Gene_70 + -0.155 Gene_53
+(Gene_17)' =  0.493 Gene_48 +  0.067 Gene_29 + -0.436 Gene_17 + -0.091 Gene_53
+(Gene_70)' =  0.106 Gene_48 + -0.105 Gene_17
+(Gene_53)' =  0.324 Gene_48 +  0.126 Gene_29 + -0.432 Gene_17 +  0.160 Gene_70 + -0.199 Gene_53
+
+

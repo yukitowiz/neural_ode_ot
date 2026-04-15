@@ -3,12 +3,46 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 作成日: 2026-04-14
 最終更新: 2026-04-15
 
+## 追加メモ: Trapping SINDy の優先度引き上げ
+- 優先度中の `unbalanced OT` の前に、SINDy 側の安定性をさらに強める `Trapping SINDy` を先に検討する。
+- 現時点では `FiniteDifference + degree=1 + threshold=0.05` が forward stable だが、より強い理論的安定性を目指すため、Lyapunov 型の拘束や発散抑制ペナルティを追加する。
+- 次の段階では、`Trapping SINDy` を短期〜中期の境目に置き、`forward stability` より厳しい採用条件として扱う。
+- 現状、Trapping SINDy の実装フックは追加済みで、次は trapping penalty の重みと degree 1 / 2 の比較を回す段階である。
+
 目的:
 - SINDy の過学習抑制、Neural ODE / OT の manifold 保存性 (scTRAM) 改善を系統的に評価する。
 - 各実験を「差分で比較」できるようにし、再現性・追跡可能性を担保する運用ルールを定める。
 - 実験の仮説、観察、次の打ち手をこのノートに継続記録し、後から比較可能にする。
 - 現時点の有力候補は `SmoothedFiniteDifference + threshold=0.05 + degree=2`。
 - 次の比較対象は `FiniteDifference + threshold=0.05` と `degree=1` 版、さらに `alpha` の感度確認。
+
+## まとめ用の実験表
+| 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
+|---|---|---|---|---|
+| SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
+| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5`, `exp_021_node_swd_0_1`, `exp_022_node_swd_0_5`, `exp_029_node_sde_0_1`, `exp_030_node_sde_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity`, `sctram_sequential_emd`, `sde_diffusion_mean`, `sde_diffusion_std` | covariance loss 0.1 が第一候補 |
+| OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
+| 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
+| 未検討項目 | `unbalanced OT`, `Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
+
+## まとめ用の実験表
+| 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
+|---|---|---|---|---|
+| SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
+| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity` | covariance loss 0.1 が第一候補 |
+| OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
+| 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
+| 未検討項目 | `unbalanced OT`, `MMD / Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
+
+## まとめ用の実験表
+| 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |
+|---|---|---|---|---|
+| SINDy | `exp_014_degree1_finite_thresh_0_05_forward` | `SmoothedFiniteDifference + threshold=0.05 + degree=2` | `forward stability`, `R^2`, `nonzero terms` | 主候補は degree=1 の安定モデル |
+| NODE | `exp_015_node_covloss_0_1` | `exp_016_node_covloss_0_5`, `exp_019_node_mmd_0_1`, `exp_020_node_mmd_0_5` | `EMD`, `scTRAM`, `node_covariance_norm_mean`, `sctram_local_continuity` | covariance loss 0.1 が第一候補 |
+| OT | `exp_017_ot_eps_0_05` | `exp_018_ot_eps_0_5` | `EMD`, `scTRAM`, 過平滑化の有無 | `eps=0.05` がバランス良好 |
+| 指標改善 | `sctram_local_continuity`, `sctram_sequential_emd` | 既存の `scTRAM` | manifold continuity の妥当性 | 現在は改善版指標を採用候補に追加 |
+| 未検討項目 | `unbalanced OT`, `MMD / Sliced-Wasserstein` | `Trapping SINDy`, `DFM`, `SDE / generative model` | 研究拡張性 | 優先度をつけて段階的に検討 |
+
 
 ## 追加メモ: 今回の考察（2026-04-14）
 - `exp_20260414_231139` を baseline、`exp_20260414_231921` を `SmoothedFiniteDifference` 版として比較した。
@@ -19,7 +53,6 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - したがって次の優先課題は、微分法の比較だけでなく、threshold / alpha / degree の再調整と、forward simulation による安定性確認である。
 - まずは短期計画として `SmoothedFiniteDifference` 版で threshold スイープ、続いて degree=1 の比較を行う。
 - 必要に応じて、微分法そのものの診断（FiniteDifference と SmoothedFiniteDifference の dX/dt 分布比較）も行う。
-- `Spline` は今回の設定では SINDy がほぼ成立しなかったため、現時点では採用候補から外す。
 
 ## 追加メモ: threshold sweep の結果（2026-04-15）
 - `SmoothedFiniteDifference` を固定したうえで threshold をスイープした。
@@ -31,15 +64,286 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - `degree=1` は解釈性は高いが、説明力が下がるため補助候補として扱う。
 - 今後はこの設定を起点に、`FiniteDifference` との比較、`alpha` の調整、forward stability の確認を進める。
 
+## 追加メモ: alpha sweep の結果（2026-04-15）
+- `threshold=0.05` を固定して `alpha` をスイープした。
+- `alpha=0.01` では `sindy_total_nonzero_terms=203` とやや多めだが、`R^2` は高い。
+- `alpha=0.05` では `sindy_total_nonzero_terms=194`、`sindy_max_coeff_abs=0.764...` で、引き続きバランスが良い。
+- `alpha=0.1` では `sindy_total_nonzero_terms=188`、`sindy_max_coeff_abs=0.650...` とやや簡潔になり、係数もさらに抑えられた。
+- 現時点では `alpha=0.05` を主候補、`alpha=0.1` を保守的候補として扱う。
+- `degree=1` は補助候補として引き続き有効だが、最終採用は forward stability まで確認して決める。
+- 次の最優先課題は、SINDy 式を先の時刻まで積分して発散しないかを判定する forward stability の導入である。
+
+## 追加メモ: forward stability の結果（2026-04-15）
+- `exp_012` と `exp_013` の degree=2 候補は多くのクラスタで不安定だった一方、`exp_014_degree1_finite_thresh_0_05_forward` は全クラスタで安定だった。
+- したがって現時点の最終採用候補は `FiniteDifference + degree=1 + threshold=0.05` とし、degree=2 は補助的比較モデルとして扱う。
+
+## 追加メモ: NODE / OT の結果（2026-04-15）
+- NODE に covariance loss を入れた `exp_015_node_covloss_0_1` と `exp_016_node_covloss_0_5` は、SINDy 側の項数を大きく減らし、EMD も baseline より改善した。
+- `cov_loss_weight=0.1` は `EMD=0.4676`, `scTRAM=0.0239`, `sindy_total_nonzero_terms=58` でバランスが良い。
+- `cov_loss_weight=0.5` は `EMD=0.4658` とやや良い一方、`scTRAM=0.0212` と少し下がるため、やや強めの正則化として扱う。
+- OT の `sinkhorn_eps=0.05` は中間的で、`sinkhorn_eps=0.5` は過平滑化寄りになり `scTRAM` が悪化した。
+- したがって NODE 側は `cov_loss_weight=0.1` を第一候補、OT 側は `sinkhorn_eps=0.05` 近辺を比較候補として扱う。
+
+## 採用候補一覧（現時点）
+- SINDy 主式: `exp_014_degree1_finite_thresh_0_05_forward`
+  - 理由: 全クラスタで forward stable、解釈性が高い
+- SINDy 補助式: `SmoothedFiniteDifference + threshold=0.05 + degree=2`
+  - 理由: 説明力は高いが、一部クラスタで不安定
+- NODE 主候補: `exp_015_node_covloss_0_1`
+  - 理由: EMD 改善と scTRAM のバランスが良い
+- NODE 保守候補: `exp_016_node_covloss_0_5`
+  - 理由: EMD はやや良いが、scTRAM は少し低い
+- OT 主候補: `exp_017_ot_eps_0_05`
+  - 理由: 中間的な平滑化でバランスがよい
+- OT 保守候補: `exp_018_ot_eps_0_5`
+  - 理由: 過平滑化寄りだが比較用として保持
+
+## 現在の到達点
+- 短期 1〜2 はほぼ完了し、短期 3「モデル選択基準導入」も forward stability を含めて完了した。
+- その後、NODE / OT 側の分布ロス導入に進み、現在はその比較も一通り終えて採用候補が見えている。
+- 優先度中の残タスクとして `unbalanced OT` を次に検討し、その後に `Trapping SINDy` を進める。
+- 次は `scTRAM` 改善指標と `Sliced-Wasserstein` の比較を詰める段階に入る。
+- `MMD` は実施済みで、`Sliced-Wasserstein` と `SDE` の比較が次の残タスクである。
+
+### 優先順位
+- 優先度高:
+  1. `scTRAM` 指標の改善
+  2. `Sliced-Wasserstein`
+- 優先度中:
+  3. `Trapping SINDy` / 厳密制約
+  4. `unbalanced OT`
+- 現状メモ:
+  - `Trapping SINDy` は先に実装フックを入れ、次に trapping penalty の感度を見る段階
+  - `unbalanced OT` はその後に続けて検討する
+- 優先度低:
+  5. `DFM`
+  6. `SDE / generative model`
+- 現状メモ:
+  - `MMD` は優先度高として既に実施済み
+  - `Sliced-Wasserstein` はまだ未実施
+
+### 追加メモ: NODE / OT の結果（2026-04-15）
+- NODE に covariance loss を入れた `exp_015_node_covloss_0_1` と `exp_016_node_covloss_0_5` は、SINDy 側の項数を大きく減らし、EMD も baseline より改善した。
+- `cov_loss_weight=0.1` は `EMD=0.4676`, `scTRAM=0.0239`, `sindy_total_nonzero_terms=58` でバランスが良い。
+- `cov_loss_weight=0.5` は `EMD=0.4658` とやや良い一方、`scTRAM=0.0212` と少し下がるため、やや強めの正則化として扱う。
+- OT の `sinkhorn_eps=0.05` は中間的で、`sinkhorn_eps=0.5` は過平滑化寄りになり `scTRAM` が悪化した。
+- したがって NODE 側は `cov_loss_weight=0.1` を第一候補、OT 側は `sinkhorn_eps=0.05` 近辺を比較候補として扱う。
+- なお、優先度高として挙げていた `MMD / Sliced-Wasserstein` は、現時点では `MMD` を NODE の追加損失として実装・実験済みで、`Sliced-Wasserstein` は未実装・未実験である。
+- `MMD` の結果は `exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` で確認しており、`exp_019` の方が `EMD` と `scTRAM` のバランスがよかった。
+- したがって、優先度高のうち `MMD` は実施済み、`Sliced-Wasserstein` は未検討として残っている。
+
+### 採用候補一覧（現時点）
+- SINDy 主式: `exp_014_degree1_finite_thresh_0_05_forward`
+  - 理由: 全クラスタで forward stable、解釈性が高い
+- SINDy 補助式: `SmoothedFiniteDifference + threshold=0.05 + degree=2`
+  - 理由: 説明力は高いが、一部クラスタで不安定
+- NODE 主候補: `exp_015_node_covloss_0_1`
+  - 理由: EMD 改善と scTRAM のバランスが良い
+- NODE 保守候補: `exp_016_node_covloss_0_5`
+  - 理由: EMD はやや良いが、scTRAM は少し低い
+- OT 主候補: `exp_017_ot_eps_0_05`
+  - 理由: 中間的な平滑化でバランスがよい
+- OT 保守候補: `exp_018_ot_eps_0_5`
+  - 理由: 過平滑化寄りだが比較用として保持
+- MMD 主候補: `exp_019_node_mmd_0_1`
+  - 理由: covariance loss と比べて、分布保持の追加損失として比較済み
+- MMD 保守候補: `exp_020_node_mmd_0_5`
+  - 理由: 強めの分布整合で、比較用として保持
+- Sliced-Wasserstein 主候補: `exp_021_node_swd_0_1`
+  - 理由: covariance / MMD と並べて比較するための残タスク
+- Sliced-Wasserstein 保守候補: `exp_022_node_swd_0_5`
+  - 理由: 強めの射影分布整合で、比較用として保持
+
+### 最終版サマリ
+- SINDy: `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とする。
+- NODE: `cov_loss_weight=0.1` を主候補とする。
+- OT: `sinkhorn_eps=0.05` を主候補とする。
+- `MMD` は NODE の追加損失として実施済みで、`exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` を比較済みである。
+- `SDE` は NODE の拡張として実装フックを追加済みで、`sde_diffusion_mean` / `sde_diffusion_std` を含めて drift / diffusion の寄与を評価する。
+- `Sliced-Wasserstein` は未実施の残タスクであり、次の優先実験として残してある。
+
+## まだ残っている未検討項目
+- `unbalanced OT`
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+- `MMD` は実施済みで、`Sliced-Wasserstein` が未実施の残タスクである。
+- `MMD` は実施済みで、`Sliced-Wasserstein` が未実施の残タスクである。
+- `MMD` は実施済みで、`Sliced-Wasserstein` が未実施の残タスクである。
+
+### 最終サマリ
+- SINDy は `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とし、全クラスタで forward stable である。
+- NODE は `cov_loss_weight=0.1` が主候補、`0.5` が保守候補である。
+- OT は `sinkhorn_eps=0.05` が主候補、`0.5` が比較候補である。
+- `MMD` は NODE の追加損失として実施済みで、`exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` を比較済みである。
+- `Sliced-Wasserstein` は未実施の残タスクであり、次の優先実験として残してある。
+
+### まだ残っている未検討項目
+- `unbalanced OT`
+- `Sliced-Wasserstein`
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+
+## 追加メモ: NODE / OT の結果（2026-04-15）
+- NODE に covariance loss を入れた `exp_015_node_covloss_0_1` と `exp_016_node_covloss_0_5` は、SINDy 側の項数を大きく減らし、EMD も baseline より改善した。
+- `cov_loss_weight=0.1` は `EMD=0.4676`, `scTRAM=0.0239`, `sindy_total_nonzero_terms=58` でバランスが良い。
+- `cov_loss_weight=0.5` は `EMD=0.4658` とやや良い一方、`scTRAM=0.0212` と少し下がるため、やや強めの正則化として扱う。
+- OT の `sinkhorn_eps=0.05` は中間的で、`sinkhorn_eps=0.5` は過平滑化寄りになり `scTRAM` が悪化した。
+- したがって NODE 側は `cov_loss_weight=0.1` を第一候補、OT 側は `sinkhorn_eps=0.05` 近辺を比較候補として扱う。
+- なお、優先度高として挙げていた `MMD / Sliced-Wasserstein` は、現時点では `MMD` を NODE の追加損失として実装・実験済みで、`Sliced-Wasserstein` は未実装・未実験である。
+- `MMD` の結果は `exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` で確認しており、`exp_019` の方が `EMD` と `scTRAM` のバランスがよかった。
+- したがって、優先度高のうち `MMD` は実施済み、`Sliced-Wasserstein` は未検討として残っている。
+- なお、優先度高として挙げていた `MMD / Sliced-Wasserstein` は、現時点では `MMD` を NODE の追加損失として実装・実験済みで、`Sliced-Wasserstein` は未実装・未実験である。
+- `MMD` の結果は `exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` で確認しており、`exp_019` の方が `EMD` と `scTRAM` のバランスがよかった。
+- したがって、優先度高のうち `MMD` は実施済み、`Sliced-Wasserstein` は未検討として残っている。
+
+## 採用候補一覧（現時点）
+- SINDy 主式: `exp_014_degree1_finite_thresh_0_05_forward`
+  - 理由: 全クラスタで forward stable、解釈性が高い
+- SINDy 補助式: `SmoothedFiniteDifference + threshold=0.05 + degree=2`
+  - 理由: 説明力は高いが、一部クラスタで不安定
+- NODE 主候補: `exp_015_node_covloss_0_1`
+  - 理由: EMD 改善と scTRAM のバランスが良い
+- NODE 保守候補: `exp_016_node_covloss_0_5`
+  - 理由: EMD はやや良いが、scTRAM は少し低い
+- OT 主候補: `exp_017_ot_eps_0_05`
+  - 理由: 中間的な平滑化でバランスがよい
+- OT 保守候補: `exp_018_ot_eps_0_5`
+  - 理由: 過平滑化寄りだが比較用として保持
+- MMD 主候補: `exp_019_node_mmd_0_1`
+  - 理由: covariance loss と比べて、分布保持の追加損失として比較済み
+- MMD 保守候補: `exp_020_node_mmd_0_5`
+  - 理由: 強めの分布整合で、比較用として保持
+
+## 最終版サマリ
+- SINDy: `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とする。
+- NODE: `cov_loss_weight=0.1` を主候補とする。
+- OT: `sinkhorn_eps=0.05` を主候補とする。
+
+## まだ残っている未検討項目
+- `unbalanced OT`
+- `MMD / Sliced-Wasserstein`
+- `scTRAM` 指標の改善
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+
+### 優先順位
+- 優先度高:
+  1. `scTRAM` 指標の改善
+  2. `Sliced-Wasserstein`
+- 優先度中:
+  3. `unbalanced OT`
+  4. `Trapping SINDy` / 厳密制約
+- 優先度低:
+  5. `DFM`
+  6. `SDE / generative model`
+- 現状メモ:
+  - `MMD` は優先度高として既に実施済み
+  - `Sliced-Wasserstein` はまだ未実施
+- 現状メモ:
+  - `MMD` は優先度高として既に実施済み
+  - `Sliced-Wasserstein` はまだ未実施
+
+## 現在の到達点
+- 短期 1〜2 はほぼ完了し、短期 3「モデル選択基準導入」も forward stability を含めて完了した。
+- その後、NODE / OT 側の分布ロス導入に進み、現在はその比較も一通り終えて採用候補が見えている。
+
+### 最終サマリ
+- SINDy は `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とし、全クラスタで forward stable である。
+- NODE は `cov_loss_weight=0.1` が主候補、`0.5` が保守候補である。
+- OT は `sinkhorn_eps=0.05` が主候補、`0.5` が比較候補である。
+- `MMD` は NODE の追加損失として実施済みで、`exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` を比較済みである。
+- `Sliced-Wasserstein` は未実施の残タスクであり、次の優先実験として残してある。
+
+### まだ残っている未検討項目
+- `unbalanced OT`
+- `Sliced-Wasserstein`
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+
+## 追加メモ: NODE / OT の結果（2026-04-15）
+- NODE に covariance loss を入れた `exp_015_node_covloss_0_1` と `exp_016_node_covloss_0_5` は、SINDy 側の項数を大きく減らし、EMD も baseline より改善した。
+- `cov_loss_weight=0.1` は `EMD=0.4676`, `scTRAM=0.0239`, `sindy_total_nonzero_terms=58` でバランスが良い。
+- `cov_loss_weight=0.5` は `EMD=0.4658` とやや良い一方、`scTRAM=0.0212` と少し下がるため、やや強めの正則化として扱う。
+- OT の `sinkhorn_eps=0.05` は中間的で、`sinkhorn_eps=0.5` は過平滑化寄りになり `scTRAM` が悪化した。
+- したがって NODE 側は `cov_loss_weight=0.1` を第一候補、OT 側は `sinkhorn_eps=0.05` 近辺を比較候補として扱う。
+- なお、優先度高として挙げていた `MMD / Sliced-Wasserstein` は、現時点では `MMD` を NODE の追加損失として実装・実験済みで、`Sliced-Wasserstein` は未実装・未実験である。
+- `MMD` の結果は `exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` で確認しており、`exp_019` の方が `EMD` と `scTRAM` のバランスがよかった。
+- したがって、優先度高のうち `MMD` は実施済み、`Sliced-Wasserstein` は未検討として残っている。
+
+## 採用候補一覧（現時点）
+- SINDy 主式: `exp_014_degree1_finite_thresh_0_05_forward`
+  - 理由: 全クラスタで forward stable、解釈性が高い
+- SINDy 補助式: `SmoothedFiniteDifference + threshold=0.05 + degree=2`
+  - 理由: 説明力は高いが、一部クラスタで不安定
+- NODE 主候補: `exp_015_node_covloss_0_1`
+  - 理由: EMD 改善と scTRAM のバランスが良い
+- NODE 保守候補: `exp_016_node_covloss_0_5`
+  - 理由: EMD はやや良いが、scTRAM は少し低い
+- OT 主候補: `exp_017_ot_eps_0_05`
+  - 理由: 中間的な平滑化でバランスがよい
+- OT 保守候補: `exp_018_ot_eps_0_5`
+  - 理由: 過平滑化寄りだが比較用として保持
+- MMD 主候補: `exp_019_node_mmd_0_1`
+  - 理由: covariance loss と比べて、分布保持の追加損失として比較済み
+- MMD 保守候補: `exp_020_node_mmd_0_5`
+  - 理由: 強めの分布整合で、比較用として保持
+
+## 最終版サマリ
+- SINDy: `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とする。
+- NODE: `cov_loss_weight=0.1` を主候補とする。
+- OT: `sinkhorn_eps=0.05` を主候補とする。
+
+## まだ残っている未検討項目
+- `unbalanced OT`
+- `MMD / Sliced-Wasserstein`
+- `scTRAM` 指標の改善
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+
+### 優先順位
+- 優先度高:
+  1. `scTRAM` 指標の改善
+  2. `MMD / Sliced-Wasserstein`
+- 優先度中:
+  3. `unbalanced OT`
+  4. `Trapping SINDy` / 厳密制約
+- 優先度低:
+  5. `DFM`
+  6. `SDE / generative model`
+
+
+## 現在の到達点
+- 短期 1〜2 はほぼ完了し、短期 3「モデル選択基準導入」も forward stability を含めて完了した。
+- その後、NODE / OT 側の分布ロス導入に進み、現在はその比較も一通り終えて採用候補が見えている。
+
+### 最終サマリ
+- SINDy は `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とし、全クラスタで forward stable である。
+- NODE は `cov_loss_weight=0.1` が主候補、`0.5` が保守候補である。
+- OT は `sinkhorn_eps=0.05` が主候補、`0.5` が比較候補である。
+- `MMD` は NODE の追加損失として実施済みで、`exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` を比較済みである。
+- `Sliced-Wasserstein` は未実施の残タスクであり、次の優先実験として残してある。
+
+### まだ残っている未検討項目
+- `unbalanced OT`
+- `Sliced-Wasserstein`
+- `Trapping SINDy` / 厳密制約
+- `DFM`
+- `SDE / generative model`
+
 目次
 1. 高レベル方針
 2. ディレクトリ構成
 3. 実験設定 (config) スキーマ
 4. 実験ランの出力規約（必須ファイル）
 5. 評価指標 (metrics)
-6. 推奨実験群（短期〜長期）
-7. 実行フロー（run_experiment を使った運用）
-8. 比較フロー（compare_experiments を使った運用）
+6. 推奨実験群（まず自動で回す／手動で優先）
+7. 実行フロー（初回）
+8. 比較フロー（差分解析）
 9. 運用チェックリスト
 10. 将来的拡張案 / 備考
 
@@ -142,6 +446,8 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 ----------------------------------------------------------------
 6. 推奨実験群（まず自動で回す／手動で優先）
 短期（数日〜1週） — 優先度高
+- 現在は短期 1〜2 の比較実験をほぼ終え、短期 3「モデル選択基準導入」の仕上げ段階にいる。
+- 具体的には、`threshold` / `alpha` / `degree` の比較に加えて `forward stability` を採用判定に使う段階である。
 1. `exp_001_baseline`:
    - 現行コードの再現。比較基準として必須。
 2. `exp_002_sindy_smoothed_diff`:
@@ -166,14 +472,6 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
    - Delay Flow Matching（DFM）導入検証（または time-lagged features の簡易実験）。
 10. `exp_010_sde_generative`:
    - CNF / Neural SDE を使った分布再現性の検証（大きな改修）。
-
-## 今回の結果を踏まえた直近の実験順
-- 1) `exp_004_sindy_smoothed_thresh_0_05` を主基準として扱う。
-- 2) `exp_005_finite_thresh_0_05` と比較して、微分法の違いによる変化を確認する。
-- 3) `exp_007_degree1_smoothed_thresh_0_05` を補助候補として確認し、二次項の必要性を判断する。
-- 4) `alpha` を 0.01 / 0.05 / 0.1 で振り、係数安定性と項数の変化を確認する。
-- 5) forward stability を導入し、発散しないモデルのみを採用候補にする。
-- 6) SINDy の安定性が改善したら、その後に NODE / OT 側の分布ロス導入へ進む。
 
 ----------------------------------------------------------------
 7. 実行フロー（初回）
@@ -203,7 +501,7 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - 1 vs 2: 差分は微分の違い（Smoothed FD の効果）
 - 1 vs 4: ライブラリ縮小 (degree 2 -> 1) の効果
 - 2 vs 3: 微分法が同じで threshold の影響を比較
-- 1 vs 6/7: NODE/OT の分布ロスが scTRAM にどう寄与するか
+- 1 vs 6/7: NODE の分布ロスが scTRAM にどう寄与するか
 
 ----------------------------------------------------------------
 9. 運用チェックリスト（必須）
@@ -229,6 +527,39 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
   - 制約付き最適化（cvxpy 等）や Lyapunov ペナルティの導入は大きな改善余地があるが実装コストが高い。実験として段階的に導入する。
 - DFM 実装:
   - まずは time-lagged features を用いた簡易実験で効果を確認し、その後論文実装の取り込みを検討する。
+- 自動化・比較:
+  - 結果の採用候補は `SINDy=exp_014`, `NODE=exp_015`, `OT=exp_017` を基準に、必要時のみ保守候補を比較する。
+  - 未検討項目は `unbalanced OT`, `Trapping SINDy`, `DFM`, `SDE / generative model` である。
+- 最終サマリ:
+  - SINDy は `FiniteDifference + degree=1 + threshold=0.05` を主採用候補とし、全クラスタで forward stable である。
+  - NODE は `cov_loss_weight=0.1` が主候補、`0.5` が保守候補である。
+  - OT は `sinkhorn_eps=0.05` が主候補、`0.5` が比較候補である。
+  - `MMD` は NODE の追加損失として実施済みで、`exp_019_node_mmd_0_1` と `exp_020_node_mmd_0_5` を比較済みである。
+  - `Sliced-Wasserstein` は未実施の残タスクとして残してある。
+  - `SDE` は NODE のアナロジーとして比較的導入しやすく、最小実装として drift / diffusion の比較を行う。
+  - `Trapping SINDy` は優先度中の先頭に置き、`forward stability` よりさらに厳しい安定性制約として先に検討する。
+  - `unbalanced OT` はその後に続けて検討する。
+
+### Trapping SINDy の実行コマンド
+```/dev/null/run_trapping_sindy.sh#L1-6
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_027_trapping_sindy_degree1.yaml
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_028_trapping_sindy_degree2.yaml
+pixi run python experiments/tools/compare_experiments.py experiments/runs/exp_* --output experiments/summary.csv
+```
+
+### Trapping SINDy の実行コマンド
+```/dev/null/run_trapping_sindy.sh#L1-6
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_027_trapping_sindy_degree1.yaml
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_028_trapping_sindy_degree2.yaml
+pixi run python experiments/tools/compare_experiments.py experiments/runs/exp_* --output experiments/summary.csv
+```
+
+### unbalanced OT の実行コマンド
+```/dev/null/run_unbalanced_ot.sh#L1-5
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_025_unbalanced_ot_eps_0_05.yaml
+pixi run python experiments/tools/run_experiment.py --config experiments/configs/exp_026_unbalanced_ot_eps_0_05_regm_2.yaml
+pixi run python experiments/tools/compare_experiments.py experiments/runs/exp_* --output experiments/summary.csv
+```
 
 ----------------------------------------------------------------
 付録: すぐ使える実行コマンド例
@@ -241,6 +572,6 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 
 ----------------------------------------------------------------
 最後に
-- この実験計画書は「実験の差分比較性」と「再現性」を最優先に設計しています。  
-- まずは A (軽量ランナー) と `train_timeseries_uncertainty_v11.py` の CLI 化を完了させ、短期の SINDy 微分法/閾値スイープを回して結果を観察してください。  
+- この実験計画書は「実験の差分比較性」と「再現性」を最優先に設計しています。
+- まずは A (軽量ランナー) と `train_timeseries_uncertainty_v11.py` の CLI 化を完了させ、短期の SINDy 微分法/閾値スイープを回して結果を観察してください。
 - 実行結果が揃ったら私に知らせてください。比較表の解析・最適モデル選択（AIC/BIC + forward stability）や、Lyapunov ペナルティ導入のための次段階実装を提案します。

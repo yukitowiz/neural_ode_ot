@@ -1,0 +1,5 @@
+(Gene_57)' =  0.347 GFAP + -0.215 Gene_84 + -0.084 Gene_96 + -0.140 Gene_33
+(GFAP)' =  0.088 Gene_57 +  0.421 GFAP + -0.321 Gene_84 + -0.198 Gene_96 + -0.096 Gene_33
+(Gene_84)' =  1.049 GFAP + -0.687 Gene_84 + -0.261 Gene_96 + -0.131 Gene_33
+(Gene_96)' = -0.125 Gene_57 +  0.962 GFAP + -0.521 Gene_84 + -0.226 Gene_96 + -0.120 Gene_33
+(Gene_33)' =  0.143 Gene_57 +  0.641 GFAP + -0.479 Gene_84 + -0.321 Gene_96

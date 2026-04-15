@@ -1,0 +1,44 @@
+name: exp_023_node_swd_0_1
+notes: "NODE with Sliced-Wasserstein loss enabled (weight=0.1) to compare against covariance loss and MMD for distribution preservation."
+seed: 42
+
+data:
+  gtex_all_h5ad: "./data/gtex.h5ad"
+  gtex_brain_h5ad: "./data/gtex_brain.h5ad"
+  use_demo: true
+
+sindy:
+  threshold: 0.05
+  degree: 1
+  differentiation: "FiniteDifference"
+  optimizer: "STLSQ"
+  alpha: 0.05
+  feature_standardize: true
+
+node:
+  use_covariance_loss: false
+  cov_loss_weight: 0.0
+  use_mmd_loss: false
+  mmd_loss_weight: 0.0
+  use_swd_loss: true
+  swd_loss_weight: 0.1
+  swd_num_projections: 16
+
+ot:
+  sinkhorn_eps: 0.05
+  unbalanced: false
+
+training:
+  autoencoder_pretrain_epochs: 30
+  autoencoder_finetune_epochs: 30
+  node_training_steps: 150
+  mc_dropout_samples: 30
+  t_continuous_steps: 100
+  forward_check_steps: 100
+  forward_blowup_threshold: 1000.0
+
+outputs:
+  save_equations: true
+  save_plots: true
+  save_metrics: true
+  keep_code_snapshot: true

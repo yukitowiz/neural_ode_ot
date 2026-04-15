@@ -1,0 +1,5 @@
+(Gene_42)' = -1.862 Gene_42 +  1.229 GFAP + -1.046 Gene_79 +  2.274 Gene_52 + -0.555 Gene_33
+(GFAP)' = -1.498 Gene_42 +  1.140 GFAP + -1.060 Gene_79 +  2.060 Gene_52 + -0.543 Gene_33
+(Gene_79)' = -1.644 Gene_42 +  1.279 GFAP + -1.134 Gene_79 +  2.053 Gene_52 + -0.398 Gene_33
+(Gene_52)' = -1.619 Gene_42 +  1.110 GFAP + -0.941 Gene_79 +  1.819 Gene_52 + -0.322 Gene_33
+(Gene_33)' = -1.135 Gene_42 +  0.960 GFAP + -1.021 Gene_79 +  1.761 Gene_52 + -0.438 Gene_33
