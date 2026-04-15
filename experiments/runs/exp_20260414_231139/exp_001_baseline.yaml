@@ -1,0 +1,55 @@
+# Baseline experiment configuration for neural_ode_ot pipeline
+# Save as: neural_ode_ot/experiments/configs/exp_001_baseline.yaml
+#
+# This config is intended to reproduce the current "baseline" run:
+# - Default SINDy: STLSQ (threshold=0.01, alpha=0.05), polynomial degree=2
+# - FiniteDifference differentiation for SINDy
+# - Default OT: Sinkhorn epsilon = 0.1
+# - NODE: no additional covariance loss
+#
+# Use with:
+# python train_timeseries_uncertainty_v11.py --config neural_ode_ot/experiments/configs/exp_001_baseline.yaml --out_dir experiments/runs/exp_001_YYYYMMDD_HHMMSS
+
+name: exp_001_baseline
+notes: "Baseline: original pipeline behavior (SINDy STLSQ threshold=0.01, FiniteDifference, OT eps=0.1)"
+
+seed: 42
+
+data:
+  gtex_all_h5ad: "./data/gtex.h5ad"
+  gtex_brain_h5ad: "./data/gtex_brain.h5ad"
+  use_demo: true    # set to false to use real h5ad files if available
+
+sindy:
+  threshold: 0.01
+  degree: 2
+  differentiation: "FiniteDifference"   # options: FiniteDifference | SmoothedFiniteDifference | Spline
+  optimizer: "STLSQ"
+  alpha: 0.05
+  feature_standardize: true
+
+node:
+  use_covariance_loss: false
+  cov_loss_weight: 0.0
+
+ot:
+  sinkhorn_eps: 0.1
+  unbalanced: false
+
+training:
+  # quick runtime knobs (kept small for baseline / demo)
+  autoencoder_pretrain_epochs: 30
+  autoencoder_finetune_epochs: 30
+  node_training_steps: 150
+  mc_dropout_samples: 30
+  t_continuous_steps: 100
+
+outputs:
+  save_equations: true
+  save_plots: true
+  save_metrics: true
+  keep_code_snapshot: true
+
+# Optional notes for experiment tracking:
+# - The runner will copy this config into the run folder and the pipeline will write metrics.json and sindy_equations.txt
+# - To reproduce on production data, set data.use_demo: false and ensure the h5ad paths are correct.

@@ -1,0 +1,67 @@
+# Threshold sweep template for SINDy experiments
+# Save copies with different threshold values (replace 0.1 with numeric value)
+#
+# Usage example (bash):
+#   for t in 0.01 0.02 0.05 0.1 0.2; do
+#     out="neural_ode_ot/experiments/configs/exp_thresh_${t}.yaml"
+#     sed "s/0.1/${t}/g" neural_ode_ot/experiments/configs/exp_thresh_template.yaml > ${out}
+#   done
+#
+# Notes:
+# - This template follows the project's config schema expected by train_timeseries_uncertainty_v11.py
+# - Adjust `training` fields to make runs lighter/faster for a sweep (recommended)
+# - Set `outputs.save_diagnostics: true` to save pred_x_mean.npy and derivative_stats.json for diagnostic analysis
+
+name: exp_thresh_template
+notes: "Template: replace 0.1 with desired STLSQ threshold (e.g. 0.01, 0.02, 0.05...)"
+
+seed: 42
+
+data:
+  gtex_all_h5ad: "./data/gtex.h5ad"
+  gtex_brain_h5ad: "./data/gtex_brain.h5ad"
+  use_demo: true    # set to false to use real h5ad files if available
+
+sindy:
+  # Replace the placeholder 0.1 with a numeric value for each experiment run
+  threshold: 0.1
+  degree: 2
+  differentiation: "SmoothedFiniteDifference"   # options: FiniteDifference | SmoothedFiniteDifference | Spline
+  optimizer: "STLSQ"
+  alpha: 0.05
+  feature_standardize: true
+  # optional smoothing sub-parameters (only used if method supports them)
+  smoothing:
+    window_length: null
+    polyorder: null
+
+node:
+  use_covariance_loss: false
+  cov_loss_weight: 0.0
+
+ot:
+  sinkhorn_eps: 0.1
+  unbalanced: false
+
+training:
+  # Shortened runtime for sweep experiments — increase in confirmatory runs
+  autoencoder_pretrain_epochs: 5
+  autoencoder_finetune_epochs: 5
+  node_training_steps: 50
+  mc_dropout_samples: 8
+  t_continuous_steps: 80
+  # forward-simulation check horizon (in high-res time steps) used to test SINDy stability
+  forward_check_steps: 100
+
+outputs:
+  save_equations: true
+  save_plots: true
+  save_metrics: true
+  keep_code_snapshot: true
+  save_diagnostics: true   # enable to write pred_x_mean.npy and derivative_stats.json
+
+# Extra notes:
+# - After generating per-threshold YAMLs, use the experiment runner:
+#     python experiments/tools/run_experiment.py --config experiments/configs/exp_thresh_0.05.yaml
+# - Compare results with:
+#     python experiments/tools/compare_experiments.py experiments/runs/exp_thresh_* --output experiments/summary_thresh.csv

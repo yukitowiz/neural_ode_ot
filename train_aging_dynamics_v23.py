@@ -575,7 +575,7 @@ def main():
     model, loss_hist = train(dataset, epochs=50, batch_size=64, latent_dim=16)
     
     target_genes = ["BDNF", "CAMK2A", "DCX", "GFAP", "AIF1"]
-    visualize_comprehensive(model, dataset, loss_hist, target_genes, n_kmeans_clusters=24)
+    visualize_comprehensive(model, dataset, loss_hist, target_genes)
     calculate_metrics(model, dataset)
 
 if __name__ == "__main__":

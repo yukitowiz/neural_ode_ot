@@ -1,0 +1,43 @@
+neural_ode_ot - merged run summary
+timestamp: 20260414_235302
+
+Quantitative metrics:
+EMD (Neural ODE): 16.268166
+Smoothness: 3.427552
+Manifold Continuity: 1.931321e-03
+
+SINDy diagnostics:
+{
+  "cfg": {
+    "degree": 2,
+    "diff_method": "FiniteDifference",
+    "threshold": 0.001,
+    "scale": true
+  },
+  "sindy_r2": 0.9997581548610007,
+  "integration_r2": null,
+  "n_zero_outputs": 0,
+  "coefficients_summary": {
+    "max_abs": 0.7994415163993835,
+    "nonzero_count": 78
+  },
+  "scaler_mean": [
+    0.07149322808167198,
+    1.972920069694519,
+    0.03950049672042951,
+    0.07422395069152117,
+    0.014409773609368131,
+    -0.0761951266694814
+  ],
+  "scaler_scale": [
+    0.028869623747860364,
+    0.011469281905231974,
+    0.030386759168563815,
+    0.04246098359191407,
+    0.013715542544733362,
+    0.03636863511964957
+  ]
+}
+
+Saved SINDy model: ./results_merged_20260414_235302/sindy_best_model.pkl
+\nNotes & suggestions:\n - If SINDy returns many 0.000 coefficients or very low/negative R^2, try:\n    * Increase time resolution (more t points) and smoothing before differentiation.\n    * Use SmoothedFiniteDifference in pysindy and reduce STLSQ threshold.\n    * Remove genes with near-zero variance from SINDy inputs.\n    * Inspect Autoencoder reconstructions to ensure no mode collapse.\n

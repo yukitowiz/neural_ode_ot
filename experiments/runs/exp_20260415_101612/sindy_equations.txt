@@ -1,0 +1,32 @@
+Cluster 0 (Ref: ['CAMK2A'])
+(Gene_79)' = -0.154 CAMK2A +  0.068 Gene_42 +  0.046 Gene_64 + -0.221 Gene_79 Gene_42 +  0.194 Gene_79 Gene_32 + -0.264 Gene_79 Gene_64 + -0.088 CAMK2A Gene_32 +  0.089 CAMK2A Gene_64 +  0.046 Gene_42^2 +  0.074 Gene_42 Gene_32 +  0.175 Gene_42 Gene_64 + -0.119 Gene_32^2 +  0.157 Gene_32 Gene_64
+(CAMK2A)' = -0.217 1 + -0.040 CAMK2A +  0.231 Gene_42 +  0.482 Gene_79^2 +  0.267 Gene_79 CAMK2A + -0.606 Gene_79 Gene_42 + -0.021 Gene_79 Gene_32 + -0.374 Gene_79 Gene_64 + -0.109 CAMK2A Gene_42 + -0.358 CAMK2A Gene_32 +  0.406 CAMK2A Gene_64 +  0.208 Gene_42^2 +  0.032 Gene_42 Gene_64 +  0.277 Gene_32 Gene_64 + -0.089 Gene_64^2
+(Gene_42)' = -0.071 1 +  0.227 Gene_79 + -0.274 CAMK2A + -0.135 Gene_42 + -0.199 Gene_32 +  0.266 Gene_64 +  0.494 Gene_79 CAMK2A + -0.367 Gene_79 Gene_42 +  0.171 Gene_79 Gene_32 + -0.279 Gene_79 Gene_64 + -0.464 CAMK2A Gene_42 + -0.159 CAMK2A Gene_32 +  0.196 CAMK2A Gene_64 +  0.463 Gene_42^2 + -0.247 Gene_42 Gene_64 +  0.147 Gene_32 Gene_64 +  0.087 Gene_64^2
+(Gene_32)' = -0.157 CAMK2A +  0.150 Gene_42 + -0.141 Gene_79 Gene_42 +  0.187 Gene_79 Gene_32 + -0.180 Gene_79 Gene_64 +  0.112 CAMK2A^2 + -0.291 CAMK2A Gene_42 +  0.144 CAMK2A Gene_64 +  0.175 Gene_42^2 +  0.127 Gene_42 Gene_64 + -0.092 Gene_32^2 +  0.062 Gene_32 Gene_64 + -0.114 Gene_64^2
+(Gene_64)' = -0.130 1 +  0.101 Gene_79 +  0.158 Gene_79 Gene_32 + -0.141 Gene_79 Gene_64 + -0.103 CAMK2A Gene_32 +  0.179 CAMK2A Gene_64
+
+
+Cluster 1 (Ref: ['GFAP'])
+(Gene_74)' = -0.149 1 + -0.140 Gene_63 + -0.087 Gene_35 +  0.147 Gene_23^2 + -0.151 Gene_23 Gene_18 +  0.087 Gene_18^2
+(Gene_23)' = -0.141 1 + -0.106 Gene_18 + -0.118 Gene_35 +  0.119 Gene_74^2 +  0.203 Gene_23^2 + -0.163 Gene_23 Gene_18 + -0.192 Gene_23 Gene_63 +  0.061 Gene_18^2
+(Gene_18)' = -0.212 1 + -0.124 Gene_63 + -0.140 Gene_35 +  0.132 Gene_74^2 + -0.111 Gene_74 Gene_18 +  0.203 Gene_74 Gene_63 +  0.109 Gene_23^2 + -0.156 Gene_23 Gene_18 +  0.108 Gene_18^2 + -0.193 Gene_63 Gene_35
+(Gene_63)' =  0.112 Gene_18 +  0.334 Gene_74 Gene_63 + -0.060 Gene_18 Gene_63 + -0.189 Gene_63^2 + -0.207 Gene_63 Gene_35
+(Gene_35)' = -0.074 1 +  0.075 Gene_23 + -0.146 Gene_18 + -0.023 Gene_63 + -0.024 Gene_35 +  0.172 Gene_74 Gene_23 + -0.012 Gene_74 Gene_18 + -0.437 Gene_74 Gene_63 +  0.174 Gene_23^2 + -0.300 Gene_23 Gene_18 +  0.085 Gene_23 Gene_63 +  0.259 Gene_18 Gene_63 +  0.152 Gene_18 Gene_35
+
+
+Cluster 2 (Ref: ['REST'])
+(Gene_17)' = -0.165 Gene_60 +  0.243 REST + -0.314 Gene_68 +  0.109 Gene_56 +  0.213 Gene_17 REST + -0.132 Gene_17 Gene_68 + -0.236 Gene_60^2 +  0.200 Gene_60 REST + -0.121 REST^2 +  0.099 Gene_56^2
+(Gene_60)' = -0.064 1 + -0.274 Gene_17 + -0.127 Gene_60 +  0.226 REST + -0.065 Gene_68 +  0.226 Gene_56 + -0.045 Gene_17 Gene_68 +  0.135 Gene_17 Gene_56 + -0.110 Gene_60^2 +  0.142 Gene_60 REST + -0.052 REST^2
+(REST)' =  0.108 Gene_17 + -0.317 Gene_60 +  0.318 REST + -0.463 Gene_68 +  0.162 Gene_56 + -0.156 Gene_17 Gene_68 +  0.191 Gene_17 Gene_56 + -0.203 Gene_60^2 +  0.291 Gene_60 REST + -0.134 REST^2 +  0.121 REST Gene_68 + -0.042 Gene_68^2
+(Gene_68)' =  0.070 1 + -0.764 Gene_17 + -0.075 Gene_60 +  0.548 REST + -0.240 Gene_68 +  0.425 Gene_56 + -0.148 Gene_17^2 +  0.422 Gene_17 Gene_60 + -0.219 Gene_17 REST +  0.003 Gene_17 Gene_68 + -0.414 Gene_60^2 +  0.264 Gene_60 REST + -0.224 Gene_60 Gene_56 + -0.222 REST^2 +  0.205 REST Gene_68 +  0.563 REST Gene_56 + -0.202 Gene_68 Gene_56 +  0.033 Gene_56^2
+(Gene_56)' = -0.120 1 + -0.141 Gene_68 + -0.108 Gene_60 Gene_56 +  0.175 Gene_56^2
+
+
+Cluster 5 (Ref: ['BDNF'])
+(AIF1)' =  0.171 1 + -0.095 AIF1 +  0.144 Gene_28 +  0.126 AIF1 Gene_28 +  0.157 Gene_28^2 + -0.248 Gene_28 BDNF + -0.258 Gene_28 Gene_13 +  0.196 BDNF Gene_13 + -0.093 Gene_13^2
+(Gene_28)' = -0.111 AIF1 +  0.140 Gene_13 +  0.092 Gene_28^2 + -0.092 Gene_28 BDNF
+(Gene_14)' = -0.088 BDNF +  0.155 Gene_13 +  0.093 AIF1 Gene_14 +  0.125 Gene_28 Gene_14 + -0.171 Gene_28 BDNF +  0.236 Gene_28 Gene_13 + -0.110 Gene_14 Gene_13 + -0.160 Gene_13^2
+(BDNF)' = -0.173 AIF1 +  0.281 Gene_28 + -0.102 BDNF +  0.097 Gene_13 +  0.219 AIF1 Gene_28 +  0.138 AIF1 Gene_14 + -0.200 AIF1 Gene_13 + -0.170 Gene_28 BDNF
+(Gene_13)' = -0.063 BDNF + -0.113 AIF1 Gene_28 +  0.177 Gene_28^2 + -0.058 Gene_14 Gene_13
+
+

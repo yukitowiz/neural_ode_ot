@@ -1,0 +1,5 @@
+(Gene_74)' =  0.264 Gene_23 + -0.149 Gene_63 + -0.159 Gene_35
+(Gene_23)' =  0.101 Gene_23^2 + -0.155 Gene_23 Gene_18
+(Gene_18)' =  0.122 1 +  0.321 Gene_63 + -0.102 Gene_35 +  0.243 Gene_23 Gene_18 + -0.444 Gene_63 Gene_35
+(Gene_63)' =  0.000
+(Gene_35)' =  0.222 Gene_23 + -0.146 Gene_18

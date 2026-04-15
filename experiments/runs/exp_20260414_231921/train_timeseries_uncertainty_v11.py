@@ -1,0 +1,615 @@
+# %% [markdown]
+# ヒト脳遺伝子発現データの時系列ダイナミクス推定と因果探索
+# 1. データのロードとZスコア事前標準化 (モード崩壊の防止)
+# 2. ハイブリッド表現学習 (Autoencoder)
+# 3. 潜在空間での最適輸送(OT) と Neural ODE の学習
+# 4. 定量的評価: EMD(Wasserstein距離), Smoothness, scTRAM(連続性)
+# 5. [生物学的発見] 力学的特徴 (発現量・速度・加速度) に基づく軌道クラスタリング
+# 6. リファレンスマッピングによる新規マーカーの客観的同定
+# 7. モジュール内 SINDy (Module-specific SINDy) による方程式抽出
+#
+# 変更点: このスクリプトは実験ランナーと連携できるように
+#  - YAML/JSON 設定ファイルを受け取る `--config` 引数
+#  - 出力先ディレクトリを指定する `--out_dir` 引数
+# をサポートします。実行例:
+#   python neural_ode_ot/train_timeseries_uncertainty_v11.py --config experiments/configs/exp_001_baseline.yaml --out_dir experiments/runs/exp_001_YYYYMMDD_HHMMSS
+#
+# 設定が与えられない場合はデフォルト値で実行し、出力は ./experiments/runs/{name}_{timestamp} に保存されます。
+#
+# %%
+#
+# 変更点: CLI での config 読み取りと `--out_dir` 指定を導入し、
+# 実験ランナーが期待する構造化された出力 (`metrics.json`, `sindy_equations.txt`,
+# `config.yaml` コピー, optional `git_info.json`) を書き出すようにしました。
+#
+# 使い方:
+# python neural_ode_ot/train_timeseries_uncertainty_v11.py --config experiments/configs/exp_001_baseline.yaml --out_dir experiments/runs/exp_001_YYYYMMDD_HHMMSS
+#
+# config は任意ですが YAML 形式で SINDy/Node/OT のハイパなどを与えられます。
+# 設定が無い場合はこれまでのデフォルト動作（スクリプト埋め込みのハイパ）で実行します。
+
+# %%
+import os
+import sys
+import json
+import yaml
+import shutil
+import subprocess
+from datetime import datetime
+import io
+import contextlib
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import scanpy as sc
+import scipy.sparse
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+from torchdiffeq import odeint
+import ot
+from scipy.spatial.distance import cdist
+from scipy.stats import wasserstein_distance
+import pysindy as ps
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans
+import umap.umap_ as umap
+from tqdm.auto import tqdm
+import warnings
+warnings.filterwarnings('ignore')
+
+np.random.seed(42)
+torch.manual_seed(42)
+zero = int(0)
+one = int(1)
+
+# ==========================================
+# CLI / Config utilities
+# ==========================================
+import argparse
+
+DEFAULT_CONFIG = {
+    "name": "exp_default",
+    "seed": 42,
+    "data": {
+        "gtex_all_h5ad": "./data/gtex.h5ad",
+        "gtex_brain_h5ad": "./data/gtex_brain.h5ad",
+        "use_demo": True
+    },
+    "sindy": {
+        "threshold": 0.01,
+        "degree": 2,
+        "differentiation": "FiniteDifference",  # options: FiniteDifference, SmoothedFiniteDifference, Spline
+        "optimizer": "STLSQ",
+        "alpha": 0.05,
+        "feature_standardize": True
+    },
+    "node": {
+        "use_covariance_loss": False,
+        "cov_loss_weight": 0.0
+    },
+    "ot": {
+        "sinkhorn_eps": 0.1,
+        "unbalanced": False
+    },
+    "outputs": {
+        "save_equations": True,
+        "save_plots": True
+    }
+}
+
+
+def load_config(path):
+    if path is None:
+        return DEFAULT_CONFIG
+    with open(path, 'r') as f:
+        cfg = yaml.safe_load(f)
+    # Merge defaults (simple shallow merge)
+    merged = DEFAULT_CONFIG.copy()
+    for k, v in cfg.items():
+        if isinstance(v, dict) and k in merged:
+            merged[k] = {**merged[k], **v}
+        else:
+            merged[k] = v
+    return merged
+
+
+def snapshot_code_and_git(out_dir, entry_script_path):
+    info = {}
+    # copy the script
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+        shutil.copy(entry_script_path, os.path.join(out_dir, os.path.basename(entry_script_path)))
+    except Exception:
+        pass
+    # git info
+    try:
+        git_hash = subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode().strip()
+        git_diff = subprocess.check_output(['git', 'diff', '--name-only']).decode().splitlines()
+        info['git_hash'] = git_hash
+        info['git_uncommitted_files'] = git_diff
+    except Exception:
+        info['git_hash'] = None
+        info['git_uncommitted_files'] = None
+    try:
+        with open(os.path.join(out_dir, 'git_info.json'), 'w') as fh:
+            json.dump(info, fh, indent=2)
+    except Exception:
+        pass
+    return info
+
+
+def write_metrics(out_dir, metrics):
+    try:
+        with open(os.path.join(out_dir, 'metrics.json'), 'w') as fh:
+            json.dump(metrics, fh, indent=2)
+    except Exception:
+        print("Failed to write metrics.json", file=sys.stderr)
+
+
+def save_text(out_dir, fname, text):
+    try:
+        with open(os.path.join(out_dir, fname), 'w') as fh:
+            fh.write(text)
+    except Exception:
+        print(f"Failed to write {fname}", file=sys.stderr)
+
+
+# ==========================================
+# Main experimental pipeline (mostly unchanged)
+# ==========================================
+def run_pipeline(cfg, out_dir):
+    # Setup seeds
+    seed = cfg.get('seed', 42)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+    # Data paths from config
+    GTEX_ALL_H5AD = cfg['data'].get('gtex_all_h5ad', "./data/gtex.h5ad")
+    GTEX_BRAIN_H5AD = cfg['data'].get('gtex_brain_h5ad', "./data/gtex_brain.h5ad")
+    use_demo = cfg['data'].get('use_demo', True)
+
+    # create out_dir
+    os.makedirs(out_dir, exist_ok=True)
+    # Save the config copy
+    try:
+        with open(os.path.join(out_dir, 'config.yaml'), 'w') as fh:
+            yaml.safe_dump(cfg, fh)
+    except Exception:
+        pass
+
+    # If git available, snapshot
+    snapshot_code_and_git(out_dir, os.path.abspath(__file__))
+
+    # Data load (unchanged)
+    def to_tensor(X_mat):
+        if scipy.sparse.issparse(X_mat):
+            return torch.tensor(X_mat.toarray(), dtype=torch.float32)
+        return torch.tensor(X_mat, dtype=torch.float32)
+
+    if os.path.exists(GTEX_ALL_H5AD) and os.path.exists(GTEX_BRAIN_H5AD) and not use_demo:
+        adata_all = ad.read_h5ad(GTEX_ALL_H5AD)
+        adata_brain = ad.read_h5ad(GTEX_BRAIN_H5AD)
+    else:
+        print("デモ用データを生成します...")
+        n_samples, n_genes = 2000, 100
+        lam = np.random.gamma(shape=2.0, scale=2.0, size=(n_samples, n_genes))
+        X = np.random.poisson(lam=lam).astype(np.float32)
+
+        tissues_tuple = ('Brain', 'Liver', 'Heart', 'Skin', 'Muscle')
+        obs = pd.DataFrame({
+            'age_numerical': np.random.uniform(0, 80, n_samples),
+            'tissue': np.random.choice(tissues_tuple, n_samples, p=(0.2, 0.2, 0.2, 0.2, 0.2))
+        })
+        var_df = pd.DataFrame(index=[f"Gene_{i}" for i in range(n_genes)])
+
+        # 評価用の既知マーkerを仕込む
+        known_markers = list(("BDNF", "CAMK2A", "DCX", "GFAP", "AIF1", "REST"))
+        for i, m_gene in enumerate(known_markers):
+            if i < n_genes:
+                var_df.rename(index={f"Gene_{i}": m_gene}, inplace=True)
+
+        adata_all = ad.AnnData(X=X, obs=obs, var=var_df)
+        sc.pp.normalize_total(adata_all, target_sum=1e4)
+        sc.pp.log1p(adata_all)
+        adata_brain = adata_all[adata_all.obs['tissue'] == 'Brain'].copy()
+
+    # 欠損区間のシミュレーション (30-40歳をホールドアウト)
+    adata_brain = adata_brain[adata_brain.obs.sort_values('age_numerical').index].copy()
+    test_mask = (adata_brain.obs['age_numerical'] >= 30.0) & (adata_brain.obs['age_numerical'] <= 40.0)
+
+    adata_train = adata_brain[~test_mask].copy()
+    adata_test = adata_brain[test_mask].copy()
+
+    # 全遺伝子の事前標準化（モード崩壊防止）
+    scaler = StandardScaler()
+    X_train_raw = adata_train.X.toarray() if scipy.sparse.issparse(adata_train.X) else adata_train.X
+    X_train_scaled = scaler.fit_transform(X_train_raw)
+
+    X_test_raw = adata_test.X.toarray() if scipy.sparse.issparse(adata_test.X) else adata_test.X
+    X_test_scaled = scaler.transform(X_test_raw)
+
+    X_all_raw = adata_all.X.toarray() if scipy.sparse.issparse(adata_all.X) else adata_all.X
+    X_all_scaled = scaler.transform(X_all_raw)
+
+    t_train = torch.tensor(adata_train.obs['age_numerical'].values, dtype=torch.float32)
+    x_train = torch.tensor(X_train_scaled, dtype=torch.float32)
+    t_test = torch.tensor(adata_test.obs['age_numerical'].values, dtype=torch.float32)
+    x_test_true = torch.tensor(X_test_scaled, dtype=torch.float32)
+
+    x_all_tensor = torch.tensor(X_all_scaled, dtype=torch.float32)
+    t_all_tensor = torch.tensor(adata_all.obs['age_numerical'].values, dtype=torch.float32)
+
+    print(f"Train samples: {x_train.shape}, Test samples: {x_test_true.shape}")
+
+    # %% Autoencoder
+    class RobustCellAutoencoder(nn.Module):
+        def __init__(self, input_dim, hidden_dim=64):
+            super().__init__()
+            self.encoder = nn.Sequential(
+                nn.Linear(input_dim + 1, 256), nn.LayerNorm(256), nn.GELU(), nn.Linear(256, hidden_dim)
+            )
+            self.decoder = nn.Sequential(
+                nn.Linear(hidden_dim, 256), nn.LayerNorm(256), nn.GELU(), nn.Linear(256, input_dim)
+            )
+
+        def encode(self, x, t):
+            return self.encoder(torch.cat([x, t], dim=-1))
+
+        def decode(self, z):
+            return self.decoder(z)
+
+    x_brn = x_train.unsqueeze(zero)
+    t_brn = t_train.unsqueeze(zero).unsqueeze(-1)
+    x_all_batch = x_all_tensor.unsqueeze(zero)
+    t_all_batch = t_all_tensor.unsqueeze(zero).unsqueeze(-1)
+
+    _, _, num_genes = x_brn.shape
+    hidden_dim = int(64)
+
+    model_hybrid = RobustCellAutoencoder(input_dim=num_genes, hidden_dim=hidden_dim)
+
+    # Phase 1: All Tissues
+    opt_hybrid_pre = optim.Adam(model_hybrid.parameters(), lr=1e-3)
+    for epoch in tqdm(range(30), desc="Phase 1 (Pre-training)"):
+        opt_hybrid_pre.zero_grad()
+        loss = F.smooth_l1_loss(model_hybrid.decode(model_hybrid.encode(x_all_batch, t_all_batch)), x_all_batch)
+        loss.backward()
+        opt_hybrid_pre.step()
+
+    # Phase 2: Brain Data
+    opt_hybrid_ft = optim.Adam(model_hybrid.parameters(), lr=1e-4)
+    for epoch in tqdm(range(30), desc="Phase 2 (Fine-tuning)"):
+        opt_hybrid_ft.zero_grad()
+        loss_h = F.smooth_l1_loss(model_hybrid.decode(model_hybrid.encode(x_brn, t_brn)), x_brn)
+        loss_h.backward()
+        opt_hybrid_ft.step()
+
+    model_hybrid.eval()
+    with torch.no_grad():
+        z_train_tensor = model_hybrid.encode(x_brn, t_brn).squeeze(zero)
+
+    # %% OT and NODE
+    num_bins = 5
+    age_bins = np.digitize(t_train.numpy(), bins=np.histogram_bin_edges(t_train.numpy(), bins=num_bins))
+    unique_bins = np.unique(age_bins)
+
+    Z_binned = [z_train_tensor[age_bins == b].numpy() for b in unique_bins]
+    t_binned = [t_train[age_bins == b].mean().item() for b in unique_bins]
+
+    ot_trajectories_z = [Z_binned[zero]]
+    current_Z = Z_binned[zero]
+
+    sinkhorn_eps = cfg['ot'].get('sinkhorn_eps', 0.1)
+
+    for i in range(len(unique_bins) - 1):
+        Z1, Z2 = current_Z, Z_binned[i + 1]
+        a, b = np.ones(len(Z1)) / len(Z1), np.ones(len(Z2)) / len(Z2)
+        M = cdist(Z1, Z2, metric='sqeuclidean')
+        if M.max() > 0:
+            M /= M.max()
+        P = ot.sinkhorn(a, b, M, sinkhorn_eps)
+        current_Z = (P / a[:, None]) @ Z2
+        ot_trajectories_z.append(current_Z)
+
+    ot_trajectories_z = torch.tensor(np.array(ot_trajectories_z), dtype=torch.float32)
+    t_tensor = torch.tensor(t_binned, dtype=torch.float32)
+    z0_all = ot_trajectories_z[zero]
+
+    # Neural ODE
+    class VectorFieldNet(nn.Module):
+        def __init__(self, dim, dropout_p=0.1):
+            super().__init__()
+            self.net = nn.Sequential(nn.Linear(dim, 64), nn.Tanh(), nn.Dropout(p=dropout_p), nn.Linear(64, dim))
+
+        def forward(self, t, z):
+            return self.net(z)
+
+    node_vf = VectorFieldNet(hidden_dim)
+    opt_node = optim.Adam(node_vf.parameters(), lr=1e-3)
+    for _ in tqdm(range(150), desc="NODE Training"):
+        opt_node.zero_grad()
+        pred_z = odeint(node_vf, z0_all, t_tensor, method='rk4')
+        loss = F.smooth_l1_loss(pred_z, ot_trajectories_z)
+        loss.backward()
+        opt_node.step()
+
+    # 高解像度での推論 (MC Dropoutによる不確実性推定)
+    t_continuous = torch.linspace(t_tensor.min().item(), t_tensor.max().item(), steps=100)
+    node_vf.train()
+    predictions_z = list()
+    with torch.no_grad():
+        for _ in range(30):
+            z0_sampled = z0_all + z0_all.std(dim=0) * 0.1 * torch.randn_like(z0_all)
+            predictions_z.append(odeint(node_vf, z0_sampled, t_continuous, method='rk4').unsqueeze(zero))
+
+    pred_z_tensor = torch.cat(predictions_z, dim=0).mean(dim=0)
+    with torch.no_grad():
+        # Shape: [time_steps, cells, genes] -> 細胞平均をとって [time_steps, genes]
+        pred_x_mean = model_hybrid.decode(pred_z_tensor).mean(dim=1).numpy()
+
+    # 定量評価
+    w_dist = wasserstein_distance(pred_x_mean[len(pred_x_mean) // 2].flatten(), x_test_true.numpy().flatten())
+    smoothness = np.linalg.norm(np.diff(pred_x_mean, n=2, axis=0))
+    sctram_continuity = np.var(pred_x_mean, axis=0).mean()  # 平坦化(モード崩壊)していないかの指標
+
+    print(f"\n[評価] EMD: {w_dist:.4f}, Smoothness: {smoothness:.4f}, scTRAM: {sctram_continuity:.4e}")
+
+    # === Kinematic clustering & reference mapping ===
+    print("\n=== 力学的特徴 (Kinematics) に基づくデータ駆動型マーカー探索 ===")
+
+    # [time_steps, genes] -> [genes, time_steps]
+    x_traj = pred_x_mean.T
+
+    # 1. 力学的特徴の抽出: 速度(Velocity) と 加速度(Acceleration)
+    v_traj = np.gradient(x_traj, axis=1)
+    a_traj = np.gradient(v_traj, axis=1)
+
+    # 2. 特徴量ごとのスケーリング (スケールではなく形を重視)
+    scaler_k = StandardScaler()
+    x_norm = scaler_k.fit_transform(x_traj.T).T
+    v_norm = scaler_k.fit_transform(v_traj.T).T
+    a_norm = scaler_k.fit_transform(a_traj.T).T
+
+    # 3. 動的特徴マトリックスの結合 [genes, time_steps * 3]
+    dynamic_features = np.hstack([x_norm, v_norm, a_norm])
+
+    # 4. KMeans + UMAP による教師なしクラスタリング
+    n_clusters = int(8)
+    kmeans = KMeans(n_clusters=n_clusters, random_state=42)
+    cluster_labels = kmeans.fit_predict(dynamic_features)
+
+    reducer = umap.UMAP(n_neighbors=15, min_dist=0.1, metric='euclidean', random_state=42)
+    umap_embedding = reducer.fit_transform(dynamic_features)
+
+    if cfg['outputs'].get('save_plots', True):
+        try:
+            fig, ax = plt.subplots(figsize=(10, 8))
+            scatter = ax.scatter(umap_embedding[:, zero], umap_embedding[:, one],
+                                 c=cluster_labels, cmap='tab10', s=20, alpha=0.6)
+            target_markers = list(("BDNF", "CAMK2A", "GFAP", "REST"))
+            found_targets = [g for g in target_markers if g in adata_train.var_names]
+
+            cluster_to_target = {}
+            for g in found_targets:
+                idx = adata_train.var_names.get_loc(g)
+                c_label = cluster_labels[idx]
+                cluster_to_target[g] = c_label
+
+                ax.scatter(umap_embedding[idx, zero], umap_embedding[idx, one], color='red', s=120, edgecolors='black',
+                           zorder=5)
+                ax.annotate(f"{g} (C{c_label})", (umap_embedding[idx, zero], umap_embedding[idx, one]),
+                            xytext=(5, 5), textcoords='offset points', fontweight='bold')
+
+            ax.set_title("Kinematic Trajectory Clustering (Position, Velocity, Acceleration)")
+            plt.colorbar(scatter, ax=ax, label="Dynamic Cluster Label")
+            plt.savefig(os.path.join(out_dir, "kinematic_umap_clusters.png"), dpi=300, bbox_inches='tight')
+            plt.close()
+        except Exception as e:
+            print("Failed to save UMAP plot:", e)
+
+    # --- Reference mapping and representative extraction ---
+    target_markers = list(("BDNF", "CAMK2A", "GFAP", "REST"))
+    found_targets = [g for g in target_markers if g in adata_train.var_names]
+
+    cluster_to_target = {}
+    for g in found_targets:
+        idx = adata_train.var_names.get_loc(g)
+        c_label = cluster_labels[idx]
+        cluster_to_target[g] = c_label
+
+    target_clusters = set(cluster_to_target.values())
+    cluster_representative_genes = {}
+
+    for c_label in target_clusters:
+        # このクラスタに属する全遺伝子のインデックス
+        c_indices = np.where(cluster_labels == c_label)[zero]
+
+        # クラスタ重心(Centroid)の計算
+        centroid = kmeans.cluster_centers_[c_label]
+
+        # 重心からの距離を計算し、最も動態が典型的なトップ遺伝子を抽出
+        distances = np.linalg.norm(dynamic_features[c_indices] - centroid, axis=1)
+        top_k_idx = c_indices[np.argsort(distances)[:5]]
+
+        ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
+        print(f"\n[Cluster {c_label}] 代表的遺伝子 (Reference: {', '.join(ref_genes)})")
+
+        cluster_representative_genes[c_label] = top_k_idx
+
+        for rank, idx in enumerate(top_k_idx):
+            print(f"  {rank + 1}. {adata_train.var_names[idx]} (Dist to centroid: {distances[np.argsort(distances)[rank]]:.4f})")
+
+        # --- クラスタの代表軌道をプロット ---
+        if cfg['outputs'].get('save_plots', True):
+            try:
+                fig, ax = plt.subplots(figsize=(10, 5))
+                for idx in top_k_idx:
+                    gene_name = adata_train.var_names[idx]
+                    # 元のスケール(Scaled Expression)でプロット
+                    ax.plot(t_continuous.numpy(), x_traj[idx], linewidth=2, label=f'{gene_name}')
+
+                ax.set_title(f'Cluster {c_label} Dynamic Trajectories (Ref: {ref_genes})')
+                ax.set_xlabel('Age (Numerical)')
+                ax.set_ylabel('Scaled Expression')
+                ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+                plt.grid(True, linestyle='--', alpha=0.6)
+                plt.savefig(os.path.join(out_dir, f"cluster_{c_label}_top_trajectories.png"), dpi=300, bbox_inches='tight')
+                plt.close()
+            except Exception as e:
+                print("Failed to save cluster trajectories:", e)
+
+    # === Module-specific SINDy ===
+    print("\n=== モジュール内 SINDy (Module-specific SINDy) による方程式抽出 ===")
+
+    # build library and optimizer from config
+    sindy_cfg = cfg.get('sindy', {})
+    degree = sindy_cfg.get('degree', 2)
+    poly_library = ps.PolynomialLibrary(degree=degree, include_interaction=True)
+
+    threshold = sindy_cfg.get('threshold', 0.01)
+    alpha = sindy_cfg.get('alpha', 0.05)
+    optimizer_sindy = ps.STLSQ(threshold=threshold, alpha=alpha)
+
+    sindy_results_text = io.StringIO()
+    sindy_metrics = {
+        "total_nonzero_terms": 0,
+        "max_coeff_abs": 0.0,
+        "models": {}
+    }
+
+    for c_label, top_indices in cluster_representative_genes.items():
+        ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
+        print(f"\n>> Extracting equations for Cluster {c_label} (Ref: {ref_genes})")
+
+        feature_names = [adata_train.var_names[i] for i in top_indices]
+        model_sindy = ps.SINDy(optimizer=optimizer_sindy, feature_library=poly_library)
+
+        # 該当モジュールの軌道データ [time_steps, n_genes_in_module]
+        module_traj = x_traj[top_indices].T
+
+        # optional feature standardize before fitting
+        if sindy_cfg.get('feature_standardize', True):
+            scaler_feat = StandardScaler()
+            module_traj_std = scaler_feat.fit_transform(module_traj)
+        else:
+            module_traj_std = module_traj
+
+        try:
+            # choose differentiation method if specified
+            diff_method_name = sindy_cfg.get('differentiation', 'FiniteDifference')
+            if diff_method_name == 'SmoothedFiniteDifference':
+                diff_method = ps.SmoothedFiniteDifference()
+            elif diff_method_name == 'Spline':
+                diff_method = ps.Spline()
+            else:
+                diff_method = ps.FiniteDifference()
+            model_sindy = ps.SINDy(optimizer=optimizer_sindy, feature_library=poly_library,
+                                   differentiation_method=diff_method)
+            model_sindy.fit(module_traj_std, t=t_continuous.numpy(), feature_names=feature_names)
+            r2 = model_sindy.score(module_traj_std, t=t_continuous.numpy())
+            print(f"  Fit R^2 Score: {r2:.4f}")
+
+            # capture textual representation
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                model_sindy.print()
+            eq_text = buf.getvalue()
+            sindy_results_text.write(f"Cluster {c_label} (Ref: {ref_genes})\n")
+            sindy_results_text.write(eq_text + "\n\n")
+
+            # compute metrics for this model
+            coeffs_list = model_sindy.coefficients()
+            nonzero = 0
+            max_coeff = 0.0
+            for arr in coeffs_list:
+                nonzero += int(np.sum(np.abs(arr) > 1e-8))
+                if arr.size > 0:
+                    max_coeff = max(max_coeff, float(np.max(np.abs(arr))))
+            sindy_metrics['total_nonzero_terms'] += nonzero
+            sindy_metrics['max_coeff_abs'] = max(sindy_metrics['max_coeff_abs'], max_coeff)
+            sindy_metrics['models'][str(c_label)] = {
+                "r2": float(r2),
+                "nonzero": int(nonzero),
+                "max_coeff": float(max_coeff)
+            }
+
+            if cfg['outputs'].get('save_equations', True):
+                # append per-cluster equation files
+                save_text(out_dir, f"sindy_cluster_{c_label}_equations.txt", eq_text)
+
+        except Exception as e:
+            print(f"  SINDy Fit Failed for cluster {c_label}: {e}")
+            sindy_results_text.write(f"Cluster {c_label} Fit Failed: {e}\n\n")
+
+    # Save aggregated SINDy text
+    save_text(out_dir, "sindy_equations.txt", sindy_results_text.getvalue())
+
+    # === Pack up metrics ===
+    metrics = {
+        "EMD": float(w_dist),
+        "smoothness": float(smoothness),
+        "scTRAM": float(sctram_continuity),
+        "sindy_total_nonzero_terms": int(sindy_metrics.get('total_nonzero_terms', 0)),
+        "sindy_max_coeff_abs": float(sindy_metrics.get('max_coeff_abs', 0.0)),
+    }
+    # Merge per-model metrics
+    for k, v in sindy_metrics['models'].items():
+        metrics[f"sindy_cluster_{k}_r2"] = v['r2']
+        metrics[f"sindy_cluster_{k}_nonzero"] = int(v['nonzero'])
+        metrics[f"sindy_cluster_{k}_max_coeff"] = float(v['max_coeff'])
+
+    # optional node/ot diagnostics placeholders
+    # compute simple covariance mismatch diagnostic (if enabled)
+    if cfg['node'].get('use_covariance_loss', False):
+        try:
+            # compute covariance matrix of latent populations at each binned time and compare means
+            covs = []
+            for z in ot_trajectories_z.numpy():
+                covs.append(np.cov(z.T))
+            covs = np.array(covs)
+            cov_mean = np.mean([np.linalg.norm(cov) for cov in covs])
+            metrics['node_covariance_norm_mean'] = float(cov_mean)
+        except Exception:
+            pass
+
+    # write metrics.json
+    write_metrics(out_dir, metrics)
+
+    print(f"\nAll outputs saved to: {out_dir}")
+    return metrics
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train timeseries uncertainty pipeline with experiment runner hooks.")
+    parser.add_argument("--config", type=str, default=None, help="Path to YAML config file (optional).")
+    parser.add_argument("--out_dir", type=str, default=None, help="Directory to write outputs. If omitted, creates ./experiments/runs/{name}_{timestamp}")
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    cfg = load_config(args.config)
+    # determine out_dir
+    if args.out_dir is not None:
+        out_dir = args.out_dir
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_dir = os.path.join("experiments", "runs", f"{cfg.get('name','exp')}_{timestamp}")
+    # ensure parent exists
+    os.makedirs(out_dir, exist_ok=True)
+    # run
+    try:
+        metrics = run_pipeline(cfg, out_dir)
+    except Exception as e:
+        # try to write error log
+        try:
+            with open(os.path.join(out_dir, "error.log"), "w") as fh:
+                fh.write(str(e))
+        except Exception:
+            pass
+        print("Pipeline failed:", e)
+        raise
