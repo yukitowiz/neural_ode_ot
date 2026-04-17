@@ -92,6 +92,11 @@ DEFAULT_CONFIG = {
         "target_marker_set": "curated_neuroplasticity_v1",
         "target_markers": flatten_target_genes()
     },
+    "gene_filtering": {
+        "filter_low_variance": False,
+        "variance_percentile": 30,
+        "n_hvg": None
+    },
     "sindy": {
         "threshold": 0.01,
         "degree": 2,
@@ -314,6 +319,34 @@ def _marker_gene_names(cluster_to_target, cluster_label=None):
     if cluster_label is None:
         return list(cluster_to_target.keys())
     return [marker for marker, c in cluster_to_target.items() if c == cluster_label]
+
+
+def filter_low_variance_genes(X_scaled, variance_percentile=30, min_var_threshold=None):
+    """
+    Filter out low-variance genes based on variance percentile or threshold.
+
+    Args:
+        X_scaled: (n_samples, n_genes) array
+        variance_percentile: Keep genes above this percentile (0-100)
+        min_var_threshold: Absolute variance threshold (if set, overrides percentile)
+
+    Returns:
+        gene_mask: boolean array of shape (n_genes,) indicating genes to keep
+        variances: variance of each gene
+    """
+    variances = np.var(X_scaled, axis=0)
+
+    if min_var_threshold is not None:
+        gene_mask = variances >= min_var_threshold
+    else:
+        threshold = np.percentile(variances, variance_percentile)
+        gene_mask = variances >= threshold
+
+    n_removed = (~gene_mask).sum()
+    n_kept = gene_mask.sum()
+    print(f"Gene filtering: Removed {n_removed} low-variance genes, kept {n_kept}")
+
+    return gene_mask, variances
 
 
 def plot_umap_gene_trajectories(umap_embedding, cluster_labels, adata_train, target_markers, cluster_to_target, out_dir, title="Kinematic Trajectory Clustering (Position, Velocity, Acceleration)"):
@@ -1374,6 +1407,21 @@ def run_pipeline(cfg, out_dir):
     X_all_raw = adata_all.X.toarray() if scipy.sparse.issparse(adata_all.X) else adata_all.X
     X_all_scaled = scaler.transform(X_all_raw)
 
+    # PHASE 2: Low-variance gene filtering
+    filter_config = cfg.get('gene_filtering', {})
+    filter_low_variance = bool(filter_config.get('filter_low_variance', False))
+    variance_percentile = int(filter_config.get('variance_percentile', 30))
+
+    if filter_low_variance:
+        gene_mask, variances = filter_low_variance_genes(X_train_scaled, variance_percentile=variance_percentile)
+        X_train_scaled = X_train_scaled[:, gene_mask]
+        X_test_scaled = X_test_scaled[:, gene_mask]
+        X_all_scaled = X_all_scaled[:, gene_mask]
+        adata_train = adata_train[:, gene_mask]
+        adata_test = adata_test[:, gene_mask]
+        adata_all = adata_all[:, gene_mask]
+        print(f"Retained genes for downstream analysis: {X_train_scaled.shape[1]}")
+
     t_train = torch.tensor(adata_train.obs['age_numerical'].values, dtype=torch.float32)
     x_train = torch.tensor(X_train_scaled, dtype=torch.float32)
     t_test = torch.tensor(adata_test.obs['age_numerical'].values, dtype=torch.float32)
@@ -1384,7 +1432,7 @@ def run_pipeline(cfg, out_dir):
 
     print(f"Train samples: {x_train.shape}, Test samples: {x_test_true.shape}")
 
-    # %% Autoencoder
+    # %% Autoencoder with optional covariance loss
     class RobustCellAutoencoder(nn.Module):
         def __init__(self, input_dim, hidden_dim=64):
             super().__init__()
@@ -1400,6 +1448,27 @@ def run_pipeline(cfg, out_dir):
 
         def decode(self, z):
             return self.decoder(z)
+
+    def compute_covariance_loss(x_true, x_recon, weight=0.1):
+        """
+        Compute covariance loss to preserve gene correlations.
+        Encourages reconstruction to preserve inter-gene relationships.
+        """
+        x_true_flat = x_true.reshape(-1, x_true.shape[-1])
+        x_recon_flat = x_recon.reshape(-1, x_recon.shape[-1])
+
+        # Center
+        x_true_centered = x_true_flat - x_true_flat.mean(dim=0, keepdim=True)
+        x_recon_centered = x_recon_flat - x_recon_flat.mean(dim=0, keepdim=True)
+
+        # Compute covariance matrices
+        n = x_true_centered.shape[0]
+        cov_true = (x_true_centered.t() @ x_true_centered) / max(n - 1, 1)
+        cov_recon = (x_recon_centered.t() @ x_recon_centered) / max(n - 1, 1)
+
+        # MSE of covariance matrices
+        cov_loss = F.mse_loss(cov_recon, cov_true)
+        return weight * cov_loss
 
     x_brn = x_train.unsqueeze(zero)
     t_brn = t_train.unsqueeze(zero).unsqueeze(-1)
@@ -1419,11 +1488,20 @@ def run_pipeline(cfg, out_dir):
         loss.backward()
         opt_hybrid_pre.step()
 
-    # Phase 2: Brain Data
+    # Phase 2: Brain Data with optional covariance loss
+    use_cov_loss_ae = bool(cfg.get("node", {}).get("use_covariance_loss", False))
+    cov_loss_weight_ae = float(cfg.get("node", {}).get("cov_loss_weight", 0.0))
+
     opt_hybrid_ft = optim.Adam(model_hybrid.parameters(), lr=1e-4)
     for epoch in tqdm(range(30), desc="Phase 2 (Fine-tuning)"):
         opt_hybrid_ft.zero_grad()
-        loss_h = F.smooth_l1_loss(model_hybrid.decode(model_hybrid.encode(x_brn, t_brn)), x_brn)
+        x_recon = model_hybrid.decode(model_hybrid.encode(x_brn, t_brn))
+        loss_h = F.smooth_l1_loss(x_recon, x_brn)
+
+        # Add covariance loss if enabled
+        if use_cov_loss_ae and cov_loss_weight_ae > 0.0:
+            loss_h = loss_h + compute_covariance_loss(x_brn, x_recon, weight=cov_loss_weight_ae)
+
         loss_h.backward()
         opt_hybrid_ft.step()
 
