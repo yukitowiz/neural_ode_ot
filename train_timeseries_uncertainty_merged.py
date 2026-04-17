@@ -472,6 +472,85 @@ def load_sindy_model(path):
         log(f"Failed to load model from {path}: {e}")
         return None
 
+def validate_sindy_by_integration(model_sindy, X0, t_vals, true_traj, out_dir=OUT_DIR, name="sindy_validation", scaler=None, scale_flag=False):
+    """
+    model_sindy: fitted pysindy model
+    X0: initial condition shape [n_vars] OR [1, n_vars]
+    t_vals: 1D numpy array
+    true_traj: numpy array [T, n_vars]
+    scaler: optional sklearn StandardScaler fitted on training data (if model was trained on scaled data)
+    scale_flag: if True and scaler is None, this function will fit a scaler on true_traj (WARNING: potential data leakage).
+    Returns: dict with mse, r2, simulated (in original unscaled space)
+    Saves per-variable comparison plots and metrics JSON in out_dir.
+    """
+    from scipy.integrate import odeint as sp_odeint
+    import json
+    from sklearn.preprocessing import StandardScaler
+
+    X0 = np.array(X0).ravel()
+    t_vals = np.array(t_vals)
+    true_traj = np.array(true_traj)
+
+    # If scale_flag is enabled, operate in scaled space. This is the correct
+    # behavior when the SINDy model was fit on standardized data.
+    used_scaler = None
+    if scale_flag:
+        if scaler is not None:
+            used_scaler = scaler
+        else:
+            # WARNING: fitting scaler on the true trajectory leaks information.
+            used_scaler = StandardScaler().fit(true_traj)
+            log("Warning: validate_sindy_by_integration is fitting a scaler on the true trajectory (possible data leakage).")
+
+    try:
+        if used_scaler is not None:
+            traj_scaled = used_scaler.transform(true_traj)
+            X0_scaled = traj_scaled[0:1, :].ravel()
+
+            def f_scaled(x, t):
+                x_row = x.reshape(1, -1)
+                dx_scaled = model_sindy.predict(x_row)
+                return dx_scaled.ravel()
+
+            sim_scaled = sp_odeint(f_scaled, X0_scaled, t_vals)
+            sim = used_scaler.inverse_transform(sim_scaled)
+        else:
+            def f_raw(x, t):
+                x_row = x.reshape(1, -1)
+                dx = model_sindy.predict(x_row)
+                return dx.ravel()
+
+            sim = sp_odeint(f_raw, X0, t_vals)
+    except Exception as e:
+        log(f"SINDy integration failed: {e}")
+        return {"error": str(e)}
+
+    # compute mse and r2 vs true_traj
+    mse = float(np.mean((sim - true_traj) ** 2))
+    ss_res = float(np.sum((true_traj - sim) ** 2))
+    ss_tot = float(np.sum((true_traj - np.mean(true_traj, axis=0)) ** 2)) + 1e-12
+    r2 = 1 - ss_res / ss_tot
+
+    # save sim vs true plot for each variable (up to 10)
+    nvars = true_traj.shape[1]
+    os.makedirs(out_dir, exist_ok=True)
+    for i in range(nvars):
+        plt.figure(figsize=(6, 3))
+        plt.plot(t_vals, true_traj[:, i], label="true", linewidth=2)
+        plt.plot(t_vals, sim[:, i], label="sindy_sim", linestyle="--", linewidth=1)
+        plt.title(f"{name}_var{i}")
+        plt.legend()
+        p = os.path.join(out_dir, f"{name}_var{i}.png")
+        plt.savefig(p, dpi=150, bbox_inches='tight')
+        plt.close()
+
+    metrics = {"mse": float(mse), "r2": float(r2)}
+    metrics_path = os.path.join(out_dir, f"{name}_metrics.json")
+    with open(metrics_path, "w", encoding="utf-8") as fh:
+        json.dump(metrics, fh, indent=2)
+    log(f"SINDy integration metrics saved to {metrics_path} (mse={mse:.6e}, r2={r2:.6f})")
+    return {"mse": mse, "r2": r2, "simulated": sim}
+
 def sindy_grid_search_and_select(traj, t_vals, gene_names, out_dir=OUT_DIR,
                                  thresholds=(1e-2, 1e-3, 1e-4, 1e-5),
                                  diff_methods=None,
@@ -1118,87 +1197,6 @@ def inspect_traj_flatness(traj, gene_names=None, out_dir=OUT_DIR, prefix="flatne
     summary_path = os.path.join(out_dir, "summary.txt")
     append_summary_to_file(summary_path, summary_lines)
     return {"stats_path": stats_path, "summary_path": summary_path, "stds": stds, "amps": amps}
-
-
-def validate_sindy_by_integration(model_sindy, X0, t_vals, true_traj, out_dir=OUT_DIR, name="sindy_validation", scaler=None, scale_flag=False):
-    """
-    model_sindy: fitted pysindy model
-    X0: initial condition shape [n_vars] OR [1, n_vars]
-    t_vals: 1D numpy array
-    true_traj: numpy array [T, n_vars]
-    scaler: optional sklearn StandardScaler fitted on training data (if model was trained on scaled data)
-    scale_flag: if True and scaler is None, this function will fit a scaler on true_traj (WARNING: potential data leakage).
-    Returns: dict with mse, r2, simulated (in original unscaled space)
-    Saves per-variable comparison plots and metrics JSON in out_dir.
-    """
-    from scipy.integrate import odeint as sp_odeint
-    import json
-    from sklearn.preprocessing import StandardScaler
-
-    X0 = np.array(X0).ravel()
-    t_vals = np.array(t_vals)
-    true_traj = np.array(true_traj)
-
-    # If scale_flag is enabled, operate in scaled space. This is the correct
-    # behavior when the SINDy model was fit on standardized data.
-    used_scaler = None
-    if scale_flag:
-        if scaler is not None:
-            used_scaler = scaler
-        else:
-            # WARNING: fitting scaler on the true trajectory leaks information.
-            used_scaler = StandardScaler().fit(true_traj)
-            log("Warning: validate_sindy_by_integration is fitting a scaler on the true trajectory (possible data leakage).")
-
-    try:
-        if used_scaler is not None:
-            traj_scaled = used_scaler.transform(true_traj)
-            X0_scaled = traj_scaled[0:1, :].ravel()
-
-            def f_scaled(x, t):
-                x_row = x.reshape(1, -1)
-                dx_scaled = model_sindy.predict(x_row)
-                return dx_scaled.ravel()
-
-            sim_scaled = sp_odeint(f_scaled, X0_scaled, t_vals)
-            sim = used_scaler.inverse_transform(sim_scaled)
-        else:
-            def f_raw(x, t):
-                x_row = x.reshape(1, -1)
-                dx = model_sindy.predict(x_row)
-                return dx.ravel()
-
-            sim = sp_odeint(f_raw, X0, t_vals)
-    except Exception as e:
-        log(f"SINDy integration failed: {e}")
-        return {"error": str(e)}
-
-    # compute mse and r2 vs true_traj
-    mse = float(np.mean((sim - true_traj) ** 2))
-    ss_res = float(np.sum((true_traj - sim) ** 2))
-    ss_tot = float(np.sum((true_traj - np.mean(true_traj, axis=0)) ** 2)) + 1e-12
-    r2 = 1 - ss_res / ss_tot
-
-    # save sim vs true plot for each variable (up to 10)
-    nvars = true_traj.shape[1]
-    os.makedirs(out_dir, exist_ok=True)
-    for i in range(nvars):
-        plt.figure(figsize=(6, 3))
-        plt.plot(t_vals, true_traj[:, i], label="true", linewidth=2)
-        plt.plot(t_vals, sim[:, i], label="sindy_sim", linestyle="--", linewidth=1)
-        plt.title(f"{name}_var{i}")
-        plt.legend()
-        p = os.path.join(out_dir, f"{name}_var{i}.png")
-        plt.savefig(p, dpi=150, bbox_inches='tight')
-        plt.close()
-
-    metrics = {"mse": float(mse), "r2": float(r2)}
-    metrics_path = os.path.join(out_dir, f"{name}_metrics.json")
-    with open(metrics_path, "w", encoding="utf-8") as fh:
-        json.dump(metrics, fh, indent=2)
-    log(f"SINDy integration metrics saved to {metrics_path} (mse={mse:.6e}, r2={r2:.6f})")
-    return {"mse": mse, "r2": r2, "simulated": sim}
-
 
 def load_sindy_bundle(bundle_dir):
     """

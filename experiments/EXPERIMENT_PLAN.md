@@ -3,6 +3,13 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 作成日: 2026-04-14
 最終更新: 2026-04-15
 
+## 重要: ここから実データ前提で再出発する
+- これまでの考察と結論は、すべてデモデータ由来の結果を含んでいる。
+- そのため、既存の「結論」は採用せず、GTEx 実データで最初からやり直す。
+- 今後の実験・figure・考察は、`./data/gtex.h5ad` と `./data/gtex_brain.h5ad` が揃っていることを前提にする。
+- データが無い場合はそこで止め、モック生成や demo 分岐には戻らない。
+- 実験ログは `experiments/runs/` に残し、各 run を実データのみで比較する。
+
 ## Figure 情報の整理
 ### 保存先
 - すべての図は各 run ディレクトリ内の `plots/` に保存する。
@@ -35,9 +42,9 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 
 ## 追加メモ: Trapping SINDy の優先度引き上げ
 - 優先度中の `unbalanced OT` の前に、SINDy 側の安定性をさらに強める `Trapping SINDy` を先に検討する。
-- 現時点では `FiniteDifference + degree=1 + threshold=0.05` が forward stable だが、より強い理論的安定性を目指すため、Lyapunov 型の拘束や発散抑制ペナルティを追加する。
-- 次の段階では、`Trapping SINDy` を短期〜中期の境目に置き、`forward stability` より厳しい採用条件として扱う。
-- 現状、Trapping SINDy の実装フックは追加済みで、次は trapping penalty の重みと degree 1 / 2 の比較を回す段階である。
+- この記述を含む従来の結論群も、デモデータ由来として再評価し直す。
+- 次の段階では、実データで forward stability と trapping penalty の両方を比較する。
+- 実装フックがどうであれ、採用判断は実データの再実行結果だけで行う。
 
 ## 追加メモ: Trapping SINDy の優先度引き上げ
 - 優先度中の `unbalanced OT` の前に、SINDy 側の安定性をさらに強める `Trapping SINDy` を先に検討する。
@@ -49,8 +56,8 @@ neural_ode_ot プロジェクト — 実験管理と再現ワークフロー
 - SINDy の過学習抑制、Neural ODE / OT の manifold 保存性 (scTRAM) 改善を系統的に評価する。
 - 各実験を「差分で比較」できるようにし、再現性・追跡可能性を担保する運用ルールを定める。
 - 実験の仮説、観察、次の打ち手をこのノートに継続記録し、後から比較可能にする。
-- 現時点の有力候補は `SmoothedFiniteDifference + threshold=0.05 + degree=2`。
-- 次の比較対象は `FiniteDifference + threshold=0.05` と `degree=1` 版、さらに `alpha` の感度確認。
+- これらの候補順位はすべてデモ結果に依存していたため、いったん白紙に戻す。
+- 次の比較対象は、実データで再実行した結果から改めて決める。
 
 ## まとめ用の実験表
 | 系統 | 主候補 | 比較候補 | 主な評価軸 | 現時点の結論 |

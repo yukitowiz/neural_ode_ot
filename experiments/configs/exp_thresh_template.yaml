@@ -18,47 +18,47 @@ notes: "Template: replace __THRESHOLD__ with desired STLSQ threshold (e.g. 0.01,
 seed: 42
 
 data:
-  gtex_all_h5ad: "./data/gtex.h5ad"
-  gtex_brain_h5ad: "./data/gtex_brain.h5ad"
-  use_demo: true    # set to false to use real h5ad files if available
+    gtex_all_h5ad: "./data/gtex.h5ad"
+    gtex_brain_h5ad: "./data/gtex_brain.h5ad"
 
 sindy:
-  # Replace the placeholder __THRESHOLD__ with a numeric value for each experiment run
-  threshold: __THRESHOLD__
-  degree: 2
-  differentiation: "SmoothedFiniteDifference"   # options: FiniteDifference | SmoothedFiniteDifference | Spline
-  optimizer: "STLSQ"
-  alpha: 0.05
-  feature_standardize: true
-  # optional smoothing sub-parameters (only used if method supports them)
-  smoothing:
-    window_length: null
-    polyorder: null
+    # Replace the placeholder __THRESHOLD__ with a numeric value for each experiment run
+    threshold: __THRESHOLD__
+    degree: 2
+    differentiation: "SmoothedFiniteDifference" # options: FiniteDifference | SmoothedFiniteDifference | Spline
+    optimizer: "STLSQ"
+    alpha: 0.05
+    feature_standardize: true
+    # optional smoothing sub-parameters (only used if method supports them)
+    smoothing:
+        window_length: null
+        polyorder: null
 
 node:
-  use_covariance_loss: false
-  cov_loss_weight: 0.0
+    use_covariance_loss: false
+    cov_loss_weight: 0.0
 
 ot:
-  sinkhorn_eps: 0.1
-  unbalanced: false
+    sinkhorn_eps: 0.1
+    unbalanced: false
 
 training:
-  # Shortened runtime for sweep experiments — increase in confirmatory runs
-  autoencoder_pretrain_epochs: 5
-  autoencoder_finetune_epochs: 5
-  node_training_steps: 50
-  mc_dropout_samples: 8
-  t_continuous_steps: 80
-  # forward-simulation check horizon (in high-res time steps) used to test SINDy stability
-  forward_check_steps: 100
+    # Shortened runtime for sweep experiments — increase in confirmatory runs
+    autoencoder_pretrain_epochs: 5
+    autoencoder_finetune_epochs: 5
+    node_training_steps: 50
+    mc_dropout_samples: 8
+    t_continuous_steps: 80
+    # forward-simulation check horizon (in high-res time steps) used to test SINDy stability
+    forward_check_steps: 100
 
 outputs:
-  save_equations: true
-  save_plots: true
-  save_metrics: true
-  keep_code_snapshot: true
-  save_diagnostics: true   # enable to write pred_x_mean.npy and derivative_stats.json
+    save_equations: true
+    save_plots: true
+    save_metrics: true
+    keep_code_snapshot: true
+    save_diagnostics: true # enable to write pred_x_mean.npy and derivative_stats.json
+
 
 # Extra notes:
 # - After generating per-threshold YAMLs, use the experiment runner:

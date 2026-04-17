@@ -17,7 +17,6 @@ seed: 42
 data:
     gtex_all_h5ad: "./data/gtex.h5ad"
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
-    use_demo: true # set to false to use real h5ad files if available
 
 sindy:
     # Primary experiment change: use SmoothedFiniteDifference for derivatives

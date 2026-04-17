@@ -1,5 +1,5 @@
 name: exp_001_baseline
-notes: "Real-data-only baseline: GTEx H5AD inputs required, no demo/mock path"
+notes: "Real-data-only baseline: GTEx H5AD inputs required, no demo/mock path. Re-run from scratch with real data; previous discussion/results were demo-data only."
 seed: 42
 
 data:

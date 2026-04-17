@@ -67,6 +67,11 @@ from tqdm.auto import tqdm
 import warnings
 warnings.filterwarnings('ignore')
 
+from target_gene_sets import TARGET_GENE_GROUPS, flatten_target_genes, genes_in_data, iter_target_genes_within_data, summary_header_lines
+
+def log(msg):
+    print(msg)
+
 np.random.seed(42)
 torch.manual_seed(42)
 zero = int(0)
@@ -81,6 +86,10 @@ DEFAULT_CONFIG = {
     "data": {
         "gtex_all_h5ad": "./data/gtex.h5ad",
         "gtex_brain_h5ad": "./data/gtex_brain.h5ad"
+    },
+    "analysis": {
+        "target_marker_set": "curated_neuroplasticity_v1",
+        "target_markers": flatten_target_genes()
     },
     "sindy": {
         "threshold": 0.01,
@@ -111,9 +120,27 @@ DEFAULT_CONFIG = {
         "save_uncertainty": True,
         "save_similarity": True,
         "save_marker_figures": True,
-        "save_sde_figures": True
+        "save_sde_figures": True,
+        "cluster_top_k": 5
     }
 }
+
+PLOT_STYLE = {
+    "font.family": "DejaVu Sans",
+    "font.size": 9,
+    "axes.titlesize": 11,
+    "axes.labelsize": 10,
+    "legend.fontsize": 8,
+    "xtick.labelsize": 8,
+    "ytick.labelsize": 8,
+    "axes.linewidth": 0.8,
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    "savefig.bbox": "tight",
+}
+
+for _k, _v in PLOT_STYLE.items():
+    plt.rcParams[_k] = _v
 
 
 def _parse_scalar(value):
@@ -275,6 +302,13 @@ def _gene_display_name(gene_name, adata_train):
     return str(gene_name)
 
 
+def _top_gene_table_text(gene_names, distances, adata_train):
+    rows = []
+    for rank, (gene_name, dist) in enumerate(zip(gene_names, distances), start=1):
+        rows.append(f"{rank:>2}. {_gene_display_name(gene_name, adata_train)}  (Dist to centroid: {dist:.4f})")
+    return "\n".join(rows)
+
+
 def _marker_gene_names(cluster_to_target, cluster_label=None):
     if cluster_label is None:
         return list(cluster_to_target.keys())
@@ -288,7 +322,7 @@ def plot_umap_gene_trajectories(umap_embedding, cluster_labels, adata_train, tar
         umap_embedding[:, one],
         c=cluster_labels,
         cmap='tab10',
-        s=20,
+        s=5,
         alpha=0.6
     )
     found_targets = [g for g in target_markers if g in adata_train.var_names]
@@ -348,20 +382,15 @@ def plot_cluster_summary_panel(c_label, top_indices, distances, adata_train, pre
 
     axes[0].axis("off")
     axes[0].set_title("Top genes", pad=12)
-    cell_text = [[
-        f"{rank}",
-        _gene_display_name(gene_name, adata_train),
-        f"{dist:.4f}"
-    ] for rank, (gene_name, dist) in enumerate(zip(gene_names, distances), start=1)]
-    table = axes[0].table(
-        cellText=cell_text,
-        colLabels=["Rank", "Gene", "Dist"],
-        loc="center",
-        cellLoc="left"
+    axes[0].text(
+        0.02,
+        0.98,
+        _top_gene_table_text(gene_names, distances, adata_train),
+        va="top",
+        ha="left",
+        family="monospace",
+        fontsize=9,
     )
-    table.auto_set_font_size(False)
-    table.set_fontsize(8)
-    table.scale(1, 1.15)
 
     for idx in top_indices:
         axes[1].plot(np.arange(pred_x_mean.shape[0]), pred_x_mean[:, idx], linewidth=2, label=_gene_display_name(adata_train.var_names[idx], adata_train))
@@ -404,7 +433,285 @@ def plot_cluster_summary_panel(c_label, top_indices, distances, adata_train, pre
     _save_fig(fig, out_dir, f"cluster_{c_label}_summary_panel.png")
 
 
-def plot_marker_ranking_panel(cluster_to_target, cluster_representative_genes, adata_train, pred_x_mean, out_dir):
+def _marker_violin_plot(marker, adata_train, mean_pred_x, std_pred_x, t_plot, out_dir, x_train=None, t_train=None, x_test_true=None, t_test=None):
+    if marker not in adata_train.var_names:
+        return
+    idx = adata_train.var_names.get_loc(marker)
+    fig, ax = plt.subplots(figsize=(12, 6))
+    ax.fill_between(
+        t_plot,
+        mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
+        mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
+        color='red',
+        alpha=0.2
+    )
+    ax.plot(t_plot, mean_pred_x[:, idx], color='red', linewidth=2, label='Mean Trajectory')
+
+    if x_train is not None and t_train is not None:
+        train_ages = np.asarray(t_train)
+        train_expr = np.asarray(x_train)[:, idx]
+        uniq_train_ages = np.unique(train_ages)
+        train_data = [train_expr[train_ages == a] for a in uniq_train_ages]
+        if len(train_data) > 0:
+            parts = ax.violinplot(train_data, positions=uniq_train_ages, widths=3.0, showmeans=True)
+            for pc in parts.get('bodies'):
+                pc.set_facecolor('blue')
+                pc.set_alpha(0.3)
+
+    if t_test is not None and x_test_true is not None:
+        t_test_arr = np.asarray(t_test)
+        test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+        if test_mask_plot.any():
+            test_ages = t_test_arr[test_mask_plot]
+            test_expr = np.asarray(x_test_true)[test_mask_plot, idx]
+            uniq_test_ages = np.unique(test_ages)
+            test_data = [test_expr[test_ages == a] for a in uniq_test_ages]
+            if len(test_data) > 0:
+                parts_t = ax.violinplot(test_data, positions=uniq_test_ages, widths=3.0, showmeans=True)
+                for pc in parts_t.get('bodies'):
+                    pc.set_facecolor('green')
+                    pc.set_alpha(0.3)
+
+    ax.set_title(f'Decoded Trajectory & Cell Distribution: {marker}')
+    ax.set_xlabel('Age (Numerical)')
+    ax.set_ylabel('Expression Level')
+    ax.legend(loc='upper right')
+    _save_fig(fig, out_dir, f"trajectory_violin_{marker}.png")
+
+
+def _gene_rank_histogram(gene_names, values, adata_train, out_dir, top_n=20, title="Gene ranking"):
+    top_n = min(int(top_n), len(gene_names))
+    fig, ax = plt.subplots(figsize=(14, max(6, 0.35 * top_n + 2)))
+    labels = [_gene_display_name(g, adata_train) for g in gene_names[:top_n]]
+    vals = np.asarray(values[:top_n], dtype=float)
+    ax.barh(range(top_n)[::-1], vals[::-1], color="steelblue")
+    ax.set_yticks(range(top_n)[::-1])
+    ax.set_yticklabels(labels[::-1], fontsize=8)
+    ax.set_xlabel("Distance / score")
+    ax.set_title(title)
+    ax.grid(True, axis='x', linestyle='--', alpha=0.3)
+    _save_fig(fig, out_dir, "gene_rank_top20.png")
+
+
+def _target_gene_rank_table(target_genes, ranked_genes, adata_train, out_dir):
+    ranked_lookup = {gene: i + 1 for i, gene in enumerate(ranked_genes)}
+    rows = []
+    for gene in target_genes:
+        rank = ranked_lookup.get(gene, None)
+        rows.append([gene, str(rank) if rank is not None else "not in top list"])
+    fig, ax = plt.subplots(figsize=(10, max(4, 0.45 * len(rows) + 2)))
+    ax.axis("off")
+    table = ax.table(
+        cellText=rows,
+        colLabels=["Target gene", "Rank"],
+        loc="center",
+        cellLoc="left"
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(9)
+    table.scale(1, 1.25)
+    ax.set_title("Target gene ranks in the selected list", pad=18)
+    _save_fig(fig, out_dir, "target_gene_rank_table.png")
+
+
+def save_marker_plots(available_markers, adata_train, mean_pred_x, std_pred_x, t_plot, cluster_labels, out_dir, x_train=None, t_train=None, x_test_true=None, t_test=None, top_n=20):
+    """
+    Extended plotting to reproduce figures from v4 and make the merged analysis usable here too:
+      - trajectory (raw), trajectory (z), trajectory_raw_dot, trajectory_norm_dot
+      - trajectory_violin (train/test distributions)
+      - similar_to_<marker> (raw and normalized)
+      - cluster trajectory plots (per-marker)
+      - gene ranking and target-gene rank tables
+    """
+    if not available_markers:
+        log("保存するマーカーがありません。")
+        return
+
+    gene_trajectories = mean_pred_x.T
+    try:
+        scaler_g = StandardScaler()
+        gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
+    except Exception:
+        gene_trajectories_norm = np.zeros_like(gene_trajectories)
+        for gi in range(gene_trajectories.shape[0]):
+            g = gene_trajectories[gi]
+            gmean = g.mean()
+            gstd = g.std() + 1e-12
+            gene_trajectories_norm[gi] = (g - gmean) / gstd
+
+    def _save(fig, path):
+        try:
+            fig.savefig(path, dpi=300, bbox_inches='tight')
+        except Exception as e:
+            log(f"Failed to save {path}: {e}")
+        finally:
+            plt.close(fig)
+
+    ranked_gene_names = list(adata_train.var_names)
+    ranked_gene_scores = np.var(mean_pred_x, axis=0)
+    ranked_order = np.argsort(ranked_gene_scores)[::-1]
+    _gene_rank_histogram(
+        ranked_gene_names[ranked_order],
+        ranked_gene_scores[ranked_order],
+        adata_train,
+        out_dir,
+        top_n=top_n,
+        title=f"Global gene ranking (top {top_n})"
+    )
+    _target_gene_rank_table(available_markers, ranked_gene_names[ranked_order], adata_train, out_dir)
+
+    for marker in available_markers:
+        if marker not in adata_train.var_names:
+            log(f"{marker} が var_names に存在しないためスキップ")
+            continue
+        idx = adata_train.var_names.get_loc(marker)
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.fill_between(t_plot,
+                        mean_pred_x[:, idx] - 2*std_pred_x[:, idx],
+                        mean_pred_x[:, idx] + 2*std_pred_x[:, idx],
+                        color='red', alpha=0.2, label='Uncertainty (95% CI)')
+        ax.plot(t_plot, mean_pred_x[:, idx], color='red', linewidth=2, label='Mean Trajectory')
+        if x_train is not None and t_train is not None:
+            ax.scatter(np.asarray(t_train), np.asarray(x_train)[:, idx], color='blue', alpha=0.1, s=10, label='Train Cells')
+        if t_test is not None and x_test_true is not None:
+            t_test_arr = np.asarray(t_test)
+            test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+            if test_mask_plot.any():
+                ax.scatter(t_test_arr[test_mask_plot], np.asarray(x_test_true)[test_mask_plot, idx], color='green', alpha=0.1, s=10, label='Test Cells')
+        ax.set_title(f'Predicted Trajectory: {marker} (Raw Scale)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Expression Level')
+        ax.legend(loc='upper right')
+        _save(fig, os.path.join(out_dir, f"trajectory_raw_{marker}.png"))
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        marker_mean_val = mean_pred_x[:, idx].mean()
+        marker_std_val = mean_pred_x[:, idx].std() + 1e-8
+        mean_norm = (mean_pred_x[:, idx] - marker_mean_val) / marker_std_val
+        std_norm = std_pred_x[:, idx] / marker_std_val
+        ax.fill_between(t_plot, mean_norm - 2*std_norm, mean_norm + 2*std_norm, color='red', alpha=0.2)
+        ax.plot(t_plot, mean_norm, color='red', linewidth=2)
+        if x_train is not None and t_train is not None:
+            train_norm = (np.asarray(x_train)[:, idx] - marker_mean_val) / marker_std_val
+            ax.scatter(np.asarray(t_train), train_norm, color='blue', alpha=0.1, s=10)
+        if t_test is not None and x_test_true is not None:
+            t_test_arr = np.asarray(t_test)
+            test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+            if test_mask_plot.any():
+                test_norm = (np.asarray(x_test_true)[test_mask_plot, idx] - marker_mean_val) / marker_std_val
+                ax.scatter(t_test_arr[test_mask_plot], test_norm, color='green', alpha=0.1, s=10)
+        ax.set_title(f'Predicted Trajectory: {marker} (Z-score Normalized)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Z-scored Expression')
+        _save(fig, os.path.join(out_dir, f"trajectory_norm_{marker}.png"))
+        _save(fig, os.path.join(out_dir, f"traj_z_{marker}.png"))
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot(t_plot, mean_pred_x[:, idx], color='red', linewidth=2, label='Mean Trajectory')
+        ax.fill_between(t_plot,
+                        mean_pred_x[:, idx] - 2*std_pred_x[:, idx],
+                        mean_pred_x[:, idx] + 2*std_pred_x[:, idx],
+                        color='red', alpha=0.15)
+        if x_train is not None and t_train is not None:
+            ax.scatter(np.asarray(t_train), np.asarray(x_train)[:, idx], color='blue', alpha=0.1, s=8)
+        if t_test is not None and x_test_true is not None:
+            t_test_arr = np.asarray(t_test)
+            test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+            if test_mask_plot.any():
+                ax.scatter(t_test_arr[test_mask_plot], np.asarray(x_test_true)[test_mask_plot, idx], color='green', alpha=0.1, s=8)
+        ax.set_title(f'Predicted Trajectory: {marker} (Raw Dot)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Expression Level')
+        _save(fig, os.path.join(out_dir, f"trajectory_raw_dot_{marker}.png"))
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.plot(t_plot, mean_norm, color='red', linewidth=2, label='Mean Trajectory (Z)')
+        ax.fill_between(t_plot, mean_norm - 2*std_norm, mean_norm + 2*std_norm, color='red', alpha=0.15)
+        if x_train is not None and t_train is not None:
+            ax.scatter(np.asarray(t_train), train_norm, color='blue', alpha=0.1, s=8)
+        if t_test is not None and x_test_true is not None:
+            t_test_arr = np.asarray(t_test)
+            test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+            if test_mask_plot.any():
+                ax.scatter(t_test_arr[test_mask_plot], test_norm, color='green', alpha=0.1, s=8)
+        ax.set_title(f'Predicted Trajectory: {marker} (Z-score Dot)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Z-scored Expression')
+        _save(fig, os.path.join(out_dir, f"trajectory_norm_dot_{marker}.png"))
+
+        _marker_violin_plot(marker, adata_train, mean_pred_x, std_pred_x, t_plot, out_dir, x_train=x_train, t_train=t_train, x_test_true=x_test_true, t_test=t_test)
+
+        marker_traj = mean_pred_x[:, idx]
+        corrs = []
+        for gi in range(mean_pred_x.shape[1]):
+            if gi == idx:
+                corrs.append(-1.0)
+                continue
+            traj_i = mean_pred_x[:, gi]
+            if np.std(traj_i) > 1e-6 and np.std(marker_traj) > 1e-6:
+                r = pearsonr(marker_traj, traj_i)[0]
+            else:
+                r = 0.0
+            corrs.append(r)
+        corrs = np.array(corrs)
+        top_k = min(int(top_n), max(3, len(corrs) - 1))
+        top_idx = np.argsort(corrs)[-top_k:][::-1]
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        ax.fill_between(t_plot, marker_traj - 2*std_pred_x[:, idx], marker_traj + 2*std_pred_x[:, idx], color='black', alpha=0.1)
+        ax.plot(t_plot, marker_traj, color='black', linewidth=3, label=f'{marker} (Target)')
+        colors = ['blue', 'green', 'orange', 'purple', 'brown']
+        for j, gi in enumerate(top_idx[:5]):
+            sim_traj = mean_pred_x[:, gi]
+            sim_std = std_pred_x[:, gi]
+            ax.fill_between(t_plot, sim_traj - 2*sim_std, sim_traj + 2*sim_std, color=colors[j % len(colors)], alpha=0.1)
+            ax.plot(t_plot, sim_traj, color=colors[j % len(colors)], linestyle='--', label=f'{adata_train.var_names[gi]} (r={corrs[gi]:.2f})')
+        ax.set_title(f'Trajectories Similar to {marker} (Raw Scale)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Expression Level')
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper right')
+        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw.png"))
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+        mmean = marker_traj.mean()
+        mstd = marker_traj.std() + 1e-8
+        mt = (marker_traj - mmean) / mstd
+        ms = std_pred_x[:, idx] / mstd
+        ax.fill_between(t_plot, mt - 2*ms, mt + 2*ms, color='black', alpha=0.1)
+        ax.plot(t_plot, mt, color='black', linewidth=3, label=f'{marker} (Target)')
+        for j, gi in enumerate(top_idx[:5]):
+            sim_traj = mean_pred_x[:, gi]
+            sim_std = std_pred_x[:, gi]
+            smean = sim_traj.mean()
+            sstd = sim_traj.std() + 1e-8
+            st = (sim_traj - smean) / sstd
+            ss = sim_std / sstd
+            ax.fill_between(t_plot, st - 2*ss, st + 2*ss, color=colors[j % len(colors)], alpha=0.1)
+            ax.plot(t_plot, st, color=colors[j % len(colors)], linestyle='--', label=f'{adata_train.var_names[gi]} (r={corrs[gi]:.2f})')
+        ax.set_title(f'Trajectories Similar to {marker} (Z-score normalized)')
+        ax.set_xlabel('Age (Numerical)')
+        ax.set_ylabel('Normalized Expression Level')
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper right')
+        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_norm.png"))
+
+        try:
+            c_label = int(cluster_labels[idx]) if cluster_labels is not None else 0
+            cluster_genes_idx = np.where(cluster_labels == c_label)[0]
+            fig, ax = plt.subplots(figsize=(10, 5))
+            for gi in cluster_genes_idx:
+                if gi != idx:
+                    ax.plot(t_plot, gene_trajectories_norm[gi], color='gray', alpha=0.05, linewidth=1)
+            ax.plot(t_plot, gene_trajectories_norm[idx], color='red', linewidth=3, label=f'{marker} (Target)')
+            ax.set_title(f'Cluster {c_label} Trajectories (Target: {marker})')
+            ax.set_xlabel('Age (Numerical)')
+            ax.set_ylabel('Z-scored Expression Level')
+            ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+            _save(fig, os.path.join(out_dir, f"cluster_{c_label}_traj_{marker}.png"))
+        except Exception as e:
+            log(f"Cluster plotting (v4 style) failed for {marker}: {e}")
+
+    log(f"Saved marker plots for: {', '.join(available_markers)}")
     rows = []
     for marker, c_label in cluster_to_target.items():
         rep_idxs = cluster_representative_genes.get(c_label, [])
@@ -448,14 +755,14 @@ def plot_similarity_heatmap(pred_x_mean, cluster_representative_genes, adata_tra
     _save_fig(fig, out_dir, "similar_genes_correlation_heatmap.png")
 
 
-def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, out_dir, title_prefix="Uncertainty"):
+def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, gene_names, out_dir, title_prefix="Uncertainty", top_n=20):
     if pred_x_samples is None or len(pred_x_samples) == 0:
         return
     pred_stack = np.stack(pred_x_samples, axis=0)
     mean_curve = pred_x_mean
     std_curve = pred_stack.std(axis=0)
-    gene_order = np.argsort(std_curve.mean(axis=0))[::-1][:min(6, std_curve.shape[1])]
-    fig, ax = plt.subplots(figsize=(12, 6))
+    gene_order = np.argsort(std_curve.mean(axis=0))[::-1][:min(int(top_n), std_curve.shape[1])]
+    fig, ax = plt.subplots(figsize=(14, 7))
     for idx in gene_order:
         gene_label = gene_names[idx]
         ax.plot(t_axis, mean_curve[:, idx], linewidth=2, label=gene_label)
@@ -468,19 +775,19 @@ def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, out_dir, title_p
     ax.set_title(f"{title_prefix}: mean trajectory with uncertainty bands")
     ax.set_xlabel("Age (Numerical)")
     ax.set_ylabel("Scaled Expression")
-    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=8)
     ax.grid(True, linestyle='--', alpha=0.4)
     _save_fig(fig, out_dir, "uncertainty_bands_top_genes.png")
 
 
-def plot_sde_diagnostics(t_axis, pred_samples, gene_names, out_dir):
+def plot_sde_diagnostics(t_axis, pred_samples, gene_names, out_dir, top_n=20):
     if pred_samples is None or len(pred_samples) == 0:
         return
     pred_stack = np.stack(pred_samples, axis=0)
     sample_mean = pred_stack.mean(axis=0)
     sample_std = pred_stack.std(axis=0)
-    gene_order = np.argsort(sample_std.mean(axis=0))[::-1][:min(6, sample_std.shape[1])]
-    fig, axes = plt.subplots(len(gene_order), 1, figsize=(12, 2.3 * len(gene_order)), sharex=True)
+    gene_order = np.argsort(sample_std.mean(axis=0))[::-1][:min(int(top_n), sample_std.shape[1])]
+    fig, axes = plt.subplots(len(gene_order), 1, figsize=(14, 2.3 * len(gene_order)), sharex=True)
     if len(gene_order) == 1:
         axes = [axes]
     for ax, idx in zip(axes, gene_order):
@@ -488,10 +795,13 @@ def plot_sde_diagnostics(t_axis, pred_samples, gene_names, out_dir):
         ax.plot(t_axis, sample_mean[:, idx], color="black", linewidth=2, label=f"{gene_label} mean")
         ax.fill_between(t_axis, sample_mean[:, idx] - sample_std[:, idx], sample_mean[:, idx] + sample_std[:, idx], alpha=0.2)
         ax.set_ylabel(gene_label)
-        ax.grid(True, linestyle="--", alpha=0.3)
+        ax.legend(loc="upper right", fontsize=8)
+        ax.grid(True, linestyle="--", alpha=0.35)
     axes[-1].set_xlabel("Age (Numerical)")
-    axes[0].set_title("SDE uncertainty / drift-diffusion diagnostic")
+    fig.suptitle("SDE diagnostics: sample mean and diffusion spread", y=0.995)
+    fig.tight_layout()
     _save_fig(fig, out_dir, "sde_uncertainty_diagnostics.png")
+
 
 
 def plot_neighbor_trajectories(pred_x_mean, cluster_representative_genes, adata_train, out_dir):
@@ -657,7 +967,7 @@ def plot_umap_gene_trajectories(umap_embedding, cluster_labels, adata_train, tar
         umap_embedding[:, one],
         c=cluster_labels,
         cmap='tab10',
-        s=20,
+        s=5,
         alpha=0.6
     )
     found_targets = [g for g in target_markers if g in adata_train.var_names]
@@ -683,6 +993,41 @@ def plot_umap_gene_trajectories(umap_embedding, cluster_labels, adata_train, tar
     ax.set_title(title)
     plt.colorbar(scatter, ax=ax, label="Dynamic Cluster Label")
     _save_fig(fig, out_dir, "kinematic_umap_clusters.png")
+
+
+def plot_gene_rank_histogram(gene_names, distances, adata_train, out_dir, top_n=5, title="Gene ranking"):
+    top_n = min(int(top_n), len(gene_names))
+    fig, ax = plt.subplots(figsize=(14, max(6, 0.35 * top_n + 2)))
+    labels = [_gene_display_name(g, adata_train) for g in gene_names[:top_n]]
+    values = np.asarray(distances[:top_n], dtype=float)
+    ax.barh(range(top_n)[::-1], values[::-1], color="steelblue")
+    ax.set_yticks(range(top_n)[::-1])
+    ax.set_yticklabels(labels[::-1], fontsize=8)
+    ax.set_xlabel("Distance / score")
+    ax.set_title(title)
+    ax.grid(True, axis='x', linestyle='--', alpha=0.3)
+    _save_fig(fig, out_dir, "gene_rank_top20.png")
+
+
+def plot_target_gene_rank_table(target_genes, ranked_genes, ranked_scores, adata_train, out_dir):
+    target_rows = []
+    ranked_lookup = {gene: i + 1 for i, gene in enumerate(ranked_genes)}
+    for gene in target_genes:
+        rank = ranked_lookup.get(gene, None)
+        target_rows.append([gene, str(rank) if rank is not None else "not in top list"])
+    fig, ax = plt.subplots(figsize=(10, max(4, 0.45 * len(target_rows) + 2)))
+    ax.axis("off")
+    table = ax.table(
+        cellText=target_rows,
+        colLabels=["Target gene", "Rank"],
+        loc="center",
+        cellLoc="left"
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(9)
+    table.scale(1, 1.25)
+    ax.set_title("Target gene ranks in the selected list", pad=18)
+    _save_fig(fig, out_dir, "target_gene_rank_table.png")
 
 
 def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, gene_names, out_dir, title_prefix="Uncertainty"):
@@ -859,6 +1204,48 @@ def plot_neighbor_trajectories(pred_x_mean, cluster_representative_genes, adata_
         ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
         ax.grid(True, linestyle='--', alpha=0.4)
         _save_fig(fig, out_dir, f"cluster_{c_label}_representative_trajectories.png")
+
+
+def plot_marker_trajectory_violin(marker, adata_train, mean_pred_x, std_pred_x, t_plot, out_dir, x_train=None, t_train=None, x_test_true=None, t_test=None):
+    if marker not in adata_train.var_names:
+        return
+    idx = adata_train.var_names.get_loc(marker)
+    fig, ax = plt.subplots(figsize=(12, 6))
+    ax.fill_between(
+        t_plot,
+        mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
+        mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
+        color='red',
+        alpha=0.2
+    )
+    ax.plot(t_plot, mean_pred_x[:, idx], color='red', linewidth=2)
+    if x_train is not None and t_train is not None:
+        train_ages = np.asarray(t_train)
+        train_expr = np.asarray(x_train)[:, idx]
+        uniq_train_ages = np.unique(train_ages)
+        train_data = [train_expr[train_ages == a] for a in uniq_train_ages]
+        if len(train_data) > 0:
+            parts = ax.violinplot(train_data, positions=uniq_train_ages, widths=3.0, showmeans=True)
+            for pc in parts.get('bodies'):
+                pc.set_facecolor('blue')
+                pc.set_alpha(0.3)
+    if t_test is not None and x_test_true is not None:
+        t_test_arr = np.asarray(t_test)
+        test_mask_plot = (t_test_arr >= 30.0) & (t_test_arr <= 40.0)
+        if test_mask_plot.any():
+            test_ages = t_test_arr[test_mask_plot]
+            test_expr = np.asarray(x_test_true)[test_mask_plot, idx]
+            uniq_test_ages = np.unique(test_ages)
+            test_data = [test_expr[test_ages == a] for a in uniq_test_ages]
+            if len(test_data) > 0:
+                parts_t = ax.violinplot(test_data, positions=uniq_test_ages, widths=3.0, showmeans=True)
+                for pc in parts_t.get('bodies'):
+                    pc.set_facecolor('green')
+                    pc.set_alpha(0.3)
+    ax.set_title(f'Decoded Trajectory & Cell Distribution: {marker}')
+    ax.set_xlabel('Age (Numerical)')
+    ax.set_ylabel('Expression Level')
+    _save_fig(fig, out_dir, f"trajectory_violin_{marker}.png")
 
 
 def evaluate_forward_stability(model_sindy, module_traj_std, t_eval, max_steps=100, blowup_threshold=1e3):
@@ -1309,7 +1696,7 @@ def run_pipeline(cfg, out_dir):
 
     if cfg['outputs'].get('save_plots', True):
         try:
-            target_markers = list(("BDNF", "CAMK2A", "GFAP", "REST"))
+            target_markers = cfg.get("analysis", {}).get("target_markers", flatten_target_genes())
             cluster_to_target = {}
             plot_umap_gene_trajectories(
                 umap_embedding,
@@ -1323,7 +1710,10 @@ def run_pipeline(cfg, out_dir):
             print("Failed to save UMAP plot:", e)
 
     # --- Reference mapping and representative extraction ---
-    target_markers = list(("BDNF", "CAMK2A", "GFAP", "REST"))
+    target_gene_groups = TARGET_GENE_GROUPS
+    analysis_cfg = cfg.get("analysis", {})
+    target_markers = analysis_cfg.get("target_markers", flatten_target_genes())
+    target_marker_set = analysis_cfg.get("target_marker_set", "curated_neuroplasticity_v1")
     found_targets = [g for g in target_markers if g in adata_train.var_names]
 
     cluster_to_target = {}
@@ -1335,7 +1725,7 @@ def run_pipeline(cfg, out_dir):
     target_clusters = set(cluster_to_target.values())
     cluster_representative_genes = {}
 
-    for c_label in target_clusters:
+    for c_label in tqdm(sorted(target_clusters), desc="Cluster summaries"):
         # このクラスタに属する全遺伝子のインデックス
         c_indices = np.where(cluster_labels == c_label)[zero]
 
@@ -1345,8 +1735,9 @@ def run_pipeline(cfg, out_dir):
         # 重心からの距離を計算し、最も動態が典型的なトップ遺伝子を抽出
         distances = np.linalg.norm(dynamic_features[c_indices] - centroid, axis=1)
         sorted_local = np.argsort(distances)
-        top_k_idx = c_indices[sorted_local[:5]]
-        top_k_dist = distances[sorted_local[:5]]
+        cluster_top_k = int(cfg.get("outputs", {}).get("cluster_top_k", DEFAULT_CONFIG["outputs"]["cluster_top_k"]))
+        top_k_idx = c_indices[sorted_local[:cluster_top_k]]
+        top_k_dist = distances[sorted_local[:cluster_top_k]]
 
         ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
         print(f"\n[Cluster {c_label}] 代表的遺伝子 (Reference: {', '.join(ref_genes)})")
@@ -1377,21 +1768,42 @@ def run_pipeline(cfg, out_dir):
     # marker summary and additional biological interpretation figures
     if cfg['outputs'].get('save_plots', True):
         try:
-            plot_marker_ranking_panel(cluster_to_target, cluster_representative_genes, adata_train, pred_x_mean, out_dir)
-            plot_similarity_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir)
-            plot_cluster_comparison_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir)
-            if node_model_type == "sde":
-                plot_sde_diagnostics(t_continuous.numpy(), pred_x_samples, adata_train.var_names.tolist(), out_dir)
+            save_marker_plots(
+                target_markers,
+                adata_train,
+                pred_x_mean,
+                np.std(np.stack(pred_x_samples, axis=0), axis=0) if pred_x_samples is not None and len(pred_x_samples) > 0 else np.zeros_like(pred_x_mean),
+                t_continuous.numpy(),
+                cluster_labels,
+                out_dir,
+                x_train=x_train,
+                t_train=t_train,
+                x_test_true=x_test_true,
+                t_test=t_test,
+                top_n=20,
+            )
         except Exception as e:
-            print("Failed to save marker ranking panel:", e)
+            print("Failed to save marker figure set:", e)
 
+    # marker summary and additional biological interpretation figures
     if cfg['outputs'].get('save_plots', True):
         try:
-            plot_global_ranked_genes(pred_x_mean, adata_train, out_dir, top_n=30)
-            plot_marker_trajectory_comparison(pred_x_mean, adata_train, list(("BDNF", "CAMK2A", "GFAP", "REST")), out_dir)
-            plot_cluster_comparison_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir)
+            save_marker_plots(
+                target_markers,
+                adata_train,
+                pred_x_mean,
+                np.std(np.stack(pred_x_samples, axis=0), axis=0) if pred_x_samples is not None and len(pred_x_samples) > 0 else np.zeros_like(pred_x_mean),
+                t_continuous.numpy(),
+                cluster_labels,
+                out_dir,
+                x_train=x_train,
+                t_train=t_train,
+                x_test_true=x_test_true,
+                t_test=t_test,
+                top_n=20,
+            )
         except Exception as e:
-            print("Failed to save global comparison plots:", e)
+            print("Failed to save marker figure set:", e)
 
     # === Module-specific SINDy ===
     print("\n=== モジュール内 SINDy (Module-specific SINDy) による方程式抽出 ===")
@@ -1412,7 +1824,7 @@ def run_pipeline(cfg, out_dir):
         "models": {}
     }
 
-    for c_label, top_indices in cluster_representative_genes.items():
+    for c_label, top_indices in tqdm(cluster_representative_genes.items(), desc="SINDy clusters"):
         ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
         print(f"\n>> Extracting equations for Cluster {c_label} (Ref: {ref_genes})")
 
@@ -1498,7 +1910,14 @@ def run_pipeline(cfg, out_dir):
         except Exception as e:
             print("Failed to save marker summary:", e)
         try:
-            plot_uncertainty_bands(t_continuous.numpy(), pred_x_mean, pred_x_samples, out_dir)
+            plot_uncertainty_bands(
+                t_continuous.numpy(),
+                pred_x_mean,
+                pred_x_samples,
+                adata_train.var_names.tolist(),
+                out_dir,
+                top_n=20,
+            )
         except Exception as e:
             print("Failed to save uncertainty plot:", e)
         try:
@@ -1507,9 +1926,78 @@ def run_pipeline(cfg, out_dir):
             print("Failed to save representative trajectories:", e)
         try:
             if node_model_type == "sde":
-                plot_sde_diagnostics(t_continuous.numpy(), pred_x_samples, out_dir)
+                plot_sde_diagnostics(t_continuous.numpy(), pred_x_samples, adata_train.var_names.tolist(), out_dir, top_n=20)
         except Exception as e:
             print("Failed to save SDE diagnostics:", e)
+
+    target_gene_rank_lines = []
+    gene_rank_scores = np.var(pred_x_mean, axis=0)
+    gene_rank_order = np.argsort(gene_rank_scores)[::-1]
+    gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
+    target_gene_ordered = iter_target_genes_within_data(adata_train.var_names)
+
+    current_group = None
+    for group_name, gene, _group_rank in target_gene_ordered:
+        if group_name != current_group:
+            current_group = group_name
+            target_gene_rank_lines.append(f"{group_name}:")
+        target_gene_rank_lines.append(f"  - {gene}: #{gene_ranked_names.index(gene) + 1}")
+
+    summary_rank_path = os.path.join(out_dir, "top20_gene_ranks.txt")
+    with open(summary_rank_path, "w", encoding="utf-8") as fh:
+        fh.write("Top 20 genes by trajectory variance\n")
+        for i, gene in enumerate(gene_ranked_names[:20], start=1):
+            fh.write(f"{i:02d}. {gene}  score={gene_rank_scores[gene_rank_order[i - 1]]:.6f}\n")
+        fh.write("\nTarget gene ranks\n")
+        for line in target_gene_rank_lines:
+            fh.write(line + "\n")
+
+    summary_path = os.path.join(out_dir, "summary.txt")
+    with open(summary_path, "a", encoding="utf-8") as fh:
+        for line in summary_header_lines():
+            fh.write(line + "\n")
+        fh.write("Evaluation summary\n")
+        fh.write(f"  EMD: {w_dist:.4f}\n")
+        fh.write(f"  Smoothness: {smoothness:.4f}\n")
+        fh.write(f"  scTRAM: {sctram_continuity:.4e}\n")
+        if scTRAM_local_continuity is not None:
+            fh.write(f"  scTRAM local continuity: {scTRAM_local_continuity:.4f}\n")
+        if scTRAM_sequential_emd is not None:
+            fh.write(f"  scTRAM sequential EMD: {scTRAM_sequential_emd:.4f}\n")
+        if cov_norm_mean is not None:
+            fh.write(f"  Covariance norm mean: {cov_norm_mean:.4f}\n")
+        if sde_diffusion_mean is not None:
+            fh.write(f"  SDE diffusion mean: {sde_diffusion_mean:.4f}\n")
+        if sde_diffusion_std is not None:
+            fh.write(f"  SDE diffusion std: {sde_diffusion_std:.4f}\n")
+        fh.write("Target gene ranks\n")
+        for line in target_gene_rank_lines:
+            fh.write(line + "\n")
+        fh.write("\nTop 20 genes by trajectory variance\n")
+        for i, gene in enumerate(gene_ranked_names[:20], start=1):
+            fh.write(f"{i:02d}. {gene}  score={gene_rank_scores[gene_rank_order[i - 1]]:.6f}\n")
+
+    log(f"Saved top-20 gene ranks to: {summary_rank_path}")
+    for line in target_gene_rank_lines:
+        log(line)
+
+    # === Compact evaluation summary ===
+    summary_eval_path = os.path.join(out_dir, "evaluation_summary.txt")
+    with open(summary_eval_path, "w", encoding="utf-8") as fh:
+        fh.write("Evaluation summary\n")
+        fh.write(f"EMD: {w_dist:.4f}\n")
+        fh.write(f"Smoothness: {smoothness:.4f}\n")
+        fh.write(f"scTRAM: {sctram_continuity:.4e}\n")
+        if scTRAM_local_continuity is not None:
+            fh.write(f"scTRAM local continuity: {scTRAM_local_continuity:.4f}\n")
+        if scTRAM_sequential_emd is not None:
+            fh.write(f"scTRAM sequential EMD: {scTRAM_sequential_emd:.4f}\n")
+        if cov_norm_mean is not None:
+            fh.write(f"Covariance norm mean: {cov_norm_mean:.4f}\n")
+        if sde_diffusion_mean is not None:
+            fh.write(f"SDE diffusion mean: {sde_diffusion_mean:.4f}\n")
+        if sde_diffusion_std is not None:
+            fh.write(f"SDE diffusion std: {sde_diffusion_std:.4f}\n")
 
     # === Pack up metrics ===
     metrics = {
@@ -1518,6 +2006,16 @@ def run_pipeline(cfg, out_dir):
         "scTRAM": float(sctram_continuity),
         "sindy_total_nonzero_terms": int(sindy_metrics.get('total_nonzero_terms', 0)),
         "sindy_max_coeff_abs": float(sindy_metrics.get('max_coeff_abs', 0.0)),
+        "evaluation_summary": {
+            "EMD": float(w_dist),
+            "Smoothness": float(smoothness),
+            "scTRAM": float(sctram_continuity),
+            "scTRAM_local_continuity": float(scTRAM_local_continuity) if scTRAM_local_continuity is not None else None,
+            "scTRAM_sequential_emd": float(scTRAM_sequential_emd) if scTRAM_sequential_emd is not None else None,
+            "covariance_norm_mean": float(cov_norm_mean) if cov_norm_mean is not None else None,
+            "sde_diffusion_mean": float(sde_diffusion_mean) if sde_diffusion_mean is not None else None,
+            "sde_diffusion_std": float(sde_diffusion_std) if sde_diffusion_std is not None else None,
+        },
     }
     # Merge per-model metrics
     for k, v in sindy_metrics['models'].items():
@@ -1582,9 +2080,13 @@ if __name__ == "__main__":
         out_dir = args.out_dir
     else:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_dir = os.path.join("experiments", "runs", f"{cfg.get('name','exp')}_{timestamp}")
+        run_id = f"{cfg.get('name','exp')}_{timestamp}_{os.getpid()}"
+        out_dir = os.path.join("experiments", "runs", run_id)
     # ensure parent exists
     os.makedirs(out_dir, exist_ok=True)
+    if args.out_dir is None:
+        with open(os.path.join(out_dir, "run_id.txt"), "w", encoding="utf-8") as fh:
+            fh.write(run_id + "\n")
     # run
     try:
         metrics = run_pipeline(cfg, out_dir)

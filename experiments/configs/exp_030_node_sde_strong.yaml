@@ -5,7 +5,6 @@ seed: 42
 data:
     gtex_all_h5ad: "./data/gtex.h5ad"
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
-    use_demo: true
 
 sindy:
     threshold: 0.05
