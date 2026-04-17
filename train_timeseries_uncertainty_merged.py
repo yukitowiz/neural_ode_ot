@@ -311,6 +311,203 @@ def evaluate_manifold_continuity(traj):
     # measured as mean variance across genes over time
     return np.var(traj.mean(axis=1), axis=0).mean()
 
+# ==========================================
+# Tier 1 改善: 低分散フィルタ, クラスタ自動決定, UMAP最適化
+# ==========================================
+
+def filter_low_variance_genes(features, gene_names, variance_threshold=0.1, max_genes=None, out_dir=OUT_DIR):
+    """
+    低分散遺伝子をフィルタリングしてノイズを減らす
+
+    Args:
+        features: [n_genes, n_features] の numpy 配列
+        gene_names: 遺伝子名のリスト (長さ n_genes)
+        variance_threshold: 相対分散閾値 (0.0-1.0, デフォルト 0.1)
+                           全遺伝子の分散の mean を基準に除外
+        max_genes: 最大選択遺伝子数 (None なら制限なし)
+        out_dir: 診断情報を保存するディレクトリ
+
+    Returns:
+        filtered_features: [n_selected, n_features]
+        selected_indices: 選択された遺伝子のインデックス
+        diagnostics: 診断情報の辞書
+    """
+    n_genes, n_features = features.shape
+    feature_stds = np.std(features, axis=1)
+    mean_std = np.mean(feature_stds)
+
+    # 分散に基づくフィルタ
+    threshold = variance_threshold * mean_std if mean_std > 0 else 0
+    valid_mask = feature_stds >= threshold
+    selected_indices = np.where(valid_mask)[0]
+
+    # max_genes による制限
+    if max_genes is not None and len(selected_indices) > max_genes:
+        top_indices = np.argsort(feature_stds[selected_indices])[::-1][:max_genes]
+        selected_indices = selected_indices[top_indices]
+        selected_indices.sort()
+
+    filtered_features = features[selected_indices]
+
+    diagnostics = {
+        'n_original': n_genes,
+        'n_filtered': len(selected_indices),
+        'threshold': float(threshold),
+        'mean_std': float(mean_std),
+        'n_removed': n_genes - len(selected_indices),
+        'removal_rate': (n_genes - len(selected_indices)) / n_genes if n_genes > 0 else 0.0,
+    }
+
+    log(f"[Tier 1-2] Low-variance filter: {n_genes} -> {len(selected_indices)} genes "
+        f"(removed {diagnostics['n_removed']}, {100*diagnostics['removal_rate']:.1f}%)")
+
+    return filtered_features, selected_indices, diagnostics
+
+
+def estimate_optimal_n_clusters(features, max_clusters=15, method='silhouette'):
+    """
+    複数手法で最適なクラスタ数を推定
+
+    Args:
+        features: [n_samples, n_features] の numpy 配列
+        max_clusters: 試す最大クラスタ数
+        method: 'silhouette', 'elbow', 'davies_bouldin', 'all' のいずれか
+
+    Returns:
+        optimal_n_clusters: 推奨されるクラスタ数
+        scores_dict: 各手法のスコア辞書
+    """
+    from sklearn.metrics import silhouette_score, davies_bouldin_score
+
+    n_samples = features.shape[0]
+    max_clusters = min(max_clusters, max(2, n_samples // 5))
+
+    scores_silhouette = []
+    scores_davies_bouldin = []
+    inertias = []
+
+    log(f"[Tier 1-3] Estimating optimal n_clusters (max={max_clusters})...")
+
+    for n_clusters in tqdm(range(2, max_clusters + 1), desc="Cluster estimation"):
+        kmeans_temp = KMeans(n_clusters=n_clusters, random_state=42, n_init=3)
+        labels_temp = kmeans_temp.fit_predict(features)
+
+        # Silhouette score (高いほど良い)
+        if n_clusters < n_samples:
+            sil_score = silhouette_score(features, labels_temp)
+            scores_silhouette.append(sil_score)
+        else:
+            scores_silhouette.append(-1.0)
+
+        # Davies-Bouldin Index (低いほど良い)
+        db_score = davies_bouldin_score(features, labels_temp)
+        scores_davies_bouldin.append(db_score)
+
+        # Elbow (inertia の変化)
+        inertias.append(kmeans_temp.inertia_)
+
+    # 最適値を決定
+    best_sil_idx = np.argmax(scores_silhouette)
+    best_db_idx = np.argmin(scores_davies_bouldin)
+
+    # Silhouette と Davies-Bouldin の投票
+    if best_sil_idx == best_db_idx:
+        best_idx = best_sil_idx
+    else:
+        # 両方のスコアを正規化して平均
+        sil_norm = (np.array(scores_silhouette) - min(scores_silhouette)) / (max(scores_silhouette) - min(scores_silhouette) + 1e-8)
+        db_norm = (np.array(scores_davies_bouldin) - min(scores_davies_bouldin)) / (max(scores_davies_bouldin) - min(scores_davies_bouldin) + 1e-8)
+        combined = sil_norm - db_norm  # Silhouette は高い方が良い、DB は低い方が良い
+        best_idx = np.argmax(combined)
+
+    optimal_n_clusters = best_idx + 2
+
+    scores_dict = {
+        'silhouette': [float(s) for s in scores_silhouette],
+        'davies_bouldin': [float(s) for s in scores_davies_bouldin],
+        'optimal_n_clusters': int(optimal_n_clusters)
+    }
+
+    log(f"[Tier 1-3] Optimal n_clusters: {optimal_n_clusters} "
+        f"(silhouette={scores_silhouette[best_idx]:.4f}, "
+        f"davies_bouldin={scores_davies_bouldin[best_idx]:.4f})")
+
+    return optimal_n_clusters, scores_dict
+
+
+def optimize_umap_parameters(features, param_grid=None, n_trials=None):
+    """
+    グリッドサーチで最適な UMAP パラメータを見つける
+
+    Args:
+        features: [n_samples, n_features] の numpy 配列
+        param_grid: パラメータグリッド
+        n_trials: グリッドサーチ試行数制限
+
+    Returns:
+        best_params: 最適なパラメータ辞書
+        best_embedding: 最適パラメータでの embedding
+    """
+    from sklearn.metrics import silhouette_score
+
+    if param_grid is None:
+        param_grid = {
+            'n_neighbors': [5, 10, 15, 20],
+            'min_dist': [0.01, 0.05, 0.1, 0.3],
+            'metric': ['euclidean']
+        }
+
+    # グリッド展開
+    param_combinations = []
+    for nn in param_grid.get('n_neighbors', [15]):
+        for md in param_grid.get('min_dist', [0.1]):
+            for m in param_grid.get('metric', ['euclidean']):
+                param_combinations.append({
+                    'n_neighbors': nn,
+                    'min_dist': md,
+                    'metric': m
+                })
+
+    if n_trials is not None and len(param_combinations) > n_trials:
+        import random
+        random.seed(42)
+        param_combinations = random.sample(param_combinations, n_trials)
+
+    best_score = -np.inf
+    best_params = param_combinations[0]
+    best_embedding = None
+
+    log(f"[Tier 1-1] Optimizing UMAP parameters ({len(param_combinations)} combinations)...")
+
+    for params in tqdm(param_combinations, desc="UMAP optimization"):
+        try:
+            reducer = umap.UMAP(
+                n_neighbors=params['n_neighbors'],
+                min_dist=params['min_dist'],
+                metric=params['metric'],
+                random_state=42
+            )
+            embedding = reducer.fit_transform(features)
+
+            # UMAP embedding の cohesion をスコアリング
+            kmeans_temp = KMeans(n_clusters=min(8, max(2, features.shape[0] // 50)), random_state=42, n_init=3)
+            labels_temp = kmeans_temp.fit_predict(embedding)
+            score = silhouette_score(embedding, labels_temp)
+
+            if score > best_score:
+                best_score = score
+                best_params = params.copy()
+                best_embedding = embedding
+
+        except Exception as e:
+            log(f"Warning: UMAP optimization failed for params {params}: {e}")
+
+    log(f"[Tier 1-1] Best UMAP params: n_neighbors={best_params['n_neighbors']}, "
+        f"min_dist={best_params['min_dist']}, metric={best_params['metric']} "
+        f"(silhouette={best_score:.4f})")
+
+    return best_params, best_embedding
+
 w_dist_node = evaluate_wasserstein(pred_x_node, x_test_true)
 smoothness_node = evaluate_smoothness(pred_x_node)
 continuity_node = evaluate_manifold_continuity(pred_x_node)
@@ -324,32 +521,120 @@ log(f"Manifold Continuity (trajectory variance): {continuity_node:.6e}")
 # 教師なしクラスタリング(UMAP)とプロット保存
 # ==========================================
 def plot_umap_gene_trajectories(pred_x_node, adata_train, out_dir=OUT_DIR):
+    """
+    改良版 UMAP 可視化: Tier 1 の 3 つの改善を適用
+    1. 低分散遺伝子のフィルタリング (Tier 1-2)
+    2. 最適なクラスタ数の自動決定 (Tier 1-3)
+    3. UMAP パラメータの最適化 (Tier 1-1)
+    """
     # gene_trajectories: mean over cells -> [T, genes] -> transpose to [genes, T]
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+
+    # 標準化
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)
-    kmeans = KMeans(n_clusters=min(8, gene_norm.shape[0]), random_state=42)
-    cluster_labels = kmeans.fit_predict(gene_norm)
-    reducer = umap.UMAP(n_neighbors=15, min_dist=0.1, random_state=42)
-    embedding = reducer.fit_transform(gene_norm)
-    fig, ax = plt.subplots(figsize=(8,6))
-    sc = ax.scatter(embedding[:,0], embedding[:,1], c=cluster_labels, cmap='tab10', s=12, alpha=0.6)
-    # annotate known markers if present
+
+    log("\n=== UMAP 可視化の改良版 (Tier 1 適用) ===")
+
+    # [Tier 1-2] 低分散遺伝子をフィルタリング
+    gene_norm_filtered, selected_gene_indices, var_diag = filter_low_variance_genes(
+        gene_norm,
+        adata_train.var_names.tolist(),
+        variance_threshold=0.1,
+        max_genes=None,
+        out_dir=out_dir
+    )
+
+    log(f"Original genes: {gene_norm.shape[0]}, Filtered genes: {gene_norm_filtered.shape[0]}")
+
+    # [Tier 1-3] 最適なクラスタ数を推定
+    optimal_n_clusters, cluster_scores = estimate_optimal_n_clusters(
+        gene_norm_filtered,
+        max_clusters=15,
+        method='silhouette'
+    )
+
+    # KMeans でクラスタ割り当て (フィルタ済みデータで実行)
+    kmeans = KMeans(n_clusters=optimal_n_clusters, random_state=42, n_init=5)
+    cluster_labels_filtered = kmeans.fit_predict(gene_norm_filtered)
+
+    # [Tier 1-1] UMAP パラメータの最適化
+    best_umap_params, best_embedding = optimize_umap_parameters(
+        gene_norm_filtered,
+        param_grid={
+            'n_neighbors': [5, 10, 15, 20],
+            'min_dist': [0.01, 0.05, 0.1, 0.3],
+            'metric': ['euclidean']
+        },
+        n_trials=None
+    )
+
+    # 元の遺伝子インデックスにマッピング（全遺伝子に対してクラスタ割り当てを再構成）
+    cluster_labels_full = np.zeros(gene_norm.shape[0], dtype=int)
+    cluster_labels_full[selected_gene_indices] = cluster_labels_filtered
+
+    # プロット
+    fig, ax = plt.subplots(figsize=(10, 8))
+
+    # フィルタ済みデータのみを表示
+    sc = ax.scatter(
+        best_embedding[:, 0],
+        best_embedding[:, 1],
+        c=cluster_labels_filtered,
+        cmap='tab10',
+        s=20,
+        alpha=0.7,
+        edgecolors='gray',
+        linewidth=0.5
+    )
+
+    # 既知マーカー遺伝子を注釈
     marker_groups = genes_in_data(adata_train.var_names)
-    marker_idx = [
+    marker_idx_full = [
         i for i, g in enumerate(adata_train.var_names)
         if any(g in genes for genes in marker_groups.values())
     ]
-    for idx in marker_idx:
-        ax.scatter(embedding[idx,0], embedding[idx,1], color='red', s=80, edgecolors='black')
-        ax.annotate(str(adata_train.var_names[idx]), (embedding[idx,0], embedding[idx,1]), textcoords='offset points', xytext=(5,5))
-    ax.set_title("UMAP of Gene Trajectories")
-    plt.colorbar(sc, ax=ax, label="Cluster")
-    p = os.path.join(out_dir, "umap_gene_clusters.png")
+
+    # フィルタ済みインデックス内での位置を検出
+    for idx_full in marker_idx_full:
+        if idx_full in selected_gene_indices:
+            idx_filtered = np.where(selected_gene_indices == idx_full)[0][0]
+            ax.scatter(
+                best_embedding[idx_filtered, 0],
+                best_embedding[idx_filtered, 1],
+                color='red',
+                s=150,
+                edgecolors='black',
+                linewidth=1.5,
+                zorder=5,
+                marker='*'
+            )
+            ax.annotate(
+                str(adata_train.var_names[idx_full]),
+                (best_embedding[idx_filtered, 0], best_embedding[idx_filtered, 1]),
+                textcoords='offset points',
+                xytext=(5, 5),
+                fontsize=9,
+                fontweight='bold',
+                bbox=dict(boxstyle='round,pad=0.3', facecolor='yellow', alpha=0.5)
+            )
+
+    ax.set_title(f"UMAP of Gene Trajectories (Tier 1 Optimized)\n"
+                 f"n_clusters={optimal_n_clusters}, "
+                 f"UMAP(n_neighbors={best_umap_params['n_neighbors']}, min_dist={best_umap_params['min_dist']})",
+                 fontsize=12, fontweight='bold')
+    ax.set_xlabel("UMAP 1", fontsize=11)
+    ax.set_ylabel("UMAP 2", fontsize=11)
+
+    cbar = plt.colorbar(sc, ax=ax, label="Gene Cluster")
+
+    p = os.path.join(out_dir, "umap_gene_clusters_tier1.png")
     plt.savefig(p, dpi=300, bbox_inches='tight')
     plt.close()
-    log(f"Saved UMAP: {p}")
-    return cluster_labels
+    log(f"Saved improved UMAP: {p}")
+
+    # 全遺伝子のクラスタラベルを返す（元のインデックスに対応）
+    return cluster_labels_full
 
 cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train)
 
