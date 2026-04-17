@@ -1261,6 +1261,76 @@ def plot_umap_trajectory_with_arrows(pred_x_node, adata_train, out_dir=OUT_DIR):
     log(f"[Tier 4-1b] Saved UMAP trajectory: {p}")
 
 
+def plot_kinematic_clustering_umap(pred_x_node, adata_train, out_dir=OUT_DIR):
+    """
+    [Tier 4-K] Kinematic Trajectory Clustering UMAP
+    位置・速度・加速度特徴を結合し、遺伝子をUMAP空間でクラスタリング
+    v12.pyと同じアプローチで球形のクラスタ分布を生成
+
+    Args:
+        pred_x_node: [T, Ncells, genes] 予測軌跡
+        adata_train: 学習データ
+        out_dir: 出力ディレクトリ
+    """
+    # 1. 各セルの軌跡を取得
+    pred_x_mean = pred_x_node.mean(axis=1)  # [T, genes]
+    x_traj = pred_x_mean.T                   # [genes, T]
+
+    # 2. 運動学的特徴を計算
+    v_traj = np.gradient(x_traj, axis=1)     # 速度
+    a_traj = np.gradient(v_traj, axis=1)     # 加速度
+
+    # 3. 全特徴を結合
+    kinematic_features = np.hstack([x_traj, v_traj, a_traj])  # [genes, T×3]
+
+    # 4. 正規化
+    scaler = StandardScaler()
+    kinematic_norm = scaler.fit_transform(kinematic_features)
+
+    # 5. UMAP で2次元に縮約
+    reducer = umap.UMAP(n_neighbors=15, min_dist=0.1, metric='euclidean', random_state=42)
+    umap_embedding = reducer.fit_transform(kinematic_norm)
+
+    # 6. KMeans クラスタリング
+    kmeans = KMeans(n_clusters=8, random_state=42, n_init=5)
+    cluster_labels = kmeans.fit_predict(kinematic_norm)
+
+    # 7. プロット
+    fig, ax = plt.subplots(figsize=(10, 8))
+    scatter = ax.scatter(umap_embedding[:, 0], umap_embedding[:, 1],
+                        c=cluster_labels, cmap='tab10', s=50, alpha=0.6)
+
+    # マーカー遺伝子を注釈
+    marker_groups = genes_in_data(adata_train.var_names)
+    marker_idx_list = [
+        i for i, g in enumerate(adata_train.var_names)
+        if any(g in genes for genes in marker_groups.values())
+    ]
+
+    for idx in marker_idx_list:
+        g = adata_train.var_names[idx]
+        c_label = cluster_labels[idx]
+        ax.scatter(umap_embedding[idx, 0], umap_embedding[idx, 1],
+                  color='red', s=120, edgecolors='black', linewidth=1.5, zorder=5)
+        ax.annotate(f"{g} (C{c_label})",
+                   (umap_embedding[idx, 0], umap_embedding[idx, 1]),
+                   xytext=(5, 5), textcoords='offset points',
+                   fontsize=9, fontweight='bold',
+                   bbox=dict(boxstyle='round,pad=0.3', facecolor='yellow', alpha=0.5))
+
+    ax.set_title('Kinematic Trajectory Clustering\n(Position, Velocity, Acceleration)',
+                fontsize=12, fontweight='bold')
+    ax.set_xlabel('UMAP 1')
+    ax.set_ylabel('UMAP 2')
+    cbar = plt.colorbar(scatter, ax=ax, label='Dynamic Cluster')
+    ax.grid(True, alpha=0.3)
+
+    p = os.path.join(out_dir, "kinematic_umap_clusters.png")
+    plt.savefig(p, dpi=300, bbox_inches='tight')
+    plt.close()
+    log(f"[Tier 4-K] Saved kinematic clustering UMAP: {p}")
+
+
 def plot_expression_heatmap(pred_x_node, adata_train, out_dir=OUT_DIR, n_genes_show=50):
     """
     [Tier 4-2] Heatmap of gene expression across timepoints
@@ -1439,6 +1509,9 @@ plot_pca_trajectory_with_arrows(pred_x_node, adata_train)
 
 # [Tier 4-1b] UMAP + trajectory with arrows
 plot_umap_trajectory_with_arrows(pred_x_node, adata_train)
+
+# [Tier 4-K] Kinematic clustering UMAP (v12.py style)
+plot_kinematic_clustering_umap(pred_x_node, adata_train)
 
 # [Tier 4-2] Gene expression heatmap
 plot_expression_heatmap(pred_x_node, adata_train, n_genes_show=50)
