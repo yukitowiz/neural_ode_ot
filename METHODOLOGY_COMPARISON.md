@@ -1,5 +1,14 @@
 # Methodology Comparison: v12.py vs merged_tier4_viz.py
 
+## Kinematic Ablation Note
+
+Acceleration is treated as an ablation target in both scripts. The comparison should be read as:
+- position only: baseline static expression
+- position + velocity: first-order kinematics
+- position + velocity + acceleration: full kinematic model
+
+This is important because acceleration is not yet a universally established biological feature. Its value should be justified by empirical improvement in separation, stability, or interpretability rather than assumed a priori.
+
 ## Executive Summary
 
 | Aspect | v12.py | merged_tier4_viz.py |
@@ -26,6 +35,11 @@ Select marker genes
        ↓
 Compute kinematic features (pos, vel, acc)
        ↓
+Ablation:
+  - pos only
+  - pos + vel
+  - pos + vel + acc
+       ↓
 UMAP clustering on kinematic space
 ```
 
@@ -42,7 +56,7 @@ All genes (or filtered by variance)
 Multiple visualization methods
 ```
 
-**Difference**: v12 emphasizes marker genes; Tier4 uses all genes
+**Difference**: v12 emphasizes marker genes; Tier4 uses all genes, and both can now test whether acceleration adds value through ablation
 
 ---
 
@@ -171,6 +185,10 @@ Implementation:
   - Visualize as uncertainty bands
 
 Advantage: Directly from SDE modeling
+
+Ablation context:
+  - Compare pos, pos+vel, and pos+vel+acc
+  - Check whether acceleration changes uncertainty-sensitive clustering
 Reference: Gal & Ghahramani (2016)
 ```
 
@@ -370,16 +388,23 @@ results_merged_YYYYMMDD/
 ### Gene Feature Space
 
 **v12.py**:
+### v12.py
 ```
 Input: scRNA-seq counts [cells, genes]
        ↓
 Feature: Kinematic [genes, 3T]
          (concatenate pos+vel+acc)
        ↓
+Ablation comparison:
+  - pos
+  - pos+vel
+  - pos+vel+acc
+       ↓
 Clustering: KMeans on kinematic space
 ```
 
 **Tier4**:
+### merged_tier4_viz.py
 ```
 Phase 1 (input → latent):
   Input: [cells, genes]
@@ -397,6 +422,11 @@ Phase 2 (multiple views):
   View 4: Phase portrait (PCA)
   View 5: Heatmap (time × gene)
   View 6: Line plots (marker genes)
+
+Ablation support:
+  - kinematic_umap_pos.png
+  - kinematic_umap_pos_vel.png
+  - kinematic_umap_full.png
 ```
 
 ---

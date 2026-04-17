@@ -1,5 +1,15 @@
 # Research Foundation: Neural ODE + Optimal Transport for Gene Expression Trajectories
 
+## Revision Note
+
+This document now includes an explicit note about **acceleration ablation**.  
+Because acceleration is the least established part of the kinematic feature set, it should be justified with a direct comparison against:
+- position only
+- position + velocity
+- position + velocity + acceleration
+
+The main research question is whether the second derivative adds **biological separability** and **cluster stability** beyond first-order kinematics.
+
 ## Executive Summary
 
 This project integrates multiple well-established methods from computational biology, dynamical systems theory, and machine learning to analyze gene expression trajectories:
@@ -25,6 +35,16 @@ All methods are grounded in peer-reviewed literature. Novel contributions lie in
 - **Combined**: "Motion signature" of gene behavior
 
 ### Prior Work: RNA Velocity
+
+#### Ablation motivation for acceleration
+RNA velocity literature primarily supports **first-order dynamics**.  
+That means the jump from velocity-only to velocity+acceleration is not automatically justified by prior work. For this project, acceleration should therefore be treated as a **hypothesis to test**, not an assumption to accept.
+
+Ablation should answer:
+- Does acceleration improve separation of known marker groups?
+- Does it improve silhouette score or cluster compactness?
+- Does it produce more stable clustering across seeds?
+- Does it sharpen interpretation of transition states?
 
 **La Manno et al. (2018)** - "RNA velocity of single cells" (*Nature*, 560:494-498)
 - First major work using spliced/unspliced ratio to estimate "RNA velocity"
@@ -55,6 +75,23 @@ All methods are grounded in peer-reviewed literature. Novel contributions lie in
 
 ### Novel Contribution: Kinematic Clustering
 
+#### Why ablation is needed
+The novelty is not only in the use of acceleration, but in whether acceleration actually contributes measurable value.  
+A good ablation plan should therefore compare the following feature sets:
+
+1. **Position only**: `[x]`
+2. **Position + Velocity**: `[x, v]`
+3. **Position + Velocity + Acceleration**: `[x, v, a]`
+
+If the full model is genuinely better, it should show at least one of:
+- clearer marker-gene grouping
+- improved silhouette score
+- more stable cluster assignments
+- better biological interpretability
+- stronger agreement with trajectory turning points
+
+If the full model does not improve these outcomes, then acceleration should be presented as exploratory rather than essential.
+
 **What's new**:
 - RNA velocity widely used (La Manno et al., 2018)
 - Acceleration rarely used for gene analysis (novel)
@@ -62,14 +99,26 @@ All methods are grounded in peer-reviewed literature. Novel contributions lie in
 - **Application domain**: Single-cell trajectory analysis
 
 **Why it works**:
-- Genes with similar velocity AND acceleration = similar regulatory mechanisms
+- Genes with similar velocity AND acceleration may share similar regulatory mechanisms
 - Captures "how fast" genes respond, not just "where" they are
-- Creates meaningful biological clustering
+- Can separate genes that have similar expression levels but different transition phases
+
+**Why ablation matters**:
+- Velocity alone may already explain most of the structure
+- Acceleration may only help in a subset of genes or transitions
+- The contribution of acceleration should be demonstrated empirically, not assumed
 
 **Evidence from v12.py results**:
 - Kinematic UMAP produces ball-shaped clusters (vs. snake-shaped trajectory)
 - Clusters represent kinetic similarity, not temporal progression
 - Biologically relevant: Neuron genes (NTRK2, HOMER1) cluster together
+
+**Recommended ablation outputs**:
+- `kinematic_umap_pos.png`
+- `kinematic_umap_pos_vel.png`
+- `kinematic_umap_full.png`
+
+These figures should be compared side by side in the report, while keeping the same marker genes and clustering settings whenever possible.
 
 ---
 
@@ -78,6 +127,14 @@ All methods are grounded in peer-reviewed literature. Novel contributions lie in
 ### Core Components
 
 #### 1. Kinematic Feature Extraction
+
+##### Ablation protocol
+The feature extraction step should explicitly support three ablation conditions:
+- `x` only
+- `x + v`
+- `x + v + a`
+
+This is important because the value of acceleration can only be judged by comparing it against the lower-order baselines under the same preprocessing and clustering settings.
 ```
 Position: x(t) = gene expression at time t
 Velocity: v(t) = ∇x(t) = rate of change
@@ -237,7 +294,11 @@ dJUN/dt = -0.3*JUN + 1.2*c-FOS + noise
 - Plot 2D projection with time-colored arrows
 - Shows variance-based structure
 
-##### Tier 4-1b: UMAP Trajectory ⭐ PRIMARY
+### Tier 4-1b: UMAP Trajectory ⭐ PRIMARY
+
+#### Ablation context
+This figure should be interpreted alongside the kinematic ablation outputs.  
+The trajectory UMAP asks whether time flows through the same neighborhood structure used for clustering, while the kinematic ablation asks whether the motion signature itself benefits from adding acceleration.
 **References**:
 - McInnes et al. (2018) - UMAP method
 - Becht et al. (2019) "Dimensionality reduction for visualizing single-cell data using UMAP" (*Nature Biotechnology*, 37:38-47)
@@ -248,7 +309,11 @@ dJUN/dt = -0.3*JUN + 1.2*c-FOS + noise
 - Time-colored arrows show flow
 - Direct comparison with Tier 1-3 clusters
 
-##### Tier 4-K: Kinematic Clustering UMAP 🔴 (NOVEL in Tier4)
+### Tier 4-K: Kinematic Clustering UMAP 🔴 (NOVEL in Tier4)
+
+#### Interpretation note
+This is the main place where acceleration can be justified or rejected.  
+If the full `[x, v, a]` version produces better separation than `[x, v]`, then acceleration has empirical value. If not, acceleration should be treated as optional rather than essential.
 **References**:
 - Same as v12.py kinematic features
 - Brings v12.py method into Tier 4 framework
@@ -419,6 +484,13 @@ class RobustCellAutoencoder(nn.Module):
 ## V. NOVEL CONTRIBUTIONS
 
 ### v12.py Innovations
+
+#### Why the ablation matters here
+The v12 pipeline is the most appropriate place to defend the acceleration feature, because it already uses kinematic modeling directly.  
+Ablation should show whether:
+- the kinematic clusters remain interpretable without acceleration
+- the full model improves marker enrichment
+- the added dimension changes cluster topology in a useful way
 1. **Kinematic Clustering**: Systematic use of Position + Velocity + Acceleration
    - Prior: Velocity used alone (La Manno et al., 2018)
    - Novel: Adding acceleration component for kinetic similarity
@@ -434,6 +506,10 @@ class RobustCellAutoencoder(nn.Module):
    - Novel: Full SDE framework with MC Dropout uncertainty
 
 ### merged_tier4_viz.py Innovations
+
+#### Why the ablation matters here
+The merged Tier 4 pipeline provides a second, independent implementation of the same concept.  
+That makes it useful for confirming whether acceleration effects are robust across codepaths and visualization styles, instead of being an artifact of one specific implementation.
 1. **Tier 4 Visualization Suite**: Six complementary perspectives
    - Prior: Usually one UMAP or one visualization
    - Novel: Comprehensive multi-method analysis

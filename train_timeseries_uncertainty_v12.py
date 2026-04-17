@@ -836,18 +836,20 @@ def save_marker_plots(available_markers, adata_train, mean_pred_x, std_pred_x, t
         finally:
             plt.close(fig)
 
-    ranked_gene_names = list(adata_train.var_names)
+    ranked_gene_names = np.array(list(adata_train.var_names))
     ranked_gene_scores = np.var(mean_pred_x, axis=0)
     ranked_order = np.argsort(ranked_gene_scores)[::-1]
+    ranked_gene_names_sorted = ranked_gene_names[ranked_order]
+    ranked_gene_scores_sorted = ranked_gene_scores[ranked_order]
     _gene_rank_histogram(
-        ranked_gene_names[ranked_order],
-        ranked_gene_scores[ranked_order],
+        ranked_gene_names_sorted,
+        ranked_gene_scores_sorted,
         adata_train,
         out_dir,
         top_n=top_n,
         title=f"Global gene ranking (top {top_n})"
     )
-    _target_gene_rank_table(available_markers, ranked_gene_names[ranked_order], adata_train, out_dir)
+    _target_gene_rank_table(available_markers, ranked_gene_names_sorted, adata_train, out_dir)
 
     for marker in available_markers:
         if marker not in adata_train.var_names:
@@ -2037,7 +2039,7 @@ def run_pipeline(cfg, out_dir):
 
     plot_dir = ensure_plot_dir(out_dir)
 
-    # === Kinematic clustering & reference mapping ===
+    # === Kinematic clustering & ablation mapping ===
     print("\n=== 力学的特徴 (Kinematics) に基づくデータ駆動型マーカー探索 ===")
 
     if cfg['outputs'].get('save_plots', True):
@@ -2047,6 +2049,12 @@ def run_pipeline(cfg, out_dir):
             plot_marker_trajectory_comparison(pred_x_mean, adata_train, list(("BDNF", "CAMK2A", "GFAP", "REST")), out_dir)
         except Exception as e:
             print("Failed to save uncertainty plot:", e)
+
+    print("[Ablation] Kinematic feature summary:")
+    print("  - pos     : position only")
+    print("  - pos_vel : position + velocity")
+    print("  - full    : position + velocity + acceleration")
+    print("  - outputs : kinematic_umap_pos.png / kinematic_umap_pos_vel.png / kinematic_umap_full.png")
 
     # [time_steps, genes] -> [genes, time_steps]
     x_traj = pred_x_mean.T
@@ -2086,6 +2094,90 @@ def run_pipeline(cfg, out_dir):
             )
         except Exception as e:
             print("Failed to save UMAP plot:", e)
+
+    print("[Ablation] Evaluation log:")
+    print(f"  - n_clusters     : {n_clusters}")
+    print(f"  - dynamic shape  : {dynamic_features.shape}")
+    print(f"  - UMAP mode      : n_neighbors=15, min_dist=0.1, metric=euclidean")
+    print(f"  - baseline plot  : kinematic_umap_clusters.png")
+
+    # --- Ablation study: position / position+velocity / full ---
+    if cfg['outputs'].get('save_plots', True):
+        try:
+            from sklearn.metrics import silhouette_score
+
+            mode_specs = [
+                ("pos", x_norm, "Position only", "kinematic_umap_pos.png"),
+                ("pos_vel", np.hstack([x_norm, v_norm]), "Position + Velocity", "kinematic_umap_pos_vel.png"),
+                ("full", dynamic_features, "Position + Velocity + Acceleration", "kinematic_umap_full.png"),
+            ]
+            ablation_rows = []
+
+            for mode_name, features, title_suffix, filename in mode_specs:
+                reducer_ab = umap.UMAP(n_neighbors=15, min_dist=0.1, metric='euclidean', random_state=42)
+                emb = reducer_ab.fit_transform(features)
+
+                n_clusters_ab = int(max(2, min(8, features.shape[0] // 5)))
+                kmeans_ab = KMeans(n_clusters=n_clusters_ab, random_state=42)
+                labels_ab = kmeans_ab.fit_predict(features)
+
+                sil = np.nan
+                if len(np.unique(labels_ab)) > 1 and features.shape[0] > len(np.unique(labels_ab)):
+                    try:
+                        sil = silhouette_score(features, labels_ab)
+                    except Exception as e:
+                        print(f"Warning: silhouette failed for {mode_name}: {e}")
+
+                ablation_rows.append({
+                    "mode": mode_name,
+                    "n_genes": int(features.shape[0]),
+                    "n_features": int(features.shape[1]),
+                    "n_clusters": int(n_clusters_ab),
+                    "silhouette": float(sil) if sil == sil else np.nan,
+                    "output_file": filename,
+                })
+
+                fig, ax = plt.subplots(figsize=(10, 8))
+                sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels_ab, cmap='tab10', s=50, alpha=0.6)
+
+                for idx in [i for i, g in enumerate(adata_train.var_names) if any(g in genes for genes in TARGET_GENE_GROUPS.values())]:
+                    g = adata_train.var_names[idx]
+                    c_label = labels_ab[idx]
+                    ax.scatter(emb[idx, 0], emb[idx, 1],
+                               color='red', s=120, edgecolors='black', linewidth=1.5, zorder=5)
+                    ax.annotate(f"{g} (C{c_label})",
+                                (emb[idx, 0], emb[idx, 1]),
+                                xytext=(5, 5), textcoords='offset points',
+                                fontsize=9, fontweight='bold',
+                                bbox=dict(boxstyle='round,pad=0.3', facecolor='yellow', alpha=0.5))
+
+                ax.set_title(f"Kinematic Trajectory Clustering\n{title_suffix}", fontsize=12, fontweight='bold')
+                ax.set_xlabel("UMAP 1")
+                ax.set_ylabel("UMAP 2")
+                plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
+                ax.grid(True, alpha=0.3)
+
+                p = os.path.join(out_dir, filename)
+                plt.savefig(p, dpi=300, bbox_inches='tight')
+                plt.close()
+                print(f"Saved kinematic ablation UMAP ({mode_name}): {p} | silhouette={sil}")
+
+            ablation_df = pd.DataFrame(ablation_rows)
+            ablation_csv = os.path.join(out_dir, "kinematic_umap_ablation_summary.csv")
+            ablation_df.to_csv(ablation_csv, index=False)
+
+            print("[Ablation] Summary:")
+            for _, row in ablation_df.iterrows():
+                print(
+                    f"  - mode={row['mode']:<7} "
+                    f"n_features={int(row['n_features']):<4} "
+                    f"n_clusters={int(row['n_clusters']):<2} "
+                    f"silhouette={row['silhouette']:.4f} "
+                    f"file={row['output_file']}"
+                )
+            print(f"[Ablation] Saved summary CSV: {ablation_csv}")
+        except Exception as e:
+            print("Failed to save kinematic ablation plots:", e)
 
     # --- Reference mapping and representative extraction ---
     target_gene_groups = TARGET_GENE_GROUPS
