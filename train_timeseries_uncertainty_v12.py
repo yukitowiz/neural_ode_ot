@@ -1319,29 +1319,29 @@ def plot_target_gene_rank_table(target_genes, ranked_genes, ranked_scores, adata
     _save_fig(fig, out_dir, "target_gene_rank_table.png")
 
 
-def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, gene_names, out_dir, title_prefix="Uncertainty"):
-    if pred_x_samples is None or len(pred_x_samples) == 0:
-        return
-    pred_stack = np.stack(pred_x_samples, axis=0)
-    mean_curve = pred_x_mean
-    std_curve = pred_stack.std(axis=0)
-    gene_order = np.argsort(std_curve.mean(axis=0))[::-1][:min(6, std_curve.shape[1])]
-    fig, ax = plt.subplots(figsize=(12, 6))
-    for idx in gene_order:
-        gene_label = gene_names[idx]
-        ax.plot(t_axis, mean_curve[:, idx], linewidth=2, label=gene_label)
-        ax.fill_between(
-            t_axis,
-            mean_curve[:, idx] - std_curve[:, idx],
-            mean_curve[:, idx] + std_curve[:, idx],
-            alpha=0.18
-        )
-    ax.set_title(f"{title_prefix}: mean trajectory with uncertainty bands")
-    ax.set_xlabel("Age (Numerical)")
-    ax.set_ylabel("Scaled Expression")
-    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
-    ax.grid(True, linestyle='--', alpha=0.4)
-    _save_fig(fig, out_dir, "uncertainty_bands_top_genes.png")
+# def plot_uncertainty_bands(t_axis, pred_x_mean, pred_x_samples, gene_names, out_dir, title_prefix="Uncertainty"):
+#     if pred_x_samples is None or len(pred_x_samples) == 0:
+#         return
+#     pred_stack = np.stack(pred_x_samples, axis=0)
+#     mean_curve = pred_x_mean
+#     std_curve = pred_stack.std(axis=0)
+#     gene_order = np.argsort(std_curve.mean(axis=0))[::-1][:min(6, std_curve.shape[1])]
+#     fig, ax = plt.subplots(figsize=(12, 6))
+#     for idx in gene_order:
+#         gene_label = gene_names[idx]
+#         ax.plot(t_axis, mean_curve[:, idx], linewidth=2, label=gene_label)
+#         ax.fill_between(
+#             t_axis,
+#             mean_curve[:, idx] - std_curve[:, idx],
+#             mean_curve[:, idx] + std_curve[:, idx],
+#             alpha=0.18
+#         )
+#     ax.set_title(f"{title_prefix}: mean trajectory with uncertainty bands")
+#     ax.set_xlabel("Age (Numerical)")
+#     ax.set_ylabel("Scaled Expression")
+#     ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+#     ax.grid(True, linestyle='--', alpha=0.4)
+#     _save_fig(fig, out_dir, "uncertainty_bands_top_genes.png")
 
 
 def plot_similarity_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir):
