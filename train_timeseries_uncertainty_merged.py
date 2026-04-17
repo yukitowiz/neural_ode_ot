@@ -37,6 +37,13 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
+from target_gene_sets import (
+    TARGET_GENE_GROUPS,
+    flatten_target_genes,
+    genes_in_data,
+    iter_target_genes_within_data,
+    summary_header_lines,
+)
 from torchdiffeq import odeint
 
 import ot
@@ -328,8 +335,11 @@ def plot_umap_gene_trajectories(pred_x_node, adata_train, out_dir=OUT_DIR):
     fig, ax = plt.subplots(figsize=(8,6))
     sc = ax.scatter(embedding[:,0], embedding[:,1], c=cluster_labels, cmap='tab10', s=12, alpha=0.6)
     # annotate known markers if present
-    target_markers = list(("BDNF", "CAMK2A", "DCX", "GFAP", "AIF1"))
-    marker_idx = [i for i,g in enumerate(adata_train.var_names) if g in target_markers]
+    marker_groups = genes_in_data(adata_train.var_names)
+    marker_idx = [
+        i for i, g in enumerate(adata_train.var_names)
+        if any(g in genes for genes in marker_groups.values())
+    ]
     for idx in marker_idx:
         ax.scatter(embedding[idx,0], embedding[idx,1], color='red', s=80, edgecolors='black')
         ax.annotate(str(adata_train.var_names[idx]), (embedding[idx,0], embedding[idx,1]), textcoords='offset points', xytext=(5,5))
@@ -848,6 +858,17 @@ def save_marker_plots(available_markers, adata_train, mean_pred_x, std_pred_x, t
         log("保存するマーカーがありません。")
         return
 
+    present_groups = genes_in_data(adata_train.var_names)
+    ordered_present_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
+    if available_markers:
+        available_markers = [g for g in ordered_present_markers if g in available_markers]
+    else:
+        available_markers = ordered_present_markers
+
+    log("Marker gene groups present in data:")
+    for group_name, genes in present_groups.items():
+        log(f"  - {group_name}: {', '.join(genes)}")
+
     # gene_trajectories: [genes, T]
     gene_trajectories = mean_pred_x.T
     try:
@@ -1056,8 +1077,12 @@ def save_marker_plots(available_markers, adata_train, mean_pred_x, std_pred_x, t
             log(f"Cluster plotting (v4 style) failed for {marker}: {e}")
 
     log(f"Saved marker plots for: {', '.join(available_markers)}")
+    log(f"Saved marker plots for: {', '.join(available_markers)}")
 
-available_markers = [g for g in ("BDNF", "CAMK2A", "DCX", "GFAP", "AIF1") if g in adata_train.var_names]
+marker_groups = genes_in_data(adata_train.var_names)
+available_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
+if not available_markers:
+    available_markers = flatten_target_genes()
 if not available_markers:
     # fall back to first 3 genes
     available_markers = list(adata_train.var_names[:3])
@@ -1067,38 +1092,37 @@ save_marker_plots(available_markers, adata_train, mean_pred_x, std_pred_x, t_con
 # 最後に: 実行ログと提案の要約をテキストに保存
 # ==========================================
 summary_path = os.path.join(OUT_DIR, "summary.txt")
-with open(summary_path, "w", encoding="utf-8") as f:
-    f.write("neural_ode_ot - merged run summary\n")
-    f.write(f"timestamp: {timestamp}\n")
-    f.write("\nQuantitative metrics:\n")
-    f.write(f"EMD (Neural ODE): {w_dist_node:.6f}\n")
-    f.write(f"Smoothness: {smoothness_node:.6f}\n")
-    f.write(f"Manifold Continuity: {continuity_node:.6e}\n")
-    f.write("\nSINDy diagnostics:\n")
-    if sindy_diag:
-        try:
-            # If sindy_diag is nested stats dictionary, pretty-print key parts
-            import json
-            f.write(json.dumps(sindy_diag, indent=2, default=str))
-            f.write("\n")
-        except Exception:
-            f.write(str(sindy_diag) + "\n")
-    else:
-        f.write("No SINDy diagnostics collected.\n")
-    # record model save path if available
+summary_lines = []
+summary_lines.extend(summary_header_lines())
+summary_lines.append(f"timestamp: {timestamp}")
+summary_lines.append(f"run_id: {timestamp}")
+summary_lines.append("")
+summary_lines.append("Evaluation summary:")
+summary_lines.append(f"EMD (Neural ODE): {w_dist_node:.6f}")
+summary_lines.append(f"Smoothness: {smoothness_node:.6f}")
+summary_lines.append(f"Manifold Continuity: {continuity_node:.6e}")
+summary_lines.append("")
+summary_lines.append("SINDy diagnostics:")
+if sindy_diag:
     try:
-        if 'MODEL_SAVE_PATH' in globals() and MODEL_SAVE_PATH is not None:
-            # avoid nested escape sequences in f-strings to prevent syntax issues
-            f.write("\nSaved SINDy model: " + str(MODEL_SAVE_PATH) + "\n")
+        import json
+        summary_lines.append(json.dumps(sindy_diag, indent=2, default=str))
     except Exception:
-        pass
-
-    f.write("\\nNotes & suggestions:\\n")
-    f.write(" - If SINDy returns many 0.000 coefficients or very low/negative R^2, try:\\n")
-    f.write("    * Increase time resolution (more t points) and smoothing before differentiation.\\n")
-    f.write("    * Use SmoothedFiniteDifference in pysindy and reduce STLSQ threshold.\\n")
-    f.write("    * Remove genes with near-zero variance from SINDy inputs.\\n")
-    f.write("    * Inspect Autoencoder reconstructions to ensure no mode collapse.\\n")
+        summary_lines.append(str(sindy_diag))
+else:
+    summary_lines.append("No SINDy diagnostics collected.")
+summary_lines.append("")
+summary_lines.append("Marker plot logs:")
+summary_lines.append(f"Saved marker plots for: {', '.join(available_markers)}")
+summary_lines.append("")
+summary_lines.append("Notes & suggestions:")
+summary_lines.append(" - If SINDy returns many 0.000 coefficients or very low/negative R^2, try:")
+summary_lines.append("    * Increase time resolution (more t points) and smoothing before differentiation.")
+summary_lines.append("    * Use SmoothedFiniteDifference in pysindy and reduce STLSQ threshold.")
+summary_lines.append("    * Remove genes with near-zero variance from SINDy inputs.")
+summary_lines.append("    * Inspect Autoencoder reconstructions to ensure no mode collapse.")
+with open(summary_path, "w", encoding="utf-8") as f:
+    f.write("\n".join(summary_lines) + "\n")
 log(f"Saved summary at: {summary_path}")
 
 # End of script
