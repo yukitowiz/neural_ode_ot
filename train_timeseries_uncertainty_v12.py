@@ -63,6 +63,7 @@ import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans
 from sklearn.neighbors import NearestNeighbors
+from sklearn.metrics import silhouette_score
 import umap.umap_ as umap
 from tqdm.auto import tqdm
 import warnings
@@ -118,6 +119,18 @@ DEFAULT_CONFIG = {
     "ot": {
         "sinkhorn_eps": 0.1,
         "unbalanced": False
+    },
+    "phase3": {
+        "umap_optimization_enabled": False,
+        "umap_param_grid": {
+            "n_neighbors": [5, 10, 15, 20],
+            "min_dist": [0.01, 0.05, 0.1, 0.3],
+            "metric": ["euclidean"]
+        },
+        "stratified_umap_enabled": False,
+        "vae_enabled": False,
+        "vae_latent_dim": 32,
+        "vae_weight": 0.1
     },
     "outputs": {
         "save_equations": True,
@@ -347,6 +360,248 @@ def filter_low_variance_genes(X_scaled, variance_percentile=30, min_var_threshol
     print(f"Gene filtering: Removed {n_removed} low-variance genes, kept {n_kept}")
 
     return gene_mask, variances
+
+
+def optimize_umap_parameters(features, param_grid=None, n_trials=None):
+    """
+    Phase 3: UMAP parameter optimization via grid search.
+
+    Args:
+        features: (n_samples, n_features) array
+        param_grid: dict with 'n_neighbors', 'min_dist', 'metric'
+        n_trials: max number of parameter combinations to try
+
+    Returns:
+        best_params: dict with optimal parameters
+        best_embedding: UMAP embedding with best params
+    """
+    if param_grid is None:
+        param_grid = {
+            'n_neighbors': [5, 10, 15, 20],
+            'min_dist': [0.01, 0.05, 0.1, 0.3],
+            'metric': ['euclidean']
+        }
+
+    # Expand grid
+    param_combinations = []
+    for nn in param_grid.get('n_neighbors', [15]):
+        for md in param_grid.get('min_dist', [0.1]):
+            for m in param_grid.get('metric', ['euclidean']):
+                param_combinations.append({
+                    'n_neighbors': nn,
+                    'min_dist': md,
+                    'metric': m
+                })
+
+    if n_trials is not None and len(param_combinations) > n_trials:
+        import random
+        random.seed(42)
+        param_combinations = random.sample(param_combinations, n_trials)
+
+    best_score = -np.inf
+    best_params = param_combinations[0]
+    best_embedding = None
+
+    print(f"[Phase 3] Optimizing UMAP parameters ({len(param_combinations)} combinations)...")
+
+    for params in tqdm(param_combinations, desc="UMAP optimization"):
+        try:
+            reducer = umap.UMAP(
+                n_neighbors=params['n_neighbors'],
+                min_dist=params['min_dist'],
+                metric=params['metric'],
+                random_state=42
+            )
+            embedding = reducer.fit_transform(features)
+
+            # Score via silhouette coefficient
+            kmeans_temp = KMeans(
+                n_clusters=min(8, max(2, features.shape[0] // 50)),
+                random_state=42, n_init=3
+            )
+            labels_temp = kmeans_temp.fit_predict(embedding)
+            score = silhouette_score(embedding, labels_temp)
+
+            if score > best_score:
+                best_score = score
+                best_params = params.copy()
+                best_embedding = embedding
+
+        except Exception as e:
+            pass
+
+    print(f"[Phase 3] Best UMAP: n_neighbors={best_params['n_neighbors']}, "
+          f"min_dist={best_params['min_dist']}, silhouette={best_score:.4f}")
+
+    return best_params, best_embedding
+
+
+def plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, out_dir):
+    """
+    Phase 3: Stratified UMAP visualization by gene variance.
+
+    Divides genes into high/mid/low variance groups and applies
+    different UMAP parameters to each group for clearer interpretation.
+
+    Args:
+        pred_x_node: (T, Ncells, genes) trajectory array
+        adata_train: training adata object
+        out_dir: output directory
+    """
+    # Compute gene trajectories and variance
+    gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+    gene_vars = np.var(gene_trajs, axis=1)   # [genes]
+
+    # Stratify by variance percentile
+    var_33 = np.percentile(gene_vars, 33.3)
+    var_66 = np.percentile(gene_vars, 66.6)
+
+    high_var_idx = gene_vars >= var_66
+    mid_var_idx = (gene_vars >= var_33) & (gene_vars < var_66)
+    low_var_idx = gene_vars < var_33
+
+    # Normalize
+    scaler = StandardScaler()
+    gene_norm = scaler.fit_transform(gene_trajs)
+
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+    groups = [
+        ('High Variance (Top 33%)', high_var_idx, axes[0]),
+        ('Mid Variance (Middle 33%)', mid_var_idx, axes[1]),
+        ('Low Variance (Bottom 33%)', low_var_idx, axes[2])
+    ]
+
+    for group_name, idx_mask, ax in groups:
+        if idx_mask.sum() == 0:
+            ax.text(0.5, 0.5, f'No genes in {group_name}', ha='center', va='center')
+            ax.set_title(group_name)
+            continue
+
+        group_data = gene_norm[idx_mask]
+
+        # Adaptive UMAP params by group size
+        if idx_mask.sum() < 5:
+            reducer = umap.UMAP(n_neighbors=min(3, idx_mask.sum()-1), min_dist=0.1, random_state=42)
+        elif idx_mask.sum() < 20:
+            reducer = umap.UMAP(n_neighbors=5, min_dist=0.05, random_state=42)
+        else:
+            reducer = umap.UMAP(n_neighbors=15, min_dist=0.01, random_state=42)
+
+        embedding = reducer.fit_transform(group_data)
+
+        # Cluster within group
+        n_clusters = max(2, min(5, idx_mask.sum() // 5))
+        kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=5)
+        cluster_labels = kmeans.fit_predict(group_data)
+
+        # Plot
+        ax.scatter(embedding[:, 0], embedding[:, 1],
+                   c=cluster_labels, cmap='tab10', s=30, alpha=0.7,
+                   edgecolors='gray', linewidth=0.5)
+
+        ax.set_title(f'{group_name}\n({idx_mask.sum()} genes)')
+        ax.set_xlabel('UMAP 1')
+        ax.set_ylabel('UMAP 2')
+
+    plt.tight_layout()
+    plot_dir = ensure_plot_dir(out_dir)
+    fig.savefig(os.path.join(plot_dir, 'umap_stratified_variance.pdf'), dpi=300, bbox_inches='tight')
+    plt.close(fig)
+    print(f"[Phase 3] Saved stratified UMAP to {plot_dir}/umap_stratified_variance.pdf")
+
+
+class VariationalAutoencoder(nn.Module):
+    """
+    Phase 3: Variational Autoencoder for gene expression.
+
+    Extends the deterministic autoencoder to probabilistic latent variable model
+    with KL divergence regularization.
+    """
+    def __init__(self, input_dim, hidden_dim=64, latent_dim=32):
+        super().__init__()
+
+        # Encoder: input_dim -> hidden_dim -> (mu, logvar) of latent_dim
+        self.fc1 = nn.Linear(input_dim, hidden_dim)
+        self.fc_mu = nn.Linear(hidden_dim, latent_dim)
+        self.fc_logvar = nn.Linear(hidden_dim, latent_dim)
+
+        # Decoder: latent_dim -> hidden_dim -> input_dim
+        self.fc3 = nn.Linear(latent_dim, hidden_dim)
+        self.fc4 = nn.Linear(hidden_dim, input_dim)
+
+        self.latent_dim = latent_dim
+
+    def encode(self, x):
+        """Encode to latent space: returns mu, logvar"""
+        h = torch.relu(self.fc1(x))
+        mu = self.fc_mu(h)
+        logvar = self.fc_logvar(h)
+        return mu, logvar
+
+    def reparameterize(self, mu, logvar):
+        """Reparameterization trick: z = mu + eps * std"""
+        std = torch.exp(0.5 * logvar)
+        eps = torch.randn_like(std)
+        z = mu + eps * std
+        return z
+
+    def decode(self, z):
+        """Decode from latent space"""
+        h = torch.relu(self.fc3(z))
+        x_recon = torch.sigmoid(self.fc4(h))
+        return x_recon
+
+    def forward(self, x):
+        """Forward pass: returns recon, mu, logvar, z"""
+        mu, logvar = self.encode(x)
+        z = self.reparameterize(mu, logvar)
+        x_recon = self.decode(z)
+        return x_recon, mu, logvar, z
+
+
+def train_vae_tier3(vae_model, x_data, optimizer, num_epochs=30, kl_weight=0.1, device='cpu'):
+    """
+    Phase 3: Train VAE with KL divergence.
+
+    Args:
+        vae_model: VariationalAutoencoder instance
+        x_data: (batch, features) tensor
+        optimizer: torch optimizer
+        num_epochs: training iterations
+        kl_weight: weight on KL divergence term
+        device: 'cpu' or 'cuda'
+
+    Returns:
+        vae_model: trained model
+        loss_history: list of epoch losses
+    """
+    vae_model.to(device)
+    vae_model.train()
+    loss_history = []
+
+    for epoch in tqdm(range(num_epochs), desc="VAE Training"):
+        optimizer.zero_grad()
+
+        x_recon, mu, logvar, z = vae_model(x_data)
+
+        # Reconstruction loss (binary cross-entropy for [0,1] values)
+        recon_loss = F.binary_cross_entropy(x_recon, x_data, reduction='mean')
+
+        # KL divergence: E[log(p(z)) - log(q(z|x))]
+        kl_loss = -0.5 * torch.mean(1 + logvar - mu.pow(2) - logvar.exp())
+
+        # Total loss
+        loss = recon_loss + kl_weight * kl_loss
+        loss.backward()
+        optimizer.step()
+
+        loss_history.append(loss.item())
+
+        if (epoch + 1) % 10 == 0:
+            print(f"  Epoch {epoch+1}/{num_epochs}: Recon={recon_loss:.6f}, KL={kl_loss:.6f}, Total={loss:.6f}")
+
+    return vae_model, loss_history
 
 
 def plot_umap_gene_trajectories(umap_embedding, cluster_labels, adata_train, target_markers, cluster_to_target, out_dir, title="Kinematic Trajectory Clustering (Position, Velocity, Acceleration)"):
