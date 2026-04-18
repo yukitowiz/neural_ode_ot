@@ -1,0 +1,23 @@
+{
+  "EMD": 0.45677098897990565,
+  "smoothness": 2.179166078567505,
+  "scTRAM": 0.0046559595502913,
+  "sindy_total_nonzero_terms": 0,
+  "sindy_max_coeff_abs": 0.0,
+  "evaluation_summary": {
+    "EMD": 0.45677098897990565,
+    "Smoothness": 2.179166078567505,
+    "scTRAM": 0.0046559595502913,
+    "scTRAM_local_continuity": 0.9999706031591675,
+    "scTRAM_sequential_emd": 0.0013176226838677836,
+    "covariance_norm_mean": null,
+    "sde_diffusion_mean": null,
+    "sde_diffusion_std": null
+  },
+  "sindy_trapping_enabled": false,
+  "sindy_trapping_weight": 0.0,
+  "sindy_trapping_margin": 0.0,
+  "sctram_local_continuity": 0.9999706031591675,
+  "sctram_sequential_emd": 0.0013176226838677836,
+  "node_model_type": "node"
+}

@@ -1,0 +1,7 @@
+Evaluation summary
+EMD: 0.3755
+Smoothness: 6.0887
+scTRAM: 2.7248e-02
+scTRAM local continuity: 0.9998
+scTRAM sequential EMD: 0.0041
+Covariance norm mean: 263.3786

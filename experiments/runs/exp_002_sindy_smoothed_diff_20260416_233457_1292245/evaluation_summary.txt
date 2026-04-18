@@ -1,0 +1,6 @@
+Evaluation summary
+EMD: 0.4559
+Smoothness: 2.0471
+scTRAM: 5.0071e-03
+scTRAM local continuity: 1.0000
+scTRAM sequential EMD: 0.0014

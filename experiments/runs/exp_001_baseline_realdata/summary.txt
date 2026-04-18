@@ -1,0 +1,148 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.4538
+  Smoothness: 2.0990
+  scTRAM: 5.3422e-03
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0014
+Target gene ranks
+plasticity:
+  - BDNF: #25128
+  - NTRK2: #9157
+  - ARC: #49111
+  - EGR1: #20697
+  - FOS: #37868
+  - JUN: #51293
+  - NPAS4: #41603
+  - CAMK2A: #16859
+  - CAMK2B: #2308
+synapse:
+  - SYN1: #495
+  - SYN2: #123
+  - SYP: #1346
+  - DLG4: #1894
+  - HOMER1: #8070
+  - SHANK3: #9284
+  - GRIN1: #12507
+  - GRIA1: #633
+  - GRIA2: #4527
+development:
+  - DCX: #7630
+  - NEUROD1: #19056
+  - SOX2: #29200
+  - RBFOX3: #34077
+  - MAP2: #19336
+  - STMN2: #3374
+  - TUBB3: #2911
+aging_stress:
+  - REST: #16609
+  - SIRT1: #8368
+  - FOXO3: #4305
+  - TP53: #32189
+  - HSPA1A: #45950
+  - DNAJB1: #29752
+  - TERT: #46529
+glia_inflammation:
+  - GFAP: #41802
+  - AIF1: #13572
+  - CX3CR1: #20104
+  - TREM2: #12294
+  - APOE: #51334
+  - CLU: #14023
+
+Top 20 genes by trajectory variance
+01. ERI3  score=0.069822
+02. UBE2L3  score=0.069227
+03. FBXL15  score=0.069002
+04. SIRT3  score=0.067473
+05. CACNA1C  score=0.067311
+06. TRMT61A  score=0.066041
+07. ERAL1  score=0.065278
+08. MPV17  score=0.064204
+09. GON7  score=0.062199
+10. TRAPPC6B  score=0.062029
+11. LYRM4  score=0.061613
+12. EXOC6B  score=0.061468
+13. ST3GAL3  score=0.059572
+14. FAM92A  score=0.058850
+15. ZNF391  score=0.058822
+16. KCNQ4  score=0.058748
+17. LINC00888  score=0.058670
+18. ME3  score=0.058505
+19. TMEM126A  score=0.058499
+20. RWDD2A  score=0.056952
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.4538
+  Smoothness: 2.0990
+  scTRAM: 5.3422e-03
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0014
+Target gene ranks
+plasticity:
+  - BDNF: #25128
+  - NTRK2: #9157
+  - ARC: #49111
+  - EGR1: #20697
+  - FOS: #37868
+  - JUN: #51293
+  - NPAS4: #41603
+  - CAMK2A: #16859
+  - CAMK2B: #2308
+synapse:
+  - SYN1: #495
+  - SYN2: #123
+  - SYP: #1346
+  - DLG4: #1894
+  - HOMER1: #8070
+  - SHANK3: #9284
+  - GRIN1: #12507
+  - GRIA1: #633
+  - GRIA2: #4527
+development:
+  - DCX: #7630
+  - NEUROD1: #19056
+  - SOX2: #29200
+  - RBFOX3: #34077
+  - MAP2: #19336
+  - STMN2: #3374
+  - TUBB3: #2911
+aging_stress:
+  - REST: #16609
+  - SIRT1: #8368
+  - FOXO3: #4305
+  - TP53: #32189
+  - HSPA1A: #45950
+  - DNAJB1: #29752
+  - TERT: #46529
+glia_inflammation:
+  - GFAP: #41802
+  - AIF1: #13572
+  - CX3CR1: #20104
+  - TREM2: #12294
+  - APOE: #51334
+  - CLU: #14023
+
+Top 20 genes by trajectory variance
+01. ERI3  score=0.069822
+02. UBE2L3  score=0.069227
+03. FBXL15  score=0.069002
+04. SIRT3  score=0.067473
+05. CACNA1C  score=0.067311
+06. TRMT61A  score=0.066041
+07. ERAL1  score=0.065278
+08. MPV17  score=0.064204
+09. GON7  score=0.062199
+10. TRAPPC6B  score=0.062029
+11. LYRM4  score=0.061613
+12. EXOC6B  score=0.061468
+13. ST3GAL3  score=0.059572
+14. FAM92A  score=0.058850
+15. ZNF391  score=0.058822
+16. KCNQ4  score=0.058748
+17. LINC00888  score=0.058670
+18. ME3  score=0.058505
+19. TMEM126A  score=0.058499
+20. RWDD2A  score=0.056952

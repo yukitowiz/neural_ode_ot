@@ -1,0 +1,75 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.4588
+  Smoothness: 1.9045
+  scTRAM: 4.6482e-03
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0013
+  Covariance norm mean: 18.3009
+Target gene ranks
+plasticity:
+  - BDNF: #16949
+  - NTRK2: #10717
+  - ARC: #33934
+  - EGR1: #35985
+  - FOS: #24542
+  - JUN: #47893
+  - NPAS4: #42992
+  - CAMK2A: #26991
+  - CAMK2B: #3392
+synapse:
+  - SYN1: #682
+  - SYN2: #315
+  - SYP: #2212
+  - DLG4: #1774
+  - HOMER1: #11772
+  - SHANK3: #8361
+  - GRIN1: #14745
+  - GRIA1: #1307
+  - GRIA2: #2349
+development:
+  - DCX: #13846
+  - NEUROD1: #26801
+  - SOX2: #49647
+  - RBFOX3: #40189
+  - MAP2: #13363
+  - STMN2: #5883
+  - TUBB3: #1433
+aging_stress:
+  - REST: #13056
+  - SIRT1: #7920
+  - FOXO3: #6711
+  - TP53: #24105
+  - HSPA1A: #39753
+  - DNAJB1: #28650
+  - TERT: #39167
+glia_inflammation:
+  - GFAP: #46939
+  - AIF1: #17216
+  - CX3CR1: #21835
+  - TREM2: #13393
+  - APOE: #54121
+  - CLU: #10450
+
+Top 20 genes by trajectory variance
+01. FBXL15  score=0.062555
+02. CACNA1C  score=0.060378
+03. KCNQ4  score=0.059326
+04. SIRT3  score=0.058707
+05. ZER1  score=0.058488
+06. MPV17  score=0.057524
+07. ERAL1  score=0.057203
+08. LYRM4  score=0.055662
+09. TMEM126A  score=0.054736
+10. ZNF391  score=0.054350
+11. UBE2L3  score=0.053628
+12. ST3GAL3  score=0.052969
+13. ME3  score=0.052630
+14. KRT8P30  score=0.052416
+15. GON7  score=0.051987
+16. ZNF484  score=0.051905
+17. TRMT61A  score=0.051156
+18. EXOC6B  score=0.050869
+19. ZDHHC15  score=0.050844
+20. ERI3  score=0.050486

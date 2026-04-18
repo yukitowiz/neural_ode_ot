@@ -1,0 +1,75 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.4447
+  Smoothness: 2.4819
+  scTRAM: 7.4794e-03
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0018
+  Covariance norm mean: 12.6724
+Target gene ranks
+plasticity:
+  - BDNF: #8801
+  - NTRK2: #22435
+  - ARC: #30502
+  - EGR1: #35267
+  - FOS: #23732
+  - JUN: #33983
+  - NPAS4: #51319
+  - CAMK2A: #53424
+  - CAMK2B: #5103
+synapse:
+  - SYN1: #9736
+  - SYN2: #3880
+  - SYP: #5617
+  - DLG4: #4298
+  - HOMER1: #8455
+  - SHANK3: #11223
+  - GRIN1: #13064
+  - GRIA1: #1362
+  - GRIA2: #4931
+development:
+  - DCX: #19293
+  - NEUROD1: #8425
+  - SOX2: #27772
+  - RBFOX3: #40321
+  - MAP2: #25992
+  - STMN2: #618
+  - TUBB3: #1616
+aging_stress:
+  - REST: #16153
+  - SIRT1: #9347
+  - FOXO3: #3025
+  - TP53: #28300
+  - HSPA1A: #51654
+  - DNAJB1: #35632
+  - TERT: #41603
+glia_inflammation:
+  - GFAP: #49691
+  - AIF1: #26044
+  - CX3CR1: #11278
+  - TREM2: #8974
+  - APOE: #32179
+  - CLU: #15114
+
+Top 20 genes by trajectory variance
+01. PTCD2  score=0.114622
+02. HERC1  score=0.114552
+03. RP11-111J6.2  score=0.100590
+04. ZNF484  score=0.097404
+05. ST3GAL3  score=0.096986
+06. ELP3  score=0.095675
+07. SIRT3  score=0.093975
+08. NCOA1  score=0.090111
+09. RNF215  score=0.087528
+10. SLC41A1  score=0.087410
+11. CWC15  score=0.087012
+12. DYNC1H1  score=0.086734
+13. MTFR1L  score=0.085915
+14. UBE2L3  score=0.084428
+15. SLC25A4  score=0.083765
+16. FAM92A  score=0.082602
+17. ZYG11B  score=0.081754
+18. NICN1  score=0.081671
+19. SPRY3  score=0.080118
+20. ERAL1  score=0.079872

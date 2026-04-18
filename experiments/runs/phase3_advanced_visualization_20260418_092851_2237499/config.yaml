@@ -1,0 +1,117 @@
+analysis:
+  target_marker_set: curated_neuroplasticity_v1
+  target_markers:
+  - BDNF
+  - NTRK2
+  - ARC
+  - EGR1
+  - FOS
+  - JUN
+  - NPAS4
+  - CAMK2A
+  - CAMK2B
+  - SYN1
+  - SYN2
+  - SYP
+  - DLG4
+  - HOMER1
+  - SHANK3
+  - GRIN1
+  - GRIA1
+  - GRIA2
+  - DCX
+  - NEUROD1
+  - SOX2
+  - RBFOX3
+  - MAP2
+  - STMN2
+  - TUBB3
+  - REST
+  - SIRT1
+  - FOXO3
+  - TP53
+  - HSPA1A
+  - DNAJB1
+  - TERT
+  - GFAP
+  - AIF1
+  - CX3CR1
+  - TREM2
+  - APOE
+  - CLU
+data:
+  gtex_all_h5ad: ./data/gtex.h5ad
+  gtex_brain_h5ad: ./data/gtex_brain.h5ad
+gene_filtering:
+  filter_low_variance: false
+  n_hvg: null
+  variance_percentile: 30
+name: phase3_advanced_visualization
+node:
+  cov_loss_weight: 0.0
+  mmd_loss_weight: 0.0
+  model_type: node
+  swd_loss_weight: 0.0
+  swd_num_projections: 16
+  use_covariance_loss: false
+  use_mmd_loss: false
+  use_swd_loss: false
+notes: 'Phase 3: Advanced visualization with UMAP optimization, stratified UMAP, and
+  VAE'
+ot:
+  sinkhorn_eps: 0.1
+  unbalanced: false
+outputs:
+  cluster_top_k: 5
+  dpi: 300
+  save_equations: true
+  save_marker_figures: true
+  save_optimization_results: true
+  save_plots: true
+  save_sde_figures: true
+  save_similarity: true
+  save_umap: true
+  save_uncertainty: true
+  save_vae_model: true
+phase3:
+  n_trials: 32
+  stratified_umap_enabled: true
+  umap_optimization_enabled: true
+  umap_param_grid:
+    metric:
+    - euclidean
+    - cosine
+    min_dist:
+    - 0.01
+    - 0.05
+    - 0.1
+    - 0.2
+    - 0.3
+    n_neighbors:
+    - 5
+    - 10
+    - 15
+    - 20
+    - 30
+  vae_config:
+    epochs: 50
+    hidden_dim: 128
+    kl_weight: 0.1
+    latent_dim: 32
+    learning_rate: 0.001
+  vae_enabled: false
+  vae_latent_dim: 32
+  vae_weight: 0.1
+  variance_stratification:
+    percentiles:
+    - 33.3
+    - 66.6
+seed: 42
+sindy:
+  alpha: 0.05
+  degree: 2
+  differentiation: FiniteDifference
+  feature_standardize: true
+  optimizer: STLSQ
+  threshold: 0.01
+timestamp: null

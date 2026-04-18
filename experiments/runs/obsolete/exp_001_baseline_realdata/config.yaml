@@ -1,0 +1,34 @@
+data:
+  gtex_all_h5ad: ./data/gtex.h5ad
+  gtex_brain_h5ad: ./data/gtex_brain.h5ad
+name: exp_001_baseline
+node:
+  cov_loss_weight: 0.0
+  mmd_loss_weight: 0.0
+  model_type: null
+  swd_loss_weight: 0.0
+  swd_num_projections: 16
+  use_covariance_loss: false
+  use_mmd_loss: false
+  use_swd_loss: false
+notes: 'Real-data-only baseline: GTEx H5AD inputs required, no demo/mock path. Re-run
+  from scratch with real data; previous discussion/results were demo-data only.'
+ot:
+  sinkhorn_eps: 0.1
+  unbalanced: false
+outputs:
+  save_equations: true
+  save_marker_figures: true
+  save_plots: true
+  save_sde_figures: true
+  save_similarity: true
+  save_umap: true
+  save_uncertainty: true
+seed: 42
+sindy:
+  alpha: 0.05
+  degree: 2
+  differentiation: FiniteDifference
+  feature_standardize: true
+  optimizer: STLSQ
+  threshold: 0.01

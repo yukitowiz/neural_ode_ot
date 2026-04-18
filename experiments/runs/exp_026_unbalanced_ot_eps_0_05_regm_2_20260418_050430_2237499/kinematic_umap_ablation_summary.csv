@@ -1,0 +1,4 @@
+mode,n_genes,n_features,n_clusters,silhouette,output_file
+pos,56200,100,8,0.2247689962387085,kinematic_umap_pos.png
+pos_vel,56200,200,8,0.1748368740081787,kinematic_umap_pos_vel.png
+full,56200,300,8,0.17071984708309174,kinematic_umap_full.png

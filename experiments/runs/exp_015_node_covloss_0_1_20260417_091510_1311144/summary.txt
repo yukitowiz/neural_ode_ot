@@ -1,0 +1,75 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.3742
+  Smoothness: 6.1076
+  scTRAM: 2.8187e-02
+  scTRAM local continuity: 0.9998
+  scTRAM sequential EMD: 0.0042
+  Covariance norm mean: 261.1602
+Target gene ranks
+plasticity:
+  - BDNF: #46039
+  - NTRK2: #35436
+  - ARC: #26941
+  - EGR1: #22979
+  - FOS: #50035
+  - JUN: #15245
+  - NPAS4: #31986
+  - CAMK2A: #12759
+  - CAMK2B: #34935
+synapse:
+  - SYN1: #14632
+  - SYN2: #33070
+  - SYP: #5892
+  - DLG4: #25895
+  - HOMER1: #19898
+  - SHANK3: #20054
+  - GRIN1: #7749
+  - GRIA1: #25933
+  - GRIA2: #19398
+development:
+  - DCX: #4430
+  - NEUROD1: #10730
+  - SOX2: #26139
+  - RBFOX3: #26967
+  - MAP2: #8295
+  - STMN2: #41976
+  - TUBB3: #19204
+aging_stress:
+  - REST: #1516
+  - SIRT1: #6607
+  - FOXO3: #6844
+  - TP53: #8109
+  - HSPA1A: #37242
+  - DNAJB1: #1563
+  - TERT: #46146
+glia_inflammation:
+  - GFAP: #43310
+  - AIF1: #46629
+  - CX3CR1: #17441
+  - TREM2: #36911
+  - APOE: #27912
+  - CLU: #50701
+
+Top 20 genes by trajectory variance
+01. ARHGAP42  score=0.393887
+02. THADA  score=0.343242
+03. GNL2  score=0.336544
+04. SCNN1B  score=0.335993
+05. ACTB  score=0.331028
+06. ARHGAP10  score=0.327555
+07. NTAN1  score=0.320355
+08. HDAC1  score=0.319348
+09. TBC1D2B  score=0.316579
+10. EIF3I  score=0.316552
+11. RP11-736N17.10  score=0.315981
+12. FAM127C  score=0.310649
+13. RPL7A  score=0.310626
+14. TASP1  score=0.309893
+15. PHLDA3  score=0.309679
+16. RP11-96C23.11  score=0.306134
+17. BET1L  score=0.303958
+18. OTUD1  score=0.295274
+19. SLC30A7  score=0.293036
+20. DAAM1  score=0.291767

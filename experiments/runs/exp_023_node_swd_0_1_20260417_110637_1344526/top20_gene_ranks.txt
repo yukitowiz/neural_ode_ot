@@ -1,0 +1,66 @@
+Top 20 genes by trajectory variance
+01. ZNF391  score=0.091562
+02. PNMA1  score=0.088936
+03. LYRM4  score=0.086163
+04. ZER1  score=0.085355
+05. EXOC6B  score=0.082267
+06. TRMT61A  score=0.079519
+07. MPV17  score=0.076120
+08. FBXL15  score=0.075691
+09. ZFP1  score=0.075204
+10. SIRT3  score=0.074587
+11. ZNF484  score=0.074362
+12. FAM134A  score=0.074147
+13. HSPA12A  score=0.073438
+14. DOCK3  score=0.072811
+15. CTD-2047H16.4  score=0.071915
+16. SLC6A1  score=0.071568
+17. SLC23A2  score=0.071118
+18. LINC00888  score=0.070809
+19. TERF2  score=0.069867
+20. ATAT1  score=0.068919
+
+Target gene ranks
+plasticity:
+  - BDNF: #15513
+  - NTRK2: #11641
+  - ARC: #53384
+  - EGR1: #53678
+  - FOS: #35858
+  - JUN: #22282
+  - NPAS4: #49102
+  - CAMK2A: #14809
+  - CAMK2B: #3670
+synapse:
+  - SYN1: #3087
+  - SYN2: #1444
+  - SYP: #2053
+  - DLG4: #584
+  - HOMER1: #14537
+  - SHANK3: #8990
+  - GRIN1: #8419
+  - GRIA1: #554
+  - GRIA2: #1879
+development:
+  - DCX: #13277
+  - NEUROD1: #37870
+  - SOX2: #30320
+  - RBFOX3: #22524
+  - MAP2: #13690
+  - STMN2: #1845
+  - TUBB3: #1391
+aging_stress:
+  - REST: #10584
+  - SIRT1: #16515
+  - FOXO3: #3741
+  - TP53: #25587
+  - HSPA1A: #42707
+  - DNAJB1: #30389
+  - TERT: #27831
+glia_inflammation:
+  - GFAP: #54076
+  - AIF1: #45375
+  - CX3CR1: #34635
+  - TREM2: #18403
+  - APOE: #45567
+  - CLU: #7666

@@ -1,0 +1,109 @@
+analysis:
+  target_marker_set: curated_neuroplasticity_v1
+  target_markers:
+  - BDNF
+  - NTRK2
+  - ARC
+  - EGR1
+  - FOS
+  - JUN
+  - NPAS4
+  - CAMK2A
+  - CAMK2B
+  - SYN1
+  - SYN2
+  - SYP
+  - DLG4
+  - HOMER1
+  - SHANK3
+  - GRIN1
+  - GRIA1
+  - GRIA2
+  - DCX
+  - NEUROD1
+  - SOX2
+  - RBFOX3
+  - MAP2
+  - STMN2
+  - TUBB3
+  - REST
+  - SIRT1
+  - FOXO3
+  - TP53
+  - HSPA1A
+  - DNAJB1
+  - TERT
+  - GFAP
+  - AIF1
+  - CX3CR1
+  - TREM2
+  - APOE
+  - CLU
+data:
+  gtex_all_h5ad: ./data/gtex.h5ad
+  gtex_brain_h5ad: ./data/gtex_brain.h5ad
+gene_filtering:
+  filter_low_variance: false
+  n_hvg: null
+  variance_percentile: 30
+name: exp_022_node_swd_0_5
+node:
+  cov_loss_weight: 0.0
+  mmd_loss_weight: 0.0
+  model_type: node
+  swd_loss_weight: 0.5
+  swd_num_projections: 32
+  use_covariance_loss: false
+  use_mmd_loss: false
+  use_swd_loss: true
+notes: NODE with Sliced-Wasserstein loss enabled (weight=0.5) to compare against covariance
+  and MMD losses for distribution preservation.
+ot:
+  sinkhorn_eps: 0.05
+  unbalanced: false
+outputs:
+  cluster_top_k: 5
+  keep_code_snapshot: true
+  save_equations: true
+  save_marker_figures: true
+  save_metrics: true
+  save_plots: true
+  save_sde_figures: true
+  save_similarity: true
+  save_umap: true
+  save_uncertainty: true
+phase3:
+  stratified_umap_enabled: false
+  umap_optimization_enabled: false
+  umap_param_grid:
+    metric:
+    - euclidean
+    min_dist:
+    - 0.01
+    - 0.05
+    - 0.1
+    - 0.3
+    n_neighbors:
+    - 5
+    - 10
+    - 15
+    - 20
+  vae_enabled: false
+  vae_latent_dim: 32
+  vae_weight: 0.1
+seed: 42
+sindy:
+  alpha: 0.05
+  degree: 1
+  differentiation: FiniteDifference
+  feature_standardize: true
+  optimizer: STLSQ
+  threshold: 0.05
+training:
+  autoencoder_finetune_epochs: 30
+  autoencoder_pretrain_epochs: 30
+  forward_blowup_threshold: 1000.0
+  forward_check_steps: 100
+  mc_dropout_samples: 30
+  node_training_steps: 150
+  t_continuous_steps: 100

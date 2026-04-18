@@ -1,0 +1,66 @@
+Top 20 genes by trajectory variance
+01. ARHGAP42  score=0.329186
+02. THADA  score=0.306789
+03. ACTB  score=0.299885
+04. OTUD1  score=0.298461
+05. NTAN1  score=0.292944
+06. HDAC1  score=0.288067
+07. SCNN1B  score=0.286561
+08. GOLGA8K  score=0.268464
+09. ABL1  score=0.265932
+10. EIF3I  score=0.264356
+11. SLC30A7  score=0.262665
+12. GNL2  score=0.260819
+13. PHLDA3  score=0.259651
+14. TBC1D2B  score=0.259553
+15. LINC00933  score=0.259249
+16. FAM127C  score=0.256815
+17. RP11-736N17.10  score=0.256333
+18. RAMP2-AS1  score=0.246861
+19. TMEM245  score=0.245082
+20. B2M  score=0.245079
+
+Target gene ranks
+plasticity:
+  - BDNF: #44574
+  - NTRK2: #28231
+  - ARC: #22229
+  - EGR1: #18699
+  - FOS: #52915
+  - JUN: #8610
+  - NPAS4: #29452
+  - CAMK2A: #10440
+  - CAMK2B: #32367
+synapse:
+  - SYN1: #13530
+  - SYN2: #28819
+  - SYP: #3641
+  - DLG4: #32852
+  - HOMER1: #18038
+  - SHANK3: #18702
+  - GRIN1: #8214
+  - GRIA1: #27147
+  - GRIA2: #19863
+development:
+  - DCX: #6546
+  - NEUROD1: #12614
+  - SOX2: #24530
+  - RBFOX3: #28812
+  - MAP2: #5717
+  - STMN2: #42860
+  - TUBB3: #22498
+aging_stress:
+  - REST: #1589
+  - SIRT1: #10146
+  - FOXO3: #8909
+  - TP53: #8290
+  - HSPA1A: #21436
+  - DNAJB1: #1105
+  - TERT: #41594
+glia_inflammation:
+  - GFAP: #37321
+  - AIF1: #52399
+  - CX3CR1: #18609
+  - TREM2: #45119
+  - APOE: #51630
+  - CLU: #43689
