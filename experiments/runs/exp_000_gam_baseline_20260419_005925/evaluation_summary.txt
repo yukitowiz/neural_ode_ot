@@ -1,0 +1,16 @@
+Evaluation summary
+model_type: gam
+shared_contract: True
+rmse_mean: 0.000864
+mae_mean: 0.000106
+r2_mean: -0.015152
+spearman_corr_mean: nan
+coverage_95_mean: nan
+ci_width_mean: nan
+n_genes_success: 56200
+n_genes_total: 56200
+n_train_samples: 2575
+n_test_samples: 67
+age_holdout_min: 30.000000
+age_holdout_max: 40.000000
+seed: 42

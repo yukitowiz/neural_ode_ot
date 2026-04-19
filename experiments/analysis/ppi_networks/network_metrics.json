@@ -1,0 +1,10 @@
+{
+  "num_nodes": 39,
+  "num_edges": 45,
+  "density": 0.06072874493927125,
+  "diameter": 9,
+  "avg_clustering_coefficient": 0.15838264299802762,
+  "avg_shortest_path": 3.475806451612903,
+  "num_components": 4,
+  "modularity": 0.5761561306935765
+}

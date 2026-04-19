@@ -1,0 +1,121 @@
+{
+  "0": {
+    "members": [
+      "9606.ENSP00000494750",
+      "9606.ENSP00000497910",
+      "9606.ENSP00000300026",
+      "9606.ENSP00000371958",
+      "9606.ENSP00000369674",
+      "9606.ENSP00000378557",
+      "9606.ENSP00000361423",
+      "9606.ENSP00000355812",
+      "9606.ENSP00000336740",
+      "9606.ENSP00000336923"
+    ],
+    "size": 10,
+    "internal_edges": 11,
+    "internal_density": 0.24444444444444444,
+    "node_type_distribution": {
+      "intermediate": 10
+    }
+  },
+  "1": {
+    "members": [
+      "9606.ENSP00000291900",
+      "9606.ENSP00000264198",
+      "9606.ENSP00000348965",
+      "9606.ENSP00000478121",
+      "9606.ENSP00000274140",
+      "9606.ENSP00000330289",
+      "9606.ENSP00000263202",
+      "9606.ENSP00000372210"
+    ],
+    "size": 8,
+    "internal_edges": 7,
+    "internal_density": 0.25,
+    "node_type_distribution": {
+      "intermediate": 8
+    }
+  },
+  "2": {
+    "members": [
+      "9606.ENSP00000395249",
+      "9606.ENSP00000374399",
+      "9606.ENSP00000362153",
+      "9606.ENSP00000385995",
+      "9606.ENSP00000367050"
+    ],
+    "size": 5,
+    "internal_edges": 4,
+    "internal_density": 0.4,
+    "node_type_distribution": {
+      "intermediate": 5
+    }
+  },
+  "3": {
+    "members": [
+      "9606.ENSP00000256398",
+      "9606.ENSP00000372191",
+      "9606.ENSP00000362649",
+      "9606.ENSP00000385216",
+      "9606.ENSP00000327832"
+    ],
+    "size": 5,
+    "internal_edges": 5,
+    "internal_density": 0.5,
+    "node_type_distribution": {
+      "intermediate": 5
+    }
+  },
+  "4": {
+    "members": [
+      "9606.ENSP00000326381",
+      "9606.ENSP00000362688",
+      "9606.ENSP00000262916",
+      "9606.ENSP00000361076"
+    ],
+    "size": 4,
+    "internal_edges": 4,
+    "internal_density": 0.6666666666666666,
+    "node_type_distribution": {
+      "intermediate": 4
+    }
+  },
+  "5": {
+    "members": [
+      "9606.ENSP00000266376",
+      "9606.ENSP00000418081",
+      "9606.ENSP00000406191"
+    ],
+    "size": 3,
+    "internal_edges": 2,
+    "internal_density": 0.6666666666666666,
+    "node_type_distribution": {
+      "intermediate": 3
+    }
+  },
+  "6": {
+    "members": [
+      "9606.ENSP00000281456",
+      "9606.ENSP00000369383"
+    ],
+    "size": 2,
+    "internal_edges": 1,
+    "internal_density": 1.0,
+    "node_type_distribution": {
+      "intermediate": 2
+    }
+  },
+  "7": {
+    "members": [
+      "9606.ENSP00000338624",
+      "9606.ENSP00000370114"
+    ],
+    "size": 2,
+    "internal_edges": 1,
+    "internal_density": 1.0,
+    "node_type_distribution": {
+      "intermediate": 2
+    }
+  }
+}

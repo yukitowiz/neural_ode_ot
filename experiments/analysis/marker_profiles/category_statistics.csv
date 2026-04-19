@@ -1,0 +1,6 @@
+Category,N_Markers,Mean_Improvement_Pct,Median_Improvement_Pct,Mean_Best_Percentile,N_Improved,N_Degraded
+aging_stress,7,75.87,83.04,86.47,7,0
+development,7,60.30,68.21,89.09,7,0
+glia_inflammation,6,35.16,38.98,71.25,6,0
+plasticity,9,49.16,51.35,76.20,8,0
+synapse,9,41.63,41.98,95.33,7,0

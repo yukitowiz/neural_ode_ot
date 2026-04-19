@@ -1,0 +1,43 @@
+================================================================================
+PPI NETWORK ANALYSIS SUMMARY
+================================================================================
+
+NETWORK STATISTICS
+--------------------------------------------------------------------------------
+Nodes: 39
+Edges: 45
+Density: 0.061
+Diameter: 9
+Avg clustering: 0.158
+Num components: 4
+Modularity: 0.576
+
+NETWORK ROLES
+--------------------------------------------------------------------------------
+  connector: 10
+  hub: 3
+  peripheral: 25
+  bridge: 1
+
+TOP 20 GENES BY BETWEENNESS CENTRALITY
+--------------------------------------------------------------------------------
+9606.ENSP00000494750 betweenness=0.4877 role=connector
+9606.ENSP00000348965 betweenness=0.2475 role=connector
+9606.ENSP00000372210 betweenness=0.1849 role=bridge
+9606.ENSP00000263202 betweenness=0.1579 role=connector
+9606.ENSP00000361076 betweenness=0.1373 role=connector
+9606.ENSP00000362153 betweenness=0.1190 role=connector
+9606.ENSP00000478121 betweenness=0.0839 role=connector
+9606.ENSP00000362649 betweenness=0.0801 role=connector
+9606.ENSP00000256398 betweenness=0.0650 role=connector
+9606.ENSP00000361423 betweenness=0.0450 role=connector
+9606.ENSP00000497910 betweenness=0.0450 role=connector
+9606.ENSP00000395249 betweenness=0.0427 role=peripheral
+9606.ENSP00000372191 betweenness=0.0242 role=hub
+9606.ENSP00000385995 betweenness=0.0159 role=peripheral
+9606.ENSP00000374399 betweenness=0.0107 role=peripheral
+9606.ENSP00000266376 betweenness=0.0014 role=peripheral
+9606.ENSP00000327832 betweenness=0.0000 role=peripheral
+9606.ENSP00000262916 betweenness=0.0000 role=peripheral
+9606.ENSP00000281456 betweenness=0.0000 role=peripheral
+9606.ENSP00000418081 betweenness=0.0000 role=peripheral

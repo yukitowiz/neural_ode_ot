@@ -1,0 +1,27 @@
+GAM baseline summary
+Model: GAM baseline
+Seed: 42
+Train samples: 2575
+Test samples: 67
+Genes: 56200
+Age holdout: [30.0, 40.0]
+Successful gene fits: 56200/56200
+Mean train RMSE: 0.0
+Mean test RMSE: 0.0008643676954346351
+Mean test MAE: 0.00010559932107078947
+Mean test R2: -0.015151515151515107
+Top rank gene: DDX11L16-1
+
+Target markers present
+plasticity: BDNF, NTRK2, ARC, EGR1, FOS, JUN, NPAS4, CAMK2A, CAMK2B
+synapse: SYN1, SYN2, SYP, DLG4, HOMER1, SHANK3, GRIN1, GRIA1, GRIA2
+development: DCX, NEUROD1, SOX2, RBFOX3, MAP2, STMN2, TUBB3
+aging_stress: REST, SIRT1, FOXO3, TP53, HSPA1A, DNAJB1, TERT
+glia_inflammation: GFAP, AIF1, CX3CR1, TREM2, APOE, CLU
+
+Evaluation summary
+rmse_mean: 0.0008643676954346351
+mae_mean: 0.00010559932107078947
+r2_mean: -0.015151515151515107
+rank_score_mean: 0.0
+rank_score_std: 0.0

@@ -1,0 +1,67 @@
+{
+  "timestamp": "2026-04-18T17:18:14.415143",
+  "total_experiments": 5,
+  "usable_experiments": 5,
+  "experiments": {
+    "exp_027_trapping_sindy_degree1_20260417_121045_1375814": {
+      "summary_file_exists": true,
+      "file_size_bytes": 1556,
+      "total_genes_found": 38,
+      "known_markers_found": 38,
+      "rank_format_valid": true,
+      "is_usable": true,
+      "issues": [],
+      "warnings": [
+        "Only 38 genes found (expected > 100)"
+      ]
+    },
+    "exp_027_trapping_sindy_degree1_20260418_051445_2237499": {
+      "summary_file_exists": true,
+      "file_size_bytes": 1556,
+      "total_genes_found": 38,
+      "known_markers_found": 38,
+      "rank_format_valid": true,
+      "is_usable": true,
+      "issues": [],
+      "warnings": [
+        "Only 38 genes found (expected > 100)"
+      ]
+    },
+    "exp_028_trapping_sindy_degree2_20260418_052247_2237499": {
+      "summary_file_exists": true,
+      "file_size_bytes": 1556,
+      "total_genes_found": 38,
+      "known_markers_found": 38,
+      "rank_format_valid": true,
+      "is_usable": true,
+      "issues": [],
+      "warnings": [
+        "Only 38 genes found (expected > 100)"
+      ]
+    },
+    "exp_028_trapping_sindy_degree2_20260417_122542_1376647": {
+      "summary_file_exists": true,
+      "file_size_bytes": 1556,
+      "total_genes_found": 38,
+      "known_markers_found": 38,
+      "rank_format_valid": true,
+      "is_usable": true,
+      "issues": [],
+      "warnings": [
+        "Only 38 genes found (expected > 100)"
+      ]
+    },
+    "exp_001_baseline_20260417_184021_2237499": {
+      "summary_file_exists": true,
+      "file_size_bytes": 1520,
+      "total_genes_found": 38,
+      "known_markers_found": 38,
+      "rank_format_valid": true,
+      "is_usable": true,
+      "issues": [],
+      "warnings": [
+        "Only 38 genes found (expected > 100)"
+      ]
+    }
+  }
+}

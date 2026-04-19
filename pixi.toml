@@ -1,6 +1,6 @@
 [workspace]
 authors = ["Yuki Yamamoto <kk247333@stu-cbms.k.u-tokyo.ac.jp>"]
-channels = ["pytorch", "nvidia/label/cuda-12.8.0", "nvidia", "bioconda", "conda-forge"]
+channels = ["pytorch", "nvidia/label/cuda-12.8.0", "nvidia", "conda-forge", "bioconda"]
 name = "scFates"
 platforms = ["linux-64"]
 version = "0.1.0"
@@ -713,6 +713,9 @@ zlib-ng = { version = "==2.2.5", build = "hde8ca8f_0" }
 zstandard = { version = "==0.25.0", build = "py311haee01d2_0" }
 zstd = { version = "==1.5.7", build = "hb8e6e7a_2" }
 pot = ">=0.9.6.post1,<0.10"
+pytest = ">=9.0.3,<10"
+biopython = ">=1.87,<2"
+pyvis = ">=0.3.2,<0.4"
 
 [pypi-dependencies]
 adjusttext = "==0.7.3"

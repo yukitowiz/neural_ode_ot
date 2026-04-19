@@ -1,0 +1,85 @@
+name: exp_000_gam_baseline
+notes: "Clean GAM baseline for fair comparison against Neural ODE+OT runs. Uses the same real-data GTEx H5AD inputs, the same age-based holdout split, and the same logging/output contract."
+
+seed: 42
+
+data:
+    gtex_all_h5ad: "./data/gtex.h5ad"
+    gtex_brain_h5ad: "./data/gtex_brain.h5ad"
+
+model:
+    type: "gam"
+    family: "gaussian"
+    formula: "expression ~ s(age_numerical)"
+    include_random_effects: false
+    include_covariates:
+        - donor_id
+        - batch
+    use_global_scaling: true
+
+preprocessing:
+    age_column: "age_numerical"
+    age_holdout_min: 30.0
+    age_holdout_max: 40.0
+    standardize_on_train_only: true
+    filter_low_variance: false
+    variance_percentile: 30
+    min_genes_per_sample: 1
+    min_samples_per_gene: 1
+    drop_all_nan_genes: true
+    drop_all_nan_samples: true
+
+gam:
+    spline_df: 5
+    spline_degree: 3
+    smoothing_alpha: 0.05
+    fit_method: "glm_gam"
+    extrapolation_grid_points: 100
+    predict_intervals: true
+    interval_alpha: 0.05
+
+evaluation:
+    metrics:
+        - rmse
+        - mae
+        - r2
+        - spearman_corr
+        - coverage_95
+        - ci_width_mean
+        - extrapolation_rmse
+        - extrapolation_mae
+        - marker_rank_spearman
+        - stability_across_seeds
+    holdout_strategy: "age_range"
+    holdout_age_range: [30.0, 40.0]
+    cv_folds: 5
+    seed_repeats: 1
+
+outputs:
+    save_config_copy: true
+    save_git_info: true
+    save_metrics: true
+    save_summary: true
+    save_evaluation_summary: true
+    save_plots: true
+    save_predictions: true
+    save_gene_rank_table: true
+    save_intervals: true
+    plot_dir_name: "plots"
+
+comparison:
+    baseline_name: "exp_000_gam_baseline"
+    compare_against:
+        - "exp_027_trapping_sindy_degree1"
+        - "exp_028_trapping_sindy_degree2"
+    shared_run_root: "./experiments/runs"
+    shared_metrics_schema: true
+    shared_split_definition: true
+    shared_preprocessing_contract: true
+    shared_logging_contract: true
+
+run_tags:
+    - "baseline"
+    - "gam"
+    - "fair-comparison"
+    - "real-data"

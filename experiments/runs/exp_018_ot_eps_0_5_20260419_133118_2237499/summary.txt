@@ -1,0 +1,74 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.3966
+  Smoothness: 2.4121
+  scTRAM: 1.0295e-02
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0018
+Target gene ranks
+plasticity:
+  - BDNF: #19635
+  - NTRK2: #38385
+  - ARC: #27824
+  - EGR1: #26012
+  - FOS: #52370
+  - JUN: #37561
+  - NPAS4: #32362
+  - CAMK2A: #49996
+  - CAMK2B: #13409
+synapse:
+  - SYN1: #12001
+  - SYN2: #3210
+  - SYP: #17790
+  - DLG4: #4532
+  - HOMER1: #25382
+  - SHANK3: #6631
+  - GRIN1: #22988
+  - GRIA1: #2864
+  - GRIA2: #4508
+development:
+  - DCX: #19688
+  - NEUROD1: #14650
+  - SOX2: #43466
+  - RBFOX3: #20880
+  - MAP2: #43661
+  - STMN2: #2825
+  - TUBB3: #8845
+aging_stress:
+  - REST: #15591
+  - SIRT1: #3104
+  - FOXO3: #1753
+  - TP53: #48446
+  - HSPA1A: #19414
+  - DNAJB1: #42525
+  - TERT: #54575
+glia_inflammation:
+  - GFAP: #54963
+  - AIF1: #22146
+  - CX3CR1: #9768
+  - TREM2: #19460
+  - APOE: #17901
+  - CLU: #14686
+
+Top 20 genes by trajectory variance
+01. PNMA1  score=0.129526
+02. PDP2  score=0.124344
+03. RP5-890O3.9  score=0.117248
+04. TPTE2P5  score=0.116602
+05. ZNF484  score=0.112750
+06. FAM134A  score=0.108932
+07. SUPT7L  score=0.108509
+08. PTCD2  score=0.106023
+09. ZNF569  score=0.104990
+10. TIGD1  score=0.103548
+11. SLC41A1  score=0.103219
+12. H1FX-AS1  score=0.102787
+13. NICN1  score=0.099967
+14. RP11-177G23.2  score=0.098251
+15. FAM189B  score=0.098052
+16. UCK1  score=0.097858
+17. RP5-1112D6.4  score=0.097275
+18. GALNT9  score=0.096822
+19. RWDD2A  score=0.096537
+20. SIRT3  score=0.096496

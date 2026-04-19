@@ -140,7 +140,7 @@ DEFAULT_CONFIG = {
         "save_similarity": True,
         "save_marker_figures": True,
         "save_sde_figures": True,
-        "cluster_top_k": 5
+        "cluster_top_k": 100
     }
 }
 

@@ -1,0 +1,467 @@
+{
+  "timestamp": "2026-04-18T16:36:34.000497",
+  "analysis_type": "known_marker_validation",
+  "total_markers": 38,
+  "results_by_gene": {
+    "BDNF": {
+      "gene_name": "BDNF",
+      "category": "plasticity",
+      "baseline_rank": 19783,
+      "baseline_percentile": 60.436,
+      "best_rank": 7617,
+      "best_percentile": 84.768,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 61.497245109437394,
+      "cluster_composition": null
+    },
+    "NTRK2": {
+      "gene_name": "NTRK2",
+      "category": "plasticity",
+      "baseline_rank": 12747,
+      "baseline_percentile": 74.508,
+      "best_rank": 8046,
+      "best_percentile": 83.91,
+      "best_experiment": "exp_001_baseline_20260416_230623_1290971",
+      "rank_improvement_pct": 36.879265709578725,
+      "cluster_composition": null
+    },
+    "ARC": {
+      "gene_name": "ARC",
+      "category": "plasticity",
+      "baseline_rank": 46192,
+      "baseline_percentile": 7.618000000000002,
+      "best_rank": 18108,
+      "best_percentile": 63.786,
+      "best_experiment": "exp_029_node_sde_20260418_054659_2237499",
+      "rank_improvement_pct": 60.79840665050226,
+      "cluster_composition": null
+    },
+    "EGR1": {
+      "gene_name": "EGR1",
+      "category": "plasticity",
+      "baseline_rank": 29527,
+      "baseline_percentile": 40.94799999999999,
+      "best_rank": 14366,
+      "best_percentile": 71.27,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 51.346225488535914,
+      "cluster_composition": null
+    },
+    "FOS": {
+      "gene_name": "FOS",
+      "category": "plasticity",
+      "baseline_rank": 18612,
+      "baseline_percentile": 62.778,
+      "best_rank": 18612,
+      "best_percentile": 62.778,
+      "best_experiment": "exp_003_thresh_0.2_20260417_205602_2237499",
+      "rank_improvement_pct": 0.0,
+      "cluster_composition": null
+    },
+    "JUN": {
+      "gene_name": "JUN",
+      "category": "plasticity",
+      "baseline_rank": 46604,
+      "baseline_percentile": 6.7940000000000005,
+      "best_rank": 4608,
+      "best_percentile": 90.786,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 90.11243670071238,
+      "cluster_composition": null
+    },
+    "NPAS4": {
+      "gene_name": "NPAS4",
+      "category": "plasticity",
+      "baseline_rank": 43677,
+      "baseline_percentile": 12.648000000000003,
+      "best_rank": 24286,
+      "best_percentile": 51.43,
+      "best_experiment": "exp_030_node_sde_strong_20260418_060434_2237499",
+      "rank_improvement_pct": 44.39636421915424,
+      "cluster_composition": null
+    },
+    "CAMK2A": {
+      "gene_name": "CAMK2A",
+      "category": "plasticity",
+      "baseline_rank": 18844,
+      "baseline_percentile": 62.314,
+      "best_rank": 10238,
+      "best_percentile": 79.526,
+      "best_experiment": "exp_015_node_covloss_0_1_20260418_024204_2237499",
+      "rank_improvement_pct": 45.66970919125451,
+      "cluster_composition": null
+    },
+    "CAMK2B": {
+      "gene_name": "CAMK2B",
+      "category": "plasticity",
+      "baseline_rank": 2538,
+      "baseline_percentile": 94.926,
+      "best_rank": 1224,
+      "best_percentile": 97.554,
+      "best_experiment": "exp_020_node_mmd_0_5_20260417_102028_1315320",
+      "rank_improvement_pct": 51.77304964539007,
+      "cluster_composition": null
+    },
+    "SYN1": {
+      "gene_name": "SYN1",
+      "category": "synapse",
+      "baseline_rank": 775,
+      "baseline_percentile": 98.452,
+      "best_rank": 124,
+      "best_percentile": 99.754,
+      "best_experiment": "exp_020_node_mmd_0_5_20260418_040627_2237499",
+      "rank_improvement_pct": 84.0,
+      "cluster_composition": null
+    },
+    "SYN2": {
+      "gene_name": "SYN2",
+      "category": "synapse",
+      "baseline_rank": 212,
+      "baseline_percentile": 99.578,
+      "best_rank": 123,
+      "best_percentile": 99.756,
+      "best_experiment": "exp_001_baseline_20260416_205452_3600240",
+      "rank_improvement_pct": 41.9811320754717,
+      "cluster_composition": null
+    },
+    "SYP": {
+      "gene_name": "SYP",
+      "category": "synapse",
+      "baseline_rank": 2229,
+      "baseline_percentile": 95.544,
+      "best_rank": 366,
+      "best_percentile": 99.27,
+      "best_experiment": "exp_020_node_mmd_0_5_20260418_040627_2237499",
+      "rank_improvement_pct": 83.58008075370121,
+      "cluster_composition": null
+    },
+    "DLG4": {
+      "gene_name": "DLG4",
+      "category": "synapse",
+      "baseline_rank": 2033,
+      "baseline_percentile": 95.93599999999999,
+      "best_rank": 531,
+      "best_percentile": 98.94,
+      "best_experiment": "exp_023_node_swd_0_1_20260418_043758_2237499",
+      "rank_improvement_pct": 73.88096409247417,
+      "cluster_composition": null
+    },
+    "HOMER1": {
+      "gene_name": "HOMER1",
+      "category": "synapse",
+      "baseline_rank": 9553,
+      "baseline_percentile": 80.896,
+      "best_rank": 8070,
+      "best_percentile": 83.86200000000001,
+      "best_experiment": "exp_001_baseline_20260416_205452_3600240",
+      "rank_improvement_pct": 15.52391918768973,
+      "cluster_composition": null
+    },
+    "SHANK3": {
+      "gene_name": "SHANK3",
+      "category": "synapse",
+      "baseline_rank": 4824,
+      "baseline_percentile": 90.354,
+      "best_rank": 4824,
+      "best_percentile": 90.354,
+      "best_experiment": "exp_003_thresh_0.2_20260417_205602_2237499",
+      "rank_improvement_pct": 0.0,
+      "cluster_composition": null
+    },
+    "GRIN1": {
+      "gene_name": "GRIN1",
+      "category": "synapse",
+      "baseline_rank": 7110,
+      "baseline_percentile": 85.782,
+      "best_rank": 5722,
+      "best_percentile": 88.558,
+      "best_experiment": "exp_021_node_swd_0_1_20260418_042155_2237499",
+      "rank_improvement_pct": 19.521800281293952,
+      "cluster_composition": null
+    },
+    "GRIA1": {
+      "gene_name": "GRIA1",
+      "category": "synapse",
+      "baseline_rank": 430,
+      "baseline_percentile": 99.142,
+      "best_rank": 430,
+      "best_percentile": 99.142,
+      "best_experiment": "exp_003_thresh_0.2_20260417_205602_2237499",
+      "rank_improvement_pct": 0.0,
+      "cluster_composition": null
+    },
+    "GRIA2": {
+      "gene_name": "GRIA2",
+      "category": "synapse",
+      "baseline_rank": 1955,
+      "baseline_percentile": 96.092,
+      "best_rank": 856,
+      "best_percentile": 98.29,
+      "best_experiment": "exp_023_node_swd_0_1_20260418_043758_2237499",
+      "rank_improvement_pct": 56.21483375959079,
+      "cluster_composition": null
+    },
+    "DCX": {
+      "gene_name": "DCX",
+      "category": "development",
+      "baseline_rank": 11471,
+      "baseline_percentile": 77.06,
+      "best_rank": 3447,
+      "best_percentile": 93.108,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 69.95030947607009,
+      "cluster_composition": null
+    },
+    "NEUROD1": {
+      "gene_name": "NEUROD1",
+      "category": "development",
+      "baseline_rank": 18435,
+      "baseline_percentile": 63.132,
+      "best_rank": 5895,
+      "best_percentile": 88.212,
+      "best_experiment": "exp_029_node_sde_20260416_233846_2231185",
+      "rank_improvement_pct": 68.02278275020342,
+      "cluster_composition": null
+    },
+    "SOX2": {
+      "gene_name": "SOX2",
+      "category": "development",
+      "baseline_rank": 33947,
+      "baseline_percentile": 32.108000000000004,
+      "best_rank": 10793,
+      "best_percentile": 78.416,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 68.20632161899431,
+      "cluster_composition": null
+    },
+    "RBFOX3": {
+      "gene_name": "RBFOX3",
+      "category": "development",
+      "baseline_rank": 24761,
+      "baseline_percentile": 50.480000000000004,
+      "best_rank": 12603,
+      "best_percentile": 74.79599999999999,
+      "best_experiment": "exp_016_node_covloss_0_5_20260418_030035_2237499",
+      "rank_improvement_pct": 49.101409474576954,
+      "cluster_composition": null
+    },
+    "MAP2": {
+      "gene_name": "MAP2",
+      "category": "development",
+      "baseline_rank": 21051,
+      "baseline_percentile": 57.9,
+      "best_rank": 3825,
+      "best_percentile": 92.352,
+      "best_experiment": "exp_029_node_sde_20260418_054659_2237499",
+      "rank_improvement_pct": 81.82984181274048,
+      "cluster_composition": null
+    },
+    "STMN2": {
+      "gene_name": "STMN2",
+      "category": "development",
+      "baseline_rank": 3913,
+      "baseline_percentile": 92.176,
+      "best_rank": 618,
+      "best_percentile": 98.76599999999999,
+      "best_experiment": "exp_024_node_swd_0_5_20260417_112018_1358712",
+      "rank_improvement_pct": 84.20649118323537,
+      "cluster_composition": null
+    },
+    "TUBB3": {
+      "gene_name": "TUBB3",
+      "category": "development",
+      "baseline_rank": 1013,
+      "baseline_percentile": 97.976,
+      "best_rank": 1005,
+      "best_percentile": 97.992,
+      "best_experiment": "exp_021_node_swd_0_1_20260417_103831_1316169",
+      "rank_improvement_pct": 0.7897334649555774,
+      "cluster_composition": null
+    },
+    "REST": {
+      "gene_name": "REST",
+      "category": "aging_stress",
+      "baseline_rank": 14946,
+      "baseline_percentile": 70.11,
+      "best_rank": 738,
+      "best_percentile": 98.526,
+      "best_experiment": "exp_029_node_sde_20260416_233846_2231185",
+      "rank_improvement_pct": 95.06222400642312,
+      "cluster_composition": null
+    },
+    "SIRT1": {
+      "gene_name": "SIRT1",
+      "category": "aging_stress",
+      "baseline_rank": 8362,
+      "baseline_percentile": 83.27799999999999,
+      "best_rank": 2998,
+      "best_percentile": 94.006,
+      "best_experiment": "exp_018_ot_eps_0_5_20260417_095839_1313659",
+      "rank_improvement_pct": 64.14733317388185,
+      "cluster_composition": null
+    },
+    "FOXO3": {
+      "gene_name": "FOXO3",
+      "category": "aging_stress",
+      "baseline_rank": 6249,
+      "baseline_percentile": 87.504,
+      "best_rank": 1060,
+      "best_percentile": 97.882,
+      "best_experiment": "exp_018_ot_eps_0_5_20260417_095839_1313659",
+      "rank_improvement_pct": 83.03728596575452,
+      "cluster_composition": null
+    },
+    "TP53": {
+      "gene_name": "TP53",
+      "category": "aging_stress",
+      "baseline_rank": 27463,
+      "baseline_percentile": 45.07600000000001,
+      "best_rank": 2986,
+      "best_percentile": 94.03,
+      "best_experiment": "exp_016_node_covloss_0_5_20260418_030035_2237499",
+      "rank_improvement_pct": 89.12718930925246,
+      "cluster_composition": null
+    },
+    "HSPA1A": {
+      "gene_name": "HSPA1A",
+      "category": "aging_stress",
+      "baseline_rank": 50095,
+      "baseline_percentile": -0.18800000000001038,
+      "best_rank": 19414,
+      "best_percentile": 61.17399999999999,
+      "best_experiment": "exp_018_ot_eps_0_5_20260418_033747_2237499",
+      "rank_improvement_pct": 61.2456332967362,
+      "cluster_composition": null
+    },
+    "DNAJB1": {
+      "gene_name": "DNAJB1",
+      "category": "aging_stress",
+      "baseline_rank": 36848,
+      "baseline_percentile": 26.305999999999997,
+      "best_rank": 1097,
+      "best_percentile": 97.80799999999999,
+      "best_experiment": "exp_025_unbalanced_ot_eps_0_05_20260418_045355_2237499",
+      "rank_improvement_pct": 97.0229049066435,
+      "cluster_composition": null
+    },
+    "TERT": {
+      "gene_name": "TERT",
+      "category": "aging_stress",
+      "baseline_rank": 32576,
+      "baseline_percentile": 34.85,
+      "best_rank": 19066,
+      "best_percentile": 61.870000000000005,
+      "best_experiment": "exp_021_node_swd_0_1_20260417_103831_1316169",
+      "rank_improvement_pct": 41.47224950884086,
+      "cluster_composition": null
+    },
+    "GFAP": {
+      "gene_name": "GFAP",
+      "category": "glia_inflammation",
+      "baseline_rank": 45160,
+      "baseline_percentile": 9.682000000000002,
+      "best_rank": 32832,
+      "best_percentile": 34.338,
+      "best_experiment": "exp_024_node_swd_0_5_20260418_044503_2237499",
+      "rank_improvement_pct": 27.29849424269265,
+      "cluster_composition": null
+    },
+    "AIF1": {
+      "gene_name": "AIF1",
+      "category": "glia_inflammation",
+      "baseline_rank": 12435,
+      "baseline_percentile": 75.132,
+      "best_rank": 10239,
+      "best_percentile": 79.524,
+      "best_experiment": "exp_001_baseline_20260416_230623_1290971",
+      "rank_improvement_pct": 17.659831121833534,
+      "cluster_composition": null
+    },
+    "CX3CR1": {
+      "gene_name": "CX3CR1",
+      "category": "glia_inflammation",
+      "baseline_rank": 19130,
+      "baseline_percentile": 61.742000000000004,
+      "best_rank": 9768,
+      "best_percentile": 80.466,
+      "best_experiment": "exp_018_ot_eps_0_5_20260418_033747_2237499",
+      "rank_improvement_pct": 48.93883951907998,
+      "cluster_composition": null
+    },
+    "TREM2": {
+      "gene_name": "TREM2",
+      "category": "glia_inflammation",
+      "baseline_rank": 10456,
+      "baseline_percentile": 79.08999999999999,
+      "best_rank": 8974,
+      "best_percentile": 82.054,
+      "best_experiment": "exp_024_node_swd_0_5_20260417_112018_1358712",
+      "rank_improvement_pct": 14.173680183626624,
+      "cluster_composition": null
+    },
+    "APOE": {
+      "gene_name": "APOE",
+      "category": "glia_inflammation",
+      "baseline_rank": 49610,
+      "baseline_percentile": 0.7820000000000049,
+      "best_rank": 17901,
+      "best_percentile": 64.2,
+      "best_experiment": "exp_018_ot_eps_0_5_20260418_033747_2237499",
+      "rank_improvement_pct": 63.916549082846196,
+      "cluster_composition": null
+    },
+    "CLU": {
+      "gene_name": "CLU",
+      "category": "glia_inflammation",
+      "baseline_rank": 10716,
+      "baseline_percentile": 78.57000000000001,
+      "best_rank": 6539,
+      "best_percentile": 86.924,
+      "best_experiment": "exp_030_node_sde_strong_20260416_231338_2231185",
+      "rank_improvement_pct": 38.979096677864874,
+      "cluster_composition": null
+    }
+  },
+  "statistics_by_category": {
+    "development": {
+      "n_markers": 7,
+      "mean_improvement_pct": 60.3009842543966,
+      "median_improvement_pct": 68.20632161899431,
+      "mean_best_percentile": 89.09171428571427,
+      "n_improved": 7,
+      "n_degraded": 0
+    },
+    "aging_stress": {
+      "n_markers": 7,
+      "mean_improvement_pct": 75.87354573821892,
+      "median_improvement_pct": 83.03728596575452,
+      "mean_best_percentile": 86.47085714285713,
+      "n_improved": 7,
+      "n_degraded": 0
+    },
+    "plasticity": {
+      "n_markers": 9,
+      "mean_improvement_pct": 49.16363363495172,
+      "median_improvement_pct": 51.346225488535914,
+      "mean_best_percentile": 76.20088888888888,
+      "n_improved": 8,
+      "n_degraded": 0
+    },
+    "synapse": {
+      "n_markers": 9,
+      "mean_improvement_pct": 41.63363668335795,
+      "median_improvement_pct": 41.9811320754717,
+      "mean_best_percentile": 95.3251111111111,
+      "n_improved": 7,
+      "n_degraded": 0
+    },
+    "glia_inflammation": {
+      "n_markers": 6,
+      "mean_improvement_pct": 35.16108180465731,
+      "median_improvement_pct": 38.979096677864874,
+      "mean_best_percentile": 71.25099999999999,
+      "n_improved": 6,
+      "n_degraded": 0
+    }
+  }
+}

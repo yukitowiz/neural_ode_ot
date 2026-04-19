@@ -1,0 +1,39 @@
+================================================================================
+GO ENRICHMENT ANALYSIS: top_candidates
+================================================================================
+
+INPUT
+--------------------------------------------------------------------------------
+Number of genes: 99
+Status: success
+
+ENRICHMENT RESULTS BY DATABASE
+--------------------------------------------------------------------------------
+  GO_Biological_Process_2021: 779 enriched terms
+  GO_Cellular_Component_2021: 112 enriched terms
+  GO_Molecular_Function_2021: 166 enriched terms
+
+TOP CONVERGENT PATHWAYS
+--------------------------------------------------------------------------------
+  positive regulation of oxidoreductase activity (go:0051353): 1 databases
+  negative regulation of transferase activity (go:0051348): 1 databases
+  regulation of ubiquitin-protein transferase activity (go:0051438): 1 databases
+  mitochondrial genome maintenance (go:0000002): 1 databases
+  mitochondrion organization (go:0007005): 1 databases
+  endoplasmic reticulum to golgi vesicle-mediated transport (go:0006888): 1 databases
+  inorganic cation transmembrane transport (go:0098662): 1 databases
+  negative regulation of ubiquitin-protein transferase activity (go:0051444): 1 databases
+  cytoplasmic translational initiation (go:0002183): 1 databases
+  regulation of mitochondrial membrane permeability (go:0046902): 1 databases
+  aerobic respiration (go:0009060): 1 databases
+  calcium ion transport into cytosol (go:0060402): 1 databases
+  protein deacylation (go:0035601): 1 databases
+  positive regulation of cytoskeleton organization (go:0051495): 1 databases
+  calcium ion import (go:0070509): 1 databases
+  metal ion transport (go:0030001): 1 databases
+  regulation of cellular senescence (go:2000772): 1 databases
+  cytoplasmic translation (go:0002181): 1 databases
+  regulation of vesicle-mediated transport (go:0060627): 1 databases
+  trna methylation (go:0030488): 1 databases
+
+================================================================================

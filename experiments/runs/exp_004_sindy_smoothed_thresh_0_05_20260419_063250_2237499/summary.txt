@@ -1,0 +1,74 @@
+=== Rank summary ===
+Target marker set: curated_neuroplasticity_v1
+Evaluation summary
+  EMD: 0.4568
+  Smoothness: 2.1792
+  scTRAM: 4.6560e-03
+  scTRAM local continuity: 1.0000
+  scTRAM sequential EMD: 0.0013
+Target gene ranks
+plasticity:
+  - BDNF: #19783
+  - NTRK2: #12747
+  - ARC: #46192
+  - EGR1: #29527
+  - FOS: #18612
+  - JUN: #46604
+  - NPAS4: #43677
+  - CAMK2A: #18844
+  - CAMK2B: #2538
+synapse:
+  - SYN1: #775
+  - SYN2: #212
+  - SYP: #2229
+  - DLG4: #2033
+  - HOMER1: #9553
+  - SHANK3: #4824
+  - GRIN1: #7110
+  - GRIA1: #430
+  - GRIA2: #1955
+development:
+  - DCX: #11471
+  - NEUROD1: #18435
+  - SOX2: #33947
+  - RBFOX3: #24761
+  - MAP2: #21051
+  - STMN2: #3913
+  - TUBB3: #1013
+aging_stress:
+  - REST: #14946
+  - SIRT1: #8362
+  - FOXO3: #6249
+  - TP53: #27463
+  - HSPA1A: #50095
+  - DNAJB1: #36848
+  - TERT: #32576
+glia_inflammation:
+  - GFAP: #45160
+  - AIF1: #12435
+  - CX3CR1: #19130
+  - TREM2: #10456
+  - APOE: #49610
+  - CLU: #10716
+
+Top 20 genes by trajectory variance
+01. SIRT3  score=0.066052
+02. ST3GAL3  score=0.057857
+03. FBXL15  score=0.056501
+04. ERI3  score=0.055889
+05. UBE2L3  score=0.055653
+06. ERAL1  score=0.055017
+07. RWDD2A  score=0.054785
+08. PRRT3  score=0.053774
+09. ZNF391  score=0.052653
+10. FAM189B  score=0.052131
+11. RP11-890B15.3  score=0.051898
+12. CACNA2D2  score=0.051416
+13. AMIGO1  score=0.051216
+14. PNMA1  score=0.050346
+15. MPV17  score=0.050312
+16. ZER1  score=0.050117
+17. ZNF484  score=0.049493
+18. RTN3  score=0.048958
+19. KRT8P30  score=0.048870
+20. ME3  score=0.048816

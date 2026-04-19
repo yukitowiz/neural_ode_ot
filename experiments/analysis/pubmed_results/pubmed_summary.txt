@@ -1,0 +1,47 @@
+================================================================================
+PUBMED LITERATURE VALIDATION REPORT
+================================================================================
+
+SUMMARY STATISTICS
+--------------------------------------------------------------------------------
+Total genes searched: 100
+Successful queries: 100
+Failed queries: 0
+
+EVIDENCE DISTRIBUTION
+--------------------------------------------------------------------------------
+  LOW     :  90 genes ( 90.0%)
+  MEDIUM  :   3 genes (  3.0%)
+  NONE    :   7 genes (  7.0%)
+
+PAPER COUNT STATISTICS
+--------------------------------------------------------------------------------
+  Min papers: 1
+  Max papers: 3791
+  Mean papers: 219.4
+  Median papers: 33
+
+TOP 20 GENES BY PAPER COUNT
+--------------------------------------------------------------------------------
+ 1. HDAC1           3791 papers (evidence: LOW)
+ 2. ABL1            2257 papers (evidence: LOW)
+ 3. SIRT3           1864 papers (evidence: MEDIUM)
+ 4. TRPV4           1428 papers (evidence: LOW)
+ 5. CD9             1293 papers (evidence: LOW)
+ 6. ACTB            1183 papers (evidence: LOW)
+ 7. B2M              939 papers (evidence: LOW)
+ 8. CACNA1C          784 papers (evidence: LOW)
+ 9. NCOA1            771 papers (evidence: LOW)
+10. MUL1             605 papers (evidence: LOW)
+11. LIMK1            499 papers (evidence: LOW)
+12. SLC6A1           435 papers (evidence: LOW)
+13. ME3              294 papers (evidence: LOW)
+14. PSIP1            278 papers (evidence: LOW)
+15. PPIB             253 papers (evidence: LOW)
+16. KLF7             220 papers (evidence: LOW)
+17. KCNQ4            213 papers (evidence: LOW)
+18. ELOC             207 papers (evidence: LOW)
+19. PROS1            175 papers (evidence: LOW)
+20. DYNC1H1          169 papers (evidence: LOW)
+
+================================================================================

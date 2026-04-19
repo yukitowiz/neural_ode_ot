@@ -1,0 +1,401 @@
+{
+  "timestamp": "2026-04-18T17:18:14.409519",
+  "analysis_type": "known_marker_validation_v2",
+  "total_markers": 38,
+  "results_by_gene": {
+    "CAMK2B": {
+      "category": "plasticity",
+      "baseline_rank": 2538,
+      "baseline_percentile": 94.926,
+      "best_rank": 41331,
+      "best_percentile": 17.34,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -1528.486997635934
+    },
+    "MAP2": {
+      "category": "development",
+      "baseline_rank": 21051,
+      "baseline_percentile": 57.9,
+      "best_rank": 8150,
+      "best_percentile": 83.702,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 61.28449954871502
+    },
+    "TUBB3": {
+      "category": "development",
+      "baseline_rank": 1013,
+      "baseline_percentile": 97.976,
+      "best_rank": 23923,
+      "best_percentile": 52.156000000000006,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -2261.599210266535
+    },
+    "GRIA1": {
+      "category": "synapse",
+      "baseline_rank": 430,
+      "baseline_percentile": 99.142,
+      "best_rank": 8460,
+      "best_percentile": 83.082,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -1867.4418604651162
+    },
+    "ARC": {
+      "category": "plasticity",
+      "baseline_rank": 46192,
+      "baseline_percentile": 7.618000000000002,
+      "best_rank": 37338,
+      "best_percentile": 25.326000000000004,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 19.167821267751993
+    },
+    "BDNF": {
+      "category": "plasticity",
+      "baseline_rank": 19783,
+      "baseline_percentile": 60.436,
+      "best_rank": 7617,
+      "best_percentile": 84.768,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 61.497245109437394
+    },
+    "TREM2": {
+      "category": "glia_inflammation",
+      "baseline_rank": 10456,
+      "baseline_percentile": 79.08999999999999,
+      "best_rank": 46446,
+      "best_percentile": 7.110000000000005,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -344.20428462127006
+    },
+    "EGR1": {
+      "category": "plasticity",
+      "baseline_rank": 29527,
+      "baseline_percentile": 40.94799999999999,
+      "best_rank": 14366,
+      "best_percentile": 71.27,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 51.346225488535914
+    },
+    "APOE": {
+      "category": "glia_inflammation",
+      "baseline_rank": 49610,
+      "baseline_percentile": 0.7820000000000049,
+      "best_rank": 47425,
+      "best_percentile": 5.152000000000001,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 4.404353960894981
+    },
+    "CLU": {
+      "category": "glia_inflammation",
+      "baseline_rank": 10716,
+      "baseline_percentile": 78.57000000000001,
+      "best_rank": 50318,
+      "best_percentile": -0.6340000000000012,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -369.55953714072416
+    },
+    "REST": {
+      "category": "aging_stress",
+      "baseline_rank": 14946,
+      "baseline_percentile": 70.11,
+      "best_rank": 10215,
+      "best_percentile": 79.572,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 31.65395423524689
+    },
+    "FOS": {
+      "category": "plasticity",
+      "baseline_rank": 18612,
+      "baseline_percentile": 62.778,
+      "best_rank": 48359,
+      "best_percentile": 3.283999999999998,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -159.82699333763165
+    },
+    "NEUROD1": {
+      "category": "development",
+      "baseline_rank": 18435,
+      "baseline_percentile": 63.132,
+      "best_rank": 42990,
+      "best_percentile": 14.022000000000002,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -133.19772172497966
+    },
+    "SYN2": {
+      "category": "synapse",
+      "baseline_rank": 212,
+      "baseline_percentile": 99.578,
+      "best_rank": 30060,
+      "best_percentile": 39.882,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -14079.245283018867
+    },
+    "JUN": {
+      "category": "plasticity",
+      "baseline_rank": 46604,
+      "baseline_percentile": 6.7940000000000005,
+      "best_rank": 4608,
+      "best_percentile": 90.786,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 90.11243670071238
+    },
+    "CAMK2A": {
+      "category": "plasticity",
+      "baseline_rank": 18844,
+      "baseline_percentile": 62.314,
+      "best_rank": 21557,
+      "best_percentile": 56.888000000000005,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -14.397155593292293
+    },
+    "DCX": {
+      "category": "development",
+      "baseline_rank": 11471,
+      "baseline_percentile": 77.06,
+      "best_rank": 3447,
+      "best_percentile": 93.108,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 69.95030947607009
+    },
+    "NTRK2": {
+      "category": "plasticity",
+      "baseline_rank": 12747,
+      "baseline_percentile": 74.508,
+      "best_rank": 46184,
+      "best_percentile": 7.633999999999997,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -262.3127010276928
+    },
+    "FOXO3": {
+      "category": "aging_stress",
+      "baseline_rank": 6249,
+      "baseline_percentile": 87.504,
+      "best_rank": 18149,
+      "best_percentile": 63.70400000000001,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260418_051445_2237499",
+      "rank_improvement_pct": -190.43046887502
+    },
+    "TP53": {
+      "category": "aging_stress",
+      "baseline_rank": 27463,
+      "baseline_percentile": 45.07600000000001,
+      "best_rank": 4241,
+      "best_percentile": 91.52,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 84.55740450788333
+    },
+    "HOMER1": {
+      "category": "synapse",
+      "baseline_rank": 9553,
+      "baseline_percentile": 80.896,
+      "best_rank": 30880,
+      "best_percentile": 38.242,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -223.24924107610173
+    },
+    "GRIN1": {
+      "category": "synapse",
+      "baseline_rank": 7110,
+      "baseline_percentile": 85.782,
+      "best_rank": 6659,
+      "best_percentile": 86.68400000000001,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 6.343178621659634
+    },
+    "HSPA1A": {
+      "category": "aging_stress",
+      "baseline_rank": 50095,
+      "baseline_percentile": -0.18800000000001038,
+      "best_rank": 54478,
+      "best_percentile": -8.953999999999995,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -8.749376185248028
+    },
+    "TERT": {
+      "category": "aging_stress",
+      "baseline_rank": 32576,
+      "baseline_percentile": 34.85,
+      "best_rank": 44063,
+      "best_percentile": 11.875999999999998,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -35.26215618860511
+    },
+    "STMN2": {
+      "category": "development",
+      "baseline_rank": 3913,
+      "baseline_percentile": 92.176,
+      "best_rank": 20167,
+      "best_percentile": 59.668,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -415.3846153846154
+    },
+    "RBFOX3": {
+      "category": "development",
+      "baseline_rank": 24761,
+      "baseline_percentile": 50.480000000000004,
+      "best_rank": 28130,
+      "best_percentile": 43.742000000000004,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -13.606074068090948
+    },
+    "GRIA2": {
+      "category": "synapse",
+      "baseline_rank": 1955,
+      "baseline_percentile": 96.092,
+      "best_rank": 14693,
+      "best_percentile": 70.616,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -651.5601023017903
+    },
+    "SYP": {
+      "category": "synapse",
+      "baseline_rank": 2229,
+      "baseline_percentile": 95.544,
+      "best_rank": 1812,
+      "best_percentile": 96.378,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 18.70794078061911
+    },
+    "SIRT1": {
+      "category": "aging_stress",
+      "baseline_rank": 8362,
+      "baseline_percentile": 83.27799999999999,
+      "best_rank": 18717,
+      "best_percentile": 62.568,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -123.8340110021526
+    },
+    "NPAS4": {
+      "category": "plasticity",
+      "baseline_rank": 43677,
+      "baseline_percentile": 12.648000000000003,
+      "best_rank": 39056,
+      "best_percentile": 21.889999999999997,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 10.579939098381299
+    },
+    "GFAP": {
+      "category": "glia_inflammation",
+      "baseline_rank": 45160,
+      "baseline_percentile": 9.682000000000002,
+      "best_rank": 46424,
+      "best_percentile": 7.154000000000005,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260418_051445_2237499",
+      "rank_improvement_pct": -2.7989371124889284
+    },
+    "SHANK3": {
+      "category": "synapse",
+      "baseline_rank": 4824,
+      "baseline_percentile": 90.354,
+      "best_rank": 15512,
+      "best_percentile": 68.97800000000001,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -221.55887230514097
+    },
+    "DNAJB1": {
+      "category": "aging_stress",
+      "baseline_rank": 36848,
+      "baseline_percentile": 26.305999999999997,
+      "best_rank": 34482,
+      "best_percentile": 31.038,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 6.4209726443769
+    },
+    "AIF1": {
+      "category": "glia_inflammation",
+      "baseline_rank": 12435,
+      "baseline_percentile": 75.132,
+      "best_rank": 18606,
+      "best_percentile": 62.79,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -49.62605548854041
+    },
+    "DLG4": {
+      "category": "synapse",
+      "baseline_rank": 2033,
+      "baseline_percentile": 95.93599999999999,
+      "best_rank": 18332,
+      "best_percentile": 63.33800000000001,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -801.7215937038859
+    },
+    "CX3CR1": {
+      "category": "glia_inflammation",
+      "baseline_rank": 19130,
+      "baseline_percentile": 61.742000000000004,
+      "best_rank": 23185,
+      "best_percentile": 53.632000000000005,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -21.19707266074229
+    },
+    "SYN1": {
+      "category": "synapse",
+      "baseline_rank": 775,
+      "baseline_percentile": 98.452,
+      "best_rank": 4953,
+      "best_percentile": 90.096,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": -539.0967741935483
+    },
+    "SOX2": {
+      "category": "development",
+      "baseline_rank": 33947,
+      "baseline_percentile": 32.108000000000004,
+      "best_rank": 10793,
+      "best_percentile": 78.416,
+      "best_experiment": "exp_027_trapping_sindy_degree1_20260417_121045_1375814",
+      "rank_improvement_pct": 68.20632161899431
+    }
+  },
+  "statistics_by_category": {
+    "plasticity": {
+      "n_markers": 9,
+      "mean_improvement_pct": -192.48001999219238,
+      "median_improvement_pct": 10.579939098381299,
+      "mean_best_percentile": 42.131777777777785,
+      "n_improved": 5,
+      "n_degraded": 4,
+      "n_unchanged": 0
+    },
+    "synapse": {
+      "n_markers": 9,
+      "mean_improvement_pct": -2039.8691786291301,
+      "median_improvement_pct": -539.0967741935483,
+      "mean_best_percentile": 70.81066666666666,
+      "n_improved": 2,
+      "n_degraded": 7,
+      "n_unchanged": 0
+    },
+    "development": {
+      "n_markers": 7,
+      "mean_improvement_pct": -374.90664154292017,
+      "median_improvement_pct": -13.606074068090948,
+      "mean_best_percentile": 60.687714285714286,
+      "n_improved": 3,
+      "n_degraded": 4,
+      "n_unchanged": 0
+    },
+    "aging_stress": {
+      "n_markers": 7,
+      "mean_improvement_pct": -33.66338298050266,
+      "median_improvement_pct": -8.749376185248028,
+      "mean_best_percentile": 47.332,
+      "n_improved": 3,
+      "n_degraded": 4,
+      "n_unchanged": 0
+    },
+    "glia_inflammation": {
+      "n_markers": 6,
+      "mean_improvement_pct": -130.49692217714514,
+      "median_improvement_pct": -21.19707266074229,
+      "mean_best_percentile": 22.534000000000002,
+      "n_improved": 1,
+      "n_degraded": 5,
+      "n_unchanged": 0
+    }
+  },
+  "data_quality_summary": {
+    "total_experiments_evaluated": 5,
+    "usable_experiments": 5,
+    "excluded_experiments": 0
+  }
+}

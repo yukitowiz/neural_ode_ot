@@ -1,0 +1,66 @@
+Top 20 genes by trajectory variance
+01. ZER1  score=0.076405
+02. SIRT3  score=0.074826
+03. PTCD2  score=0.070670
+04. ZNF484  score=0.069401
+05. MPV17  score=0.069203
+06. EIF4A2  score=0.069040
+07. C11orf95  score=0.068337
+08. ZNF391  score=0.068131
+09. EXOC6B  score=0.066837
+10. RP11-890B15.3  score=0.064317
+11. FGFR1OP  score=0.063603
+12. ZFP1  score=0.063591
+13. PACSIN1  score=0.063548
+14. RWDD2A  score=0.063432
+15. CTD-2047H16.4  score=0.063429
+16. PNMA1  score=0.063184
+17. KRT8P30  score=0.062984
+18. LYRM4  score=0.062560
+19. CDC42BPA  score=0.061933
+20. LINC00888  score=0.061519
+
+Target gene ranks
+plasticity:
+  - BDNF: #9734
+  - NTRK2: #21216
+  - ARC: #45550
+  - EGR1: #43870
+  - FOS: #30794
+  - JUN: #30961
+  - NPAS4: #46212
+  - CAMK2A: #22659
+  - CAMK2B: #3704
+synapse:
+  - SYN1: #1877
+  - SYN2: #453
+  - SYP: #1250
+  - DLG4: #1306
+  - HOMER1: #11061
+  - SHANK3: #7682
+  - GRIN1: #5722
+  - GRIA1: #1326
+  - GRIA2: #1925
+development:
+  - DCX: #15116
+  - NEUROD1: #26768
+  - SOX2: #32873
+  - RBFOX3: #19916
+  - MAP2: #13344
+  - STMN2: #3252
+  - TUBB3: #1013
+aging_stress:
+  - REST: #7734
+  - SIRT1: #19947
+  - FOXO3: #5652
+  - TP53: #19540
+  - HSPA1A: #44701
+  - DNAJB1: #34847
+  - TERT: #28082
+glia_inflammation:
+  - GFAP: #52098
+  - AIF1: #42759
+  - CX3CR1: #24177
+  - TREM2: #20643
+  - APOE: #47508
+  - CLU: #7357

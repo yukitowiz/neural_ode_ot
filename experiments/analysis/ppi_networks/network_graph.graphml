@@ -1,0 +1,296 @@
+<?xml version='1.0' encoding='utf-8'?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd"><key id="d2" for="edge" attr.name="weight" attr.type="double"/>
+<key id="d1" for="node" attr.name="is_plasticity_marker" attr.type="boolean"/>
+<key id="d0" for="node" attr.name="node_type" attr.type="string"/>
+<graph edgedefault="undirected"><node id="9606.ENSP00000256398">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000372191">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000362649">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000327832">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000362153">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000262916">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000361076">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000263202">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000478121">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000372210">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000274140">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000264198">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000266376">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000406191">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000418081">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000281456">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000369383">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000291900">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000300026">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000497910">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000494750">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000326381">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000362688">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000330289">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000348965">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000336740">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000361423">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000336923">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000338624">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000370114">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000355812">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000395249">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000374399">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000385216">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000367050">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000369674">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000371958">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000385995">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<node id="9606.ENSP00000378557">
+  <data key="d0">intermediate</data>
+  <data key="d1">False</data>
+</node>
+<edge source="9606.ENSP00000256398" target="9606.ENSP00000372191">
+  <data key="d2">0.4</data>
+</edge>
+<edge source="9606.ENSP00000256398" target="9606.ENSP00000362649">
+  <data key="d2">0.468</data>
+</edge>
+<edge source="9606.ENSP00000256398" target="9606.ENSP00000327832">
+  <data key="d2">0.536</data>
+</edge>
+<edge source="9606.ENSP00000256398" target="9606.ENSP00000362153">
+  <data key="d2">0.572</data>
+</edge>
+<edge source="9606.ENSP00000372191" target="9606.ENSP00000362649">
+  <data key="d2">0.621</data>
+</edge>
+<edge source="9606.ENSP00000372191" target="9606.ENSP00000494750">
+  <data key="d2">0.523</data>
+</edge>
+<edge source="9606.ENSP00000362649" target="9606.ENSP00000361423">
+  <data key="d2">0.415</data>
+</edge>
+<edge source="9606.ENSP00000362649" target="9606.ENSP00000385216">
+  <data key="d2">0.505</data>
+</edge>
+<edge source="9606.ENSP00000362649" target="9606.ENSP00000494750">
+  <data key="d2">0.766</data>
+</edge>
+<edge source="9606.ENSP00000362153" target="9606.ENSP00000361076">
+  <data key="d2">0.961</data>
+</edge>
+<edge source="9606.ENSP00000362153" target="9606.ENSP00000395249">
+  <data key="d2">0.595</data>
+</edge>
+<edge source="9606.ENSP00000362153" target="9606.ENSP00000374399">
+  <data key="d2">0.681</data>
+</edge>
+<edge source="9606.ENSP00000262916" target="9606.ENSP00000361076">
+  <data key="d2">0.413</data>
+</edge>
+<edge source="9606.ENSP00000361076" target="9606.ENSP00000326381">
+  <data key="d2">0.595</data>
+</edge>
+<edge source="9606.ENSP00000361076" target="9606.ENSP00000494750">
+  <data key="d2">0.428</data>
+</edge>
+<edge source="9606.ENSP00000361076" target="9606.ENSP00000362688">
+  <data key="d2">0.899</data>
+</edge>
+<edge source="9606.ENSP00000263202" target="9606.ENSP00000478121">
+  <data key="d2">0.46</data>
+</edge>
+<edge source="9606.ENSP00000263202" target="9606.ENSP00000372210">
+  <data key="d2">0.497</data>
+</edge>
+<edge source="9606.ENSP00000263202" target="9606.ENSP00000274140">
+  <data key="d2">0.823</data>
+</edge>
+<edge source="9606.ENSP00000478121" target="9606.ENSP00000264198">
+  <data key="d2">0.4</data>
+</edge>
+<edge source="9606.ENSP00000478121" target="9606.ENSP00000291900">
+  <data key="d2">0.943</data>
+</edge>
+<edge source="9606.ENSP00000372210" target="9606.ENSP00000348965">
+  <data key="d2">0.502</data>
+</edge>
+<edge source="9606.ENSP00000266376" target="9606.ENSP00000406191">
+  <data key="d2">0.447</data>
+</edge>
+<edge source="9606.ENSP00000266376" target="9606.ENSP00000418081">
+  <data key="d2">0.982</data>
+</edge>
+<edge source="9606.ENSP00000281456" target="9606.ENSP00000369383">
+  <data key="d2">0.573</data>
+</edge>
+<edge source="9606.ENSP00000300026" target="9606.ENSP00000497910">
+  <data key="d2">0.415</data>
+</edge>
+<edge source="9606.ENSP00000300026" target="9606.ENSP00000494750">
+  <data key="d2">0.665</data>
+</edge>
+<edge source="9606.ENSP00000497910" target="9606.ENSP00000385995">
+  <data key="d2">0.401</data>
+</edge>
+<edge source="9606.ENSP00000497910" target="9606.ENSP00000494750">
+  <data key="d2">0.813</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000326381">
+  <data key="d2">0.594</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000336740">
+  <data key="d2">0.44</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000336923">
+  <data key="d2">0.903</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000348965">
+  <data key="d2">0.938</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000361423">
+  <data key="d2">0.554</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000362688">
+  <data key="d2">0.403</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000369674">
+  <data key="d2">0.783</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000371958">
+  <data key="d2">0.617</data>
+</edge>
+<edge source="9606.ENSP00000494750" target="9606.ENSP00000378557">
+  <data key="d2">0.505</data>
+</edge>
+<edge source="9606.ENSP00000326381" target="9606.ENSP00000362688">
+  <data key="d2">0.931</data>
+</edge>
+<edge source="9606.ENSP00000330289" target="9606.ENSP00000348965">
+  <data key="d2">0.472</data>
+</edge>
+<edge source="9606.ENSP00000336740" target="9606.ENSP00000361423">
+  <data key="d2">0.462</data>
+</edge>
+<edge source="9606.ENSP00000361423" target="9606.ENSP00000355812">
+  <data key="d2">0.552</data>
+</edge>
+<edge source="9606.ENSP00000338624" target="9606.ENSP00000370114">
+  <data key="d2">0.453</data>
+</edge>
+<edge source="9606.ENSP00000395249" target="9606.ENSP00000367050">
+  <data key="d2">0.423</data>
+</edge>
+<edge source="9606.ENSP00000374399" target="9606.ENSP00000385995">
+  <data key="d2">0.409</data>
+</edge>
+</graph></graphml>
