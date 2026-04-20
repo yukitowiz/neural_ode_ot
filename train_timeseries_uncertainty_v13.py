@@ -33,6 +33,7 @@ import argparse
 import os
 import sys
 import json
+from typing import Optional, Sequence, Tuple
 try:
     import yaml
 except Exception:
@@ -140,7 +141,7 @@ DEFAULT_CONFIG = {
         "save_similarity": True,
         "save_marker_figures": True,
         "save_sde_figures": True,
-        "cluster_top_k": 20
+        "cluster_top_k": 100
     }
 }
 
@@ -1407,20 +1408,342 @@ def plot_global_ranked_genes(pred_x_mean, adata_train, out_dir, top_n=30):
     _save_fig(fig, out_dir, "global_ranked_genes_by_variance.png")
 
 
-def plot_marker_trajectory_comparison(pred_x_mean, adata_train, marker_genes, out_dir):
+def _trim_ylim(values, percentiles=(1.0, 99.0), pad_frac=0.08):
+    arr = np.asarray(values, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if arr.size == 0:
+        return None
+    lo, hi = np.percentile(arr, percentiles)
+    if not np.isfinite(lo) or not np.isfinite(hi):
+        return None
+    if hi <= lo:
+        return (float(lo - 1.0), float(hi + 1.0))
+    pad = max((hi - lo) * float(pad_frac), 1e-6)
+    return (float(lo - pad), float(hi + pad))
+
+
+def _extract_gene_observed_points(
+    idx,
+    x_train=None,
+    t_train=None,
+    x_test_true=None,
+    t_test=None,
+    jitter=0.0,
+):
+    xs = []
+    ys = []
+    colors = []
+    labels = []
+    if x_train is not None and t_train is not None:
+        t_arr = np.asarray(t_train, dtype=float)
+        x_arr = np.asarray(x_train)[:, idx]
+        if jitter > 0:
+            t_arr = t_arr + np.random.uniform(-jitter, jitter, size=t_arr.shape[0])
+        xs.append(t_arr)
+        ys.append(x_arr)
+        colors.append("tab:blue")
+        labels.append("train")
+    if x_test_true is not None and t_test is not None:
+        t_arr = np.asarray(t_test, dtype=float)
+        x_arr = np.asarray(x_test_true)[:, idx]
+        if jitter > 0:
+            t_arr = t_arr + np.random.uniform(-jitter, jitter, size=t_arr.shape[0])
+        xs.append(t_arr)
+        ys.append(x_arr)
+        colors.append("tab:green")
+        labels.append("test")
+    return xs, ys, colors, labels
+
+
+def _plot_gene_trajectory_panel(
+    ax,
+    gene_name,
+    idx,
+    pred_x_mean,
+    mean_band=None,
+    std_band=None,
+    t_plot=None,
+    x_train=None,
+    t_train=None,
+    x_test_true=None,
+    t_test=None,
+    overlay_mode="raw",
+    trim_percentiles=(1.0, 99.0),
+    jitter=0.0,
+    scatter_alpha=0.18,
+    scatter_size=12,
+    violin_width=3.0,
+):
+    if t_plot is None:
+        t_plot = np.arange(pred_x_mean.shape[0], dtype=float)
+
+    if mean_band is not None and std_band is not None:
+        ax.fill_between(
+            t_plot,
+            mean_band[:, idx] - 2 * std_band[:, idx],
+            mean_band[:, idx] + 2 * std_band[:, idx],
+            color="red",
+            alpha=0.15,
+            linewidth=0,
+        )
+
+    ax.plot(t_plot, pred_x_mean[:, idx], color="red", linewidth=2, label="Mean Trajectory")
+
+    if overlay_mode in ("scatter", "scatter_full", "scatter_trimmed"):
+        xs, ys, colors, labels = _extract_gene_observed_points(
+            idx,
+            x_train=x_train,
+            t_train=t_train,
+            x_test_true=x_test_true,
+            t_test=t_test,
+            jitter=jitter,
+        )
+        for xvals, yvals, color, label in zip(xs, ys, colors, labels):
+            ax.scatter(
+                xvals,
+                yvals,
+                s=scatter_size,
+                alpha=scatter_alpha,
+                color=color,
+                edgecolors="none",
+                rasterized=True,
+                label=f"{label} points",
+            )
+        if overlay_mode == "scatter_trimmed":
+            all_vals = []
+            if x_train is not None:
+                all_vals.append(np.asarray(x_train)[:, idx])
+            if x_test_true is not None:
+                all_vals.append(np.asarray(x_test_true)[:, idx])
+            if all_vals:
+                ylims = _trim_ylim(np.concatenate(all_vals), percentiles=trim_percentiles)
+                if ylims is not None:
+                    ax.set_ylim(*ylims)
+
+    elif overlay_mode in ("violin", "violin_full", "violin_trimmed"):
+        if x_train is not None and t_train is not None:
+            train_ages = np.asarray(t_train, dtype=float)
+            train_expr = np.asarray(x_train)[:, idx]
+            uniq_train_ages = np.unique(train_ages)
+            train_data = [train_expr[train_ages == a] for a in uniq_train_ages]
+            if len(train_data) > 0:
+                parts = ax.violinplot(train_data, positions=uniq_train_ages, widths=violin_width, showmeans=True)
+                for pc in parts.get("bodies"):
+                    pc.set_facecolor("tab:blue")
+                    pc.set_alpha(0.25)
+        if x_test_true is not None and t_test is not None:
+            test_ages = np.asarray(t_test, dtype=float)
+            test_expr = np.asarray(x_test_true)[:, idx]
+            uniq_test_ages = np.unique(test_ages)
+            test_data = [test_expr[test_ages == a] for a in uniq_test_ages]
+            if len(test_data) > 0:
+                parts_t = ax.violinplot(test_data, positions=uniq_test_ages, widths=violin_width, showmeans=True)
+                for pc in parts_t.get("bodies"):
+                    pc.set_facecolor("tab:green")
+                    pc.set_alpha(0.25)
+        if overlay_mode == "violin_trimmed":
+            all_vals = []
+            if x_train is not None:
+                all_vals.append(np.asarray(x_train)[:, idx])
+            if x_test_true is not None:
+                all_vals.append(np.asarray(x_test_true)[:, idx])
+            if all_vals:
+                ylims = _trim_ylim(np.concatenate(all_vals), percentiles=trim_percentiles)
+                if ylims is not None:
+                    ax.set_ylim(*ylims)
+
+
+def plot_marker_trajectory_comparison(
+    pred_x_mean,
+    adata_train,
+    marker_genes,
+    out_dir,
+    x_train=None,
+    t_train=None,
+    x_test_true=None,
+    t_test=None,
+    pred_x_std=None,
+    t_plot=None,
+):
     available = [g for g in marker_genes if g in adata_train.var_names]
     if not available:
         return
-    fig, ax = plt.subplots(figsize=(12, 6))
-    for g in available:
-        idx = adata_train.var_names.get_loc(g)
-        ax.plot(np.arange(pred_x_mean.shape[0]), pred_x_mean[:, idx], linewidth=2, label=g)
-    ax.set_title("Known marker trajectory comparison")
-    ax.set_xlabel("Time step")
-    ax.set_ylabel("Scaled Expression")
-    ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
-    ax.grid(True, linestyle="--", alpha=0.4)
-    _save_fig(fig, out_dir, "marker_trajectory_comparison.png")
+
+    if t_plot is None:
+        t_plot = np.arange(pred_x_mean.shape[0], dtype=float)
+
+    for overlay_mode in ("raw", "scatter_full", "scatter_trimmed", "violin_trimmed"):
+        fig, ax = plt.subplots(figsize=(12, 6))
+        for g in available:
+            idx = adata_train.var_names.get_loc(g)
+            if overlay_mode == "raw":
+                ax.plot(t_plot, pred_x_mean[:, idx], linewidth=2, label=g)
+            else:
+                _plot_gene_trajectory_panel(
+                    ax,
+                    g,
+                    idx,
+                    pred_x_mean,
+                    mean_band=pred_x_mean,
+                    std_band=pred_x_std,
+                    t_plot=t_plot,
+                    x_train=x_train,
+                    t_train=t_train,
+                    x_test_true=x_test_true,
+                    t_test=t_test,
+                    overlay_mode="scatter_full" if overlay_mode == "scatter_full" else "scatter_trimmed",
+                    trim_percentiles=(1.0, 99.0),
+                    jitter=0.18,
+                    scatter_alpha=0.16,
+                    scatter_size=10,
+                    violin_width=3.0,
+                )
+        title_map = {
+            "raw": "Known marker trajectory comparison",
+            "scatter_full": "Known marker trajectory comparison (with observed points)",
+            "scatter_trimmed": "Known marker trajectory comparison (trimmed view with observed points)",
+            "violin_trimmed": "Known marker trajectory comparison (trimmed view with observed distribution)",
+        }
+        ax.set_title(title_map[overlay_mode])
+        ax.set_xlabel("Time step" if overlay_mode == "raw" else "Age (Numerical)")
+        ax.set_ylabel("Scaled Expression")
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        ax.grid(True, linestyle="--", alpha=0.4)
+        _save_fig(fig, out_dir, f"marker_trajectory_comparison_{overlay_mode}.png")
+
+
+def plot_cluster_gene_trajectory_variants(
+    pred_x_mean,
+    adata_train,
+    gene_indices,
+    out_dir,
+    cluster_id,
+    x_train=None,
+    t_train=None,
+    x_test_true=None,
+    t_test=None,
+    pred_x_std=None,
+    t_plot=None,
+    trim_percentiles=(1.0, 99.0),
+):
+    if gene_indices is None or len(gene_indices) == 0:
+        return
+
+    if t_plot is None:
+        t_plot = np.arange(pred_x_mean.shape[0], dtype=float)
+
+    gene_names_local = [adata_train.var_names[i] for i in gene_indices]
+
+    for overlay_mode in ("raw", "scatter_full", "scatter_trimmed", "violin_trimmed"):
+        fig, ax = plt.subplots(figsize=(12, 6))
+        for idx, gene_name in zip(gene_indices, gene_names_local):
+            if overlay_mode == "raw":
+                ax.plot(t_plot, pred_x_mean[:, idx], linewidth=2, label=gene_name)
+            elif overlay_mode == "scatter_full":
+                _plot_gene_trajectory_panel(
+                    ax,
+                    gene_name,
+                    idx,
+                    pred_x_mean,
+                    mean_band=pred_x_mean,
+                    std_band=pred_x_std,
+                    t_plot=t_plot,
+                    x_train=x_train,
+                    t_train=t_train,
+                    x_test_true=x_test_true,
+                    t_test=t_test,
+                    overlay_mode="scatter_full",
+                    trim_percentiles=trim_percentiles,
+                    jitter=0.18,
+                    scatter_alpha=0.16,
+                    scatter_size=10,
+                )
+            elif overlay_mode == "scatter_trimmed":
+                _plot_gene_trajectory_panel(
+                    ax,
+                    gene_name,
+                    idx,
+                    pred_x_mean,
+                    mean_band=pred_x_mean,
+                    std_band=pred_x_std,
+                    t_plot=t_plot,
+                    x_train=x_train,
+                    t_train=t_train,
+                    x_test_true=x_test_true,
+                    t_test=t_test,
+                    overlay_mode="scatter_trimmed",
+                    trim_percentiles=trim_percentiles,
+                    jitter=0.18,
+                    scatter_alpha=0.16,
+                    scatter_size=10,
+                )
+            elif overlay_mode == "violin_trimmed":
+                _plot_gene_trajectory_panel(
+                    ax,
+                    gene_name,
+                    idx,
+                    pred_x_mean,
+                    mean_band=pred_x_mean,
+                    std_band=pred_x_std,
+                    t_plot=t_plot,
+                    x_train=x_train,
+                    t_train=t_train,
+                    x_test_true=x_test_true,
+                    t_test=t_test,
+                    overlay_mode="violin_trimmed",
+                    trim_percentiles=trim_percentiles,
+                    jitter=0.0,
+                    scatter_alpha=0.0,
+                    scatter_size=0,
+                )
+
+        title_map = {
+            "raw": f"Cluster {cluster_id} Dynamic Trajectories",
+            "scatter_full": f"Cluster {cluster_id} Dynamic Trajectories (overlay scatter full)",
+            "scatter_trimmed": f"Cluster {cluster_id} Dynamic Trajectories (overlay scatter trimmed)",
+            "violin_trimmed": f"Cluster {cluster_id} Dynamic Trajectories (overlay violin trimmed)",
+        }
+        ax.set_title(title_map[overlay_mode])
+        ax.set_xlabel("Age (Numerical)")
+        ax.set_ylabel("Scaled Expression")
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        ax.grid(True, linestyle="--", alpha=0.4)
+        _save_fig(fig, out_dir, f"cluster_{cluster_id}_top_trajectories_{overlay_mode}.png")
+
+
+def plot_cluster_comparison_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir):
+    if not cluster_representative_genes:
+        return
+    cluster_ids = sorted(cluster_representative_genes.keys())
+    if len(cluster_ids) < 2:
+        return
+    max_len = max(len(cluster_representative_genes[c]) for c in cluster_ids)
+    mat = []
+    labels = []
+    for c in cluster_ids:
+        idxs = cluster_representative_genes[c]
+        if len(idxs) == 0:
+            continue
+        traces = pred_x_mean[:, idxs].T
+        if traces.shape[0] < max_len:
+            pad = np.full((max_len - traces.shape[0], traces.shape[1]), np.nan)
+            traces = np.vstack([traces, pad])
+        mean_trace = np.nanmean(traces, axis=0)
+        mat.append(mean_trace)
+        labels.append(f"C{c}")
+    if len(mat) < 2:
+        return
+    X = np.asarray(mat)
+    corr = np.corrcoef(X)
+    fig, ax = plt.subplots(figsize=(8, 6))
+    im = ax.imshow(corr, cmap="viridis", vmin=-1, vmax=1)
+    ax.set_xticks(range(len(labels)))
+    ax.set_xticklabels(labels)
+    ax.set_yticks(range(len(labels)))
+    ax.set_yticklabels(labels)
+    ax.set_title("Cluster-to-cluster trajectory similarity")
+    fig.colorbar(im, ax=ax, shrink=0.8)
+    _save_fig(fig, out_dir, "cluster_comparison_heatmap.png")
 
 
 def plot_cluster_comparison_heatmap(pred_x_mean, cluster_representative_genes, adata_train, out_dir):
@@ -2229,7 +2552,23 @@ def run_pipeline(cfg, out_dir):
                 ax.set_ylabel('Scaled Expression')
                 ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
                 plt.grid(True, linestyle='--', alpha=0.6)
-                _save_fig(fig, out_dir, f"cluster_{c_label}_top_trajectories.png")
+                _save_fig(fig, out_dir, f"cluster_{c_label}_top_trajectories_raw.png")
+
+                plot_cluster_gene_trajectory_variants(
+                    pred_x_mean,
+                    adata_train,
+                    top_k_idx,
+                    out_dir,
+                    c_label,
+                    x_train=x_train,
+                    t_train=t_train,
+                    x_test_true=x_test_true,
+                    t_test=t_test,
+                    pred_x_std=np.std(np.stack(pred_x_samples, axis=0), axis=0) if pred_x_samples is not None and len(pred_x_samples) > 0 else None,
+                    t_plot=t_continuous.numpy(),
+                    trim_percentiles=(1.0, 99.0),
+                )
+
                 plot_ranked_gene_table(c_label, [adata_train.var_names[i] for i in top_k_idx], top_k_dist, adata_train, ref_genes, out_dir)
                 plot_cluster_summary_panel(c_label, top_k_idx, top_k_dist, adata_train, pred_x_mean, pred_x_samples, cluster_to_target, out_dir)
             except Exception as e:
@@ -2387,6 +2726,18 @@ def run_pipeline(cfg, out_dir):
                 adata_train.var_names.tolist(),
                 out_dir,
                 top_n=20,
+            )
+            plot_marker_trajectory_comparison(
+                pred_x_mean,
+                adata_train,
+                list(("BDNF", "CAMK2A", "GFAP", "REST")),
+                out_dir,
+                x_train=x_train,
+                t_train=t_train,
+                x_test_true=x_test_true,
+                t_test=t_test,
+                pred_x_std=np.std(np.stack(pred_x_samples, axis=0), axis=0) if pred_x_samples is not None and len(pred_x_samples) > 0 else None,
+                t_plot=t_continuous.numpy(),
             )
         except Exception as e:
             print("Failed to save uncertainty plot:", e)

@@ -1,5 +1,54 @@
 # Phase 1, 2, 3: Complete Execution & Integration Guide
 
+For a short overview of the `model_hybrid` outputs, also see `experiments/notes/hybrid_diagnostics_summary.md`.
+
+## Hybrid Diagnostics Run Checklist
+
+For a short overview, also see `experiments/notes/hybrid_diagnostics_summary.md`.
+
+After running the ODE pipeline, inspect the `model_hybrid` diagnostics before interpreting downstream OT / NODE / SINDy outputs.
+
+### Primary files to review
+1. `hybrid_embedding_diagnostics.csv`
+2. `hybrid_embedding_diagnostics.png`
+3. `hybrid_embedding_phase_comparison.png`
+4. `hybrid_latent_cluster_umap.png`
+5. `hybrid_marker_recovery.csv`
+6. `hybrid_cluster_seed_stability.csv`
+
+### What each file tells you
+- `hybrid_embedding_diagnostics.csv`
+  - Quantitative summary of latent age gradient, reconstruction quality, covariance preservation, Phase 1 vs Phase 2 similarity, cluster structure, stability, and trustworthiness.
+- `hybrid_embedding_diagnostics.png`
+  - Compact visual summary of PCA / UMAP age gradients, reconstruction fidelity, and phase-to-phase comparison.
+- `hybrid_embedding_phase_comparison.png`
+  - Side-by-side Phase 1 vs Phase 2 latent organization, useful for checking whether fine-tuning refines rather than destroys the representation.
+- `hybrid_latent_cluster_umap.png`
+  - Latent clusters projected in UMAP space; useful for judging cluster coherence and separability.
+- `hybrid_marker_recovery.csv`
+  - Whether known markers are recovered among representative genes.
+- `hybrid_cluster_seed_stability.csv`
+  - Stability of clustering across random seeds.
+
+### Practical interpretation rules
+- **Good sign**: clear latent age gradient, decent age regression, and reconstruction improvement after Phase 2.
+- **Good sign**: Phase 1 → Phase 2 similarity remains high enough to preserve useful structure, while age specificity improves.
+- **Good sign**: cluster silhouette / explained variance are non-degenerate and marker recovery is nontrivial.
+- **Caution**: very low trustworthiness or very low CKA / SVCCA suggests unstable latent geometry.
+- **Caution**: if the latent space does not encode age or cluster structure, downstream biological interpretation should be down-weighted.
+
+### Recommended reading order
+1. Read `hybrid_embedding_diagnostics.csv`
+2. Inspect `hybrid_embedding_diagnostics.png`
+3. Compare Phase 1 and Phase 2 using `hybrid_embedding_phase_comparison.png`
+4. Check `hybrid_latent_cluster_umap.png`
+5. Review `hybrid_marker_recovery.csv`
+6. Review `hybrid_cluster_seed_stability.csv`
+
+## Hybrid Embedding Diagnostics Note
+
+When interpreting the ODE pipeline, read the `model_hybrid` diagnostics first. The runner now reports latent age gradient, age regression, reconstruction and covariance preservation, Phase 1 vs Phase 2 similarity, cluster coherence, marker recovery, stability across seeds, and trustworthiness / neighborhood preservation. These outputs help determine whether the learned latent space is biologically meaningful before comparing downstream ODE or SINDy results.
+
 ## Overview
 
 This guide provides **step-by-step instructions** for executing the complete three-phase pipeline:

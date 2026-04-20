@@ -1,6 +1,18 @@
 # Phase 1 & Phase 2: Implementation Status Summary
 
+## Hybrid Embedding Diagnostics Note
+
+When interpreting the ODE pipeline, read the `model_hybrid` diagnostics first. The runner now reports latent age gradient, age regression, reconstruction and covariance preservation, Phase 1 vs Phase 2 similarity, cluster coherence, marker recovery, stability across seeds, and trustworthiness / neighborhood preservation. These outputs help determine whether the learned latent space is biologically meaningful before comparing downstream ODE or SINDy results.
+
 ## Overview
+
+Before reading the downstream OT / NODE / SINDy results, inspect the hybrid diagnostics files produced by the new embedding analysis stage:
+- `hybrid_embedding_diagnostics.csv`
+- `hybrid_embedding_diagnostics.png`
+- `hybrid_embedding_phase_comparison.png`
+- `hybrid_latent_cluster_umap.png`
+- `hybrid_marker_recovery.csv`
+- `hybrid_cluster_seed_stability.csv`
 
 Phase 1 と Phase 2 の実装が **完了** し、実行可能な状態になりました。
 
@@ -126,6 +138,25 @@ neural_ode_ot/
 ```
 
 ---
+
+## Execution Instructions
+
+### Hybrid Diagnostics Checklist
+After running the ODE pipeline, the recommended reading order is:
+
+1. `hybrid_embedding_diagnostics.csv`
+2. `hybrid_embedding_diagnostics.png`
+3. `hybrid_embedding_phase_comparison.png`
+4. `hybrid_latent_cluster_umap.png`
+5. `hybrid_marker_recovery.csv`
+6. `hybrid_cluster_seed_stability.csv`
+
+### Practical interpretation
+- A clear latent age gradient and nontrivial age regression indicate that the representation is time-aware.
+- Improved reconstruction and covariance preservation after Phase 2 indicate that fine-tuning refined the manifold rather than destroying it.
+- Reasonable CKA / SVCCA values suggest Phase 1 and Phase 2 remain aligned at a coarse representational level.
+- Non-degenerate cluster coherence and marker recovery support downstream candidate ranking.
+- Low trustworthiness or weak similarity metrics should down-weight strong biological claims.
 
 ## Execution Instructions
 

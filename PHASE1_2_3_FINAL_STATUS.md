@@ -1,10 +1,24 @@
 # Phase 1, 2, 3: Final Implementation Status
 
+For a short overview of the `model_hybrid` outputs, also see `experiments/notes/hybrid_diagnostics_summary.md`.
+
+## Hybrid Embedding Diagnostics Note
+
+When interpreting the ODE pipeline, read the `model_hybrid` diagnostics first. The runner now reports latent age gradient, age regression, reconstruction and covariance preservation, Phase 1 vs Phase 2 similarity, cluster coherence, marker recovery, stability across seeds, and trustworthiness / neighborhood preservation. These outputs help determine whether the learned latent space is biologically meaningful before comparing downstream ODE or SINDy results.
+
 ## Executive Summary
 
 **Status: ✅ COMPLETE AND READY FOR EXECUTION**
 
 All three phases have been successfully implemented, validated, and documented:
+
+Before reading downstream OT / NODE / SINDy outputs, inspect the hybrid diagnostics files produced by the embedding analysis stage:
+- `hybrid_embedding_diagnostics.csv`
+- `hybrid_embedding_diagnostics.png`
+- `hybrid_embedding_phase_comparison.png`
+- `hybrid_latent_cluster_umap.png`
+- `hybrid_marker_recovery.csv`
+- `hybrid_cluster_seed_stability.csv`
 
 - ✅ **Phase 1:** High-Resolution OT Trajectory (integrated into v12)
 - ✅ **Phase 2:** Low-Variance Gene Filtering & Correlation Preservation (integrated into v12)
@@ -218,7 +232,7 @@ PHASE3_DIR="experiments/runs/phase3_advanced_$(date +%Y%m%d_%H%M%S)"
 
 ---
 
-## Validation Checklist
+### Validation Checklist
 
 ### Pre-Execution
 - [ ] Python environment available: `.pixi/envs/default/bin/python`
@@ -238,6 +252,16 @@ PHASE3_DIR="experiments/runs/phase3_advanced_$(date +%Y%m%d_%H%M%S)"
 - [ ] Output directory created
 - [ ] `metrics.json` shows improved marker ranking
 - [ ] Genes retained logged as ~14,000
+- [ ] `hybrid_embedding_diagnostics.csv` exists
+- [ ] `hybrid_embedding_phase_comparison.png` exists
+- [ ] `hybrid_latent_cluster_umap.png` exists
+- [ ] `hybrid_marker_recovery.csv` exists
+- [ ] `hybrid_cluster_seed_stability.csv` exists
+- [ ] latent age gradient is visible in PCA / UMAP
+- [ ] latent age regression is nontrivial
+- [ ] trustworthiness is not degenerate
+- [ ] Phase 1 / Phase 2 similarity is measurable
+- [ ] CKA / SVCCA are reported in the hybrid diagnostics
 - [ ] SINDy stability maintained
 - [ ] Covariance loss component visible in training logs
 
