@@ -3,7 +3,7 @@
 """
 neural_ode_ot/train_timeseries_uncertainty_merged.py
 
-統合版スクリプト:
+統合版スクリプト (Deprecated: 新規実装は `pipeline/` 配下を利用):
  - 複数の過去バージョンから「良いところ取り」をして統合したワークフロー
  - 項目: データ読み込み(またはモック), ロバストAutoencoder, 潜在空間でのOT,
          Neural ODE学習(MC Dropoutでの不確実性), 定量評価(EMD, Smoothness, scTRAM-like continuity),
