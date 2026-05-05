@@ -2,10 +2,69 @@ from __future__ import annotations
 
 import numpy as np
 
+import pysindy as ps
+
+
+def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
+    """Checks if the forward simulation of the SINDy model is bounded."""
+    try:
+        x0 = module_traj_std[0]
+        sim = model_sindy.simulate(x0, t_eval)
+        is_bounded = np.all(np.isfinite(sim)) and (np.max(np.abs(sim)) < 1e5)
+        return {"forward_simulation_bounded": bool(is_bounded), "sim_max": float(np.max(np.abs(sim)) if np.all(np.isfinite(sim)) else np.nan)}
+    except Exception as e:
+        return {"forward_simulation_bounded": False, "error": str(e)}
+
+
+def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, adata_train, cfg):
+    """Performs cluster-wise SINDy analysis with stability checks."""
+    poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
+    optimizer = ps.STLSQ(threshold=cfg.threshold, alpha=cfg.alpha)
+
+    if cfg.differentiation == 'SmoothedFiniteDifference':
+        diff_method = ps.SmoothedFiniteDifference()
+    elif cfg.differentiation == 'Spline':
+        diff_method = ps.Spline()
+    else:
+        diff_method = ps.FiniteDifference()
+
+    results = {}
+    for c, top in cluster_representative_genes.items():
+        feat_names = [adata_train.var_names[i] for i in top]
+        module_traj = x_traj[top].T
+
+        if cfg.feature_standardize:
+            from sklearn.preprocessing import StandardScaler
+            scaler = StandardScaler()
+            module_traj_std = scaler.fit_transform(module_traj)
+        else:
+            module_traj_std = module_traj
+
+        try:
+            model = ps.SINDy(optimizer=optimizer, feature_library=poly, differentiation_method=diff_method)
+            model.fit(module_traj_std, t=t_cont)
+
+            r2 = float(model.score(module_traj_std, t=t_cont))
+            stability = evaluate_forward_stability(model, module_traj_std, t_cont)
+
+            coeffs = model.coefficients()
+            nonzero = int(np.sum(np.abs(coeffs) > 1e-8))
+            max_coeff = float(np.max(np.abs(coeffs))) if coeffs.size > 0 else 0.0
+
+            results[c] = {
+                "r2": r2,
+                "nonzero": nonzero,
+                "max_coeff": max_coeff,
+                "equations": str(model.equations(precision=3)),
+                **stability
+            }
+        except Exception as e:
+            results[c] = {"error": str(e)}
+
+    return results
+
 
 def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
-    import pysindy as ps
-
     best = None
     best_score = -np.inf
     diagnostics = []

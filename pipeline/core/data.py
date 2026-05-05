@@ -7,8 +7,21 @@ import torch
 from pipeline.config import DataConfig
 
 
+import numpy as np
+
+
+def filter_low_variance_genes(x: torch.Tensor, percentile: float = 30.0):
+    """Excludes genes with low variance based on percentile."""
+    x_np = x.numpy() if isinstance(x, torch.Tensor) else x
+    variances = np.var(x_np, axis=0)
+    threshold = np.percentile(variances, percentile)
+    mask = variances >= threshold
+    return mask, variances
+
+
 def load_data(cfg: DataConfig):
     import anndata as ad
+    from sklearn.preprocessing import StandardScaler
 
     all_path = Path(cfg.gtex_all_h5ad)
     brain_path = Path(cfg.gtex_brain_h5ad)
@@ -23,16 +36,25 @@ def load_data(cfg: DataConfig):
     adata_train = adata_brain[~test_mask].copy()
     adata_test = adata_brain[test_mask].copy()
 
+    # Scaling and Filtering
+    x_tr_raw = adata_train.X.toarray() if hasattr(adata_train.X, 'toarray') else adata_train.X
+    scaler = StandardScaler()
+    x_tr_sc = scaler.fit_transform(x_tr_raw)
+    
+    if cfg.filtering.filter_low_variance:
+        mask, _ = filter_low_variance_genes(x_tr_sc, cfg.filtering.variance_percentile)
+        adata_train = adata_train[:, mask].copy()
+        adata_test = adata_test[:, mask].copy()
+        x_tr_sc = x_tr_sc[:, mask]
+        x_te_raw = adata_test.X.toarray() if hasattr(adata_test.X, 'toarray') else adata_test.X
+        x_te_sc = scaler.transform(x_te_raw)
+    else:
+        x_te_raw = adata_test.X.toarray() if hasattr(adata_test.X, 'toarray') else adata_test.X
+        x_te_sc = scaler.transform(x_te_raw)
+
     t_train = torch.tensor(adata_train.obs["age_numerical"].values, dtype=torch.float32)
     t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)
-    x_train = _to_tensor(adata_train.X)
-    x_test = _to_tensor(adata_test.X)
+    x_train = torch.tensor(x_tr_sc, dtype=torch.float32)
+    x_test = torch.tensor(x_te_sc, dtype=torch.float32)
+    
     return adata_train, adata_test, x_train, t_train, x_test, t_test
-
-
-def _to_tensor(x):
-    import scipy.sparse
-
-    if scipy.sparse.issparse(x):
-        x = x.toarray()
-    return torch.tensor(x, dtype=torch.float32)

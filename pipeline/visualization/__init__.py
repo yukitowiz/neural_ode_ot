@@ -9,6 +9,11 @@ from .phase_space import plot_phase_portrait
 from .heatmaps import plot_expression_heatmap
 from .markers import save_marker_plots
 from .ablation import plot_kinematic_ablation_umap, plot_selected_genes_lineplot
+from .clusters import (
+    plot_cluster_summary_panel,
+    plot_cluster_ranked_genes_table,
+    plot_cluster_representative_trajectories,
+)
 
 __all__ = [
     "save_plot",
@@ -21,4 +26,7 @@ __all__ = [
     "save_marker_plots",
     "plot_kinematic_ablation_umap",
     "plot_selected_genes_lineplot",
+    "plot_cluster_summary_panel",
+    "plot_cluster_ranked_genes_table",
+    "plot_cluster_representative_trajectories",
 ]

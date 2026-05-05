@@ -62,8 +62,10 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 2. Autoencoder
         # ------------------------------------------------------------------
-        self.logger.info("Training autoencoder")
-        ae_model, z_train = train_autoencoder(x_train, t_train, self.cfg.ae, self.cfg.device)
+        self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
+        ae_model, z_train = train_autoencoder(
+            x_train, t_train, self.cfg.ae, self.cfg.device
+        )
 
         # ------------------------------------------------------------------
         # 3. OT trajectory
@@ -75,23 +77,26 @@ class NeuralODEPipeline:
             num_bins=self.cfg.ot.num_bins,
             reg_start=self.cfg.ot.reg_start,
             reg_end=self.cfg.ot.reg_end,
+            sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
+            unbalanced=self.cfg.ot.unbalanced,
+            reg_m=self.cfg.ot.reg_m,
             normalize_cells=self.cfg.ot.normalize_cells,
             smooth=self.cfg.ot.smooth,
         )
 
         # ------------------------------------------------------------------
-        # 4. Neural ODE
+        # 4. Neural ODE / SDE
         # ------------------------------------------------------------------
-        self.logger.info("Training NODE")
+        self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
         node_model = train_node(ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device)
 
         # ------------------------------------------------------------------
         # 5. MC-Dropout inference -> expression space
         # ------------------------------------------------------------------
-        self.logger.info("Running MC-Dropout inference")
+        self.logger.info(f"Running MC-Dropout inference (n={self.cfg.mc_samples})")
         t_continuous = torch.linspace(t_train.min().item(), t_train.max().item(), steps=50)
         pred_z_samples = _sample_node_predictions(
-            node_model, ot_trajs[0], t_continuous, n_samples=30, device=self.cfg.device
+            node_model, ot_trajs[0], t_continuous, n_samples=self.cfg.mc_samples, device=self.cfg.device
         )
 
         self.logger.info("Decoding to expression space")
@@ -116,13 +121,77 @@ class NeuralODEPipeline:
         self.logger.info(
             f"EMD: {metrics['emd']:.6f} | "
             f"Smoothness: {metrics['smoothness']:.6f} | "
-            f"Continuity: {metrics['continuity']:.6e}"
+            f"Continuity: {metrics['local_continuity']:.6e}"
         )
 
         # ------------------------------------------------------------------
-        # 7. Visualizations
+        # 7. Gene Ranking & Ranking Summary (from legacy modules)
         # ------------------------------------------------------------------
-        self.logger.info("Generating visualizations")
+        self.logger.info("Generating gene rankings")
+        gene_rank_scores = np.var(mean_pred_x, axis=0)
+        gene_rank_order = np.argsort(gene_rank_scores)[::-1]
+        gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
+        
+        ranking_lines = ["Top 20 genes by trajectory variance:"]
+        for i, gene in enumerate(gene_ranked_names[:20], start=1):
+            ranking_lines.append(f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i-1]]:.6f}")
+
+        # ------------------------------------------------------------------
+        # 8. Kinematic Analysis & Clustering
+        # ------------------------------------------------------------------
+        self.logger.info("Performing kinematic analysis and clustering")
+        from pipeline.analysis import compute_dynamic_features, perform_kinematic_clustering
+        from pipeline.visualization import (
+            plot_cluster_summary_panel,
+            plot_cluster_ranked_genes_table,
+            plot_cluster_representative_trajectories,
+        )
+        
+        x_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(mean_pred_x)
+        kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
+            dynamic_features, 
+            n_clusters=self.cfg.clustering.n_clusters,
+            umap_n_neighbors=self.cfg.clustering.umap_n_neighbors,
+            umap_min_dist=self.cfg.clustering.umap_min_dist,
+            umap_metric=self.cfg.clustering.umap_metric,
+            random_state=self.cfg.clustering.random_state,
+        )
+
+        cluster_representative_genes = {}
+        for i in range(self.cfg.clustering.n_clusters):
+            indices = np.where(cluster_labels_dyn == i)[0]
+            if len(indices) > 0:
+                dists = np.linalg.norm(dynamic_features[indices] - kmeans.cluster_centers_[i], axis=1)
+                top_indices = indices[np.argsort(dists)[:5]].tolist()
+                cluster_representative_genes[i] = top_indices
+                
+                try:
+                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples.numpy(), {}, out_dir)
+                    plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, out_dir)
+                    plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir)
+                except Exception as e:
+                    self.logger.warning(f"Cluster {i} visualization failed: {e}")
+
+        # ------------------------------------------------------------------
+        # 9. SINDy Cluster Analysis
+        # ------------------------------------------------------------------
+        self.logger.info("Running cluster-wise SINDy analysis")
+        from pipeline.analysis import run_cluster_sindy_analysis
+        sindy_cluster_results = {}
+        try:
+            sindy_cluster_results = run_cluster_sindy_analysis(
+                x_traj, cluster_representative_genes, t_continuous.numpy(), adata_train, self.cfg.sindy
+            )
+            # Save detailed equations
+            with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
+                json.dump(sindy_cluster_results, f, indent=2)
+        except Exception as e:
+            self.logger.warning(f"Cluster SINDy analysis failed: {e}")
+
+        # ------------------------------------------------------------------
+        # 10. Visualizations (General)
+        # ------------------------------------------------------------------
+        self.logger.info("Generating general visualizations")
 
         # UMAP Tier 1
         try:
@@ -203,13 +272,12 @@ class NeuralODEPipeline:
             self.logger.warning(f"save_marker_plots failed: {e}")
 
         # ------------------------------------------------------------------
-        # 8. SINDy grid search
+        # 11. SINDy Global Grid Search
         # ------------------------------------------------------------------
-        self.logger.info("Running SINDy grid search")
+        self.logger.info("Running global SINDy grid search")
         sindy_diag: dict | None = None
         try:
             selected_traj = mean_pred_x  # [T, genes]
-            tvals = t_continuous.numpy()
             sindy_model, sindy_meta = sindy_grid_search(
                 selected_traj,
                 thresholds=self.cfg.sindy.thresholds_grid,
@@ -225,10 +293,10 @@ class NeuralODEPipeline:
                 with open(cfg_path, "w", encoding="utf-8") as fh:
                     json.dump(sindy_meta, fh, indent=2, default=str)
         except Exception as e:
-            self.logger.warning(f"SINDy failed: {e}")
+            self.logger.warning(f"Global SINDy failed: {e}")
 
         # ------------------------------------------------------------------
-        # 9. Causal analysis
+        # 12. Causal analysis
         # ------------------------------------------------------------------
         self.logger.info("Running causal (Granger) analysis")
         try:
@@ -241,7 +309,7 @@ class NeuralODEPipeline:
             self.logger.warning(f"Granger causality failed: {e}")
 
         # ------------------------------------------------------------------
-        # 10. summary.txt
+        # 13. summary.txt
         # ------------------------------------------------------------------
         try:
             from target_gene_sets import summary_header_lines
@@ -252,9 +320,23 @@ class NeuralODEPipeline:
         summary_lines += [
             f"EMD (Neural ODE): {metrics['emd']:.6f}",
             f"Smoothness: {metrics['smoothness']:.6f}",
-            f"Manifold Continuity: {metrics['continuity']:.6e}",
+            f"Local Continuity: {metrics['local_continuity']:.6e}",
             "",
-            "SINDy diagnostics:",
+            "=== Gene Rankings ===",
+            *ranking_lines,
+            "",
+            "=== SINDy Cluster Diagnostics ===",
+        ]
+        
+        for c, res in sindy_cluster_results.items():
+            if "error" in res:
+                summary_lines.append(f"Cluster {c}: FAILED ({res['error']})")
+            else:
+                summary_lines.append(f"Cluster {c}: R2={res['r2']:.4f}, Bounded={res['forward_simulation_bounded']}")
+
+        summary_lines += [
+            "",
+            "=== Global SINDy Diagnostics ===",
         ]
         if sindy_diag:
             try:
@@ -262,7 +344,7 @@ class NeuralODEPipeline:
             except Exception:
                 summary_lines.append(str(sindy_diag))
         else:
-            summary_lines.append("No SINDy diagnostics collected.")
+            summary_lines.append("No global SINDy diagnostics collected.")
 
         summary_path = os.path.join(out_dir, "summary.txt")
         with open(summary_path, "w", encoding="utf-8") as fh:

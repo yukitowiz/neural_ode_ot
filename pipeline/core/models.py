@@ -49,53 +49,167 @@ class VariationalAutoencoder(nn.Module):
         return self.decode(z), mu, logvar, z
 
 
+class TimeAwareAutoencoder(nn.Module):
+    """Transformer-based AE used in v3, v4."""
+    def __init__(self, input_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder_linear = nn.Linear(input_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=4, batch_first=True)
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Linear(hidden_dim, input_dim)
+
+    def encode(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+        return self.transformer(self.encoder_linear(x) + self.time_embed(t))
+
+    def decode(self, z: torch.Tensor) -> torch.Tensor:
+        return self.decoder(z)
+
+
+class TimeAwareTransformer(nn.Module):
+    """Early Transformer used in v1, v2."""
+    def __init__(self, input_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder = nn.Linear(input_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=4, batch_first=True)
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Linear(hidden_dim, input_dim)
+
+    def forward(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+        out = self.transformer(self.encoder(x) + self.time_embed(t))
+        return self.decoder(out)
+
+    def encode(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+        return self.transformer(self.encoder(x) + self.time_embed(t))
+
+    def decode(self, z: torch.Tensor) -> torch.Tensor:
+        return self.decoder(z)
+
+
 class VectorFieldNet(nn.Module):
+    """Drift function for Neural ODE."""
     def __init__(self, dim: int, dropout_p: float = 0.1):
         super().__init__()
-        self.net = nn.Sequential(nn.Linear(dim, 64), nn.Tanh(), nn.Dropout(p=dropout_p), nn.Linear(64, dim))
+        self.net = nn.Sequential(
+            nn.Linear(dim, 64), nn.Tanh(), nn.Dropout(p=dropout_p), nn.Linear(64, dim)
+        )
 
     def forward(self, t: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         return self.net(z)
 
 
-def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu"):
-    model = RobustCellAutoencoder(x_train.shape[1], cfg.hidden_dim).to(device)
-    opt = optim.Adam(model.parameters(), lr=cfg.lr)
-    x_batch = x_train.unsqueeze(0).to(device)
-    t_batch = t_train.unsqueeze(0).unsqueeze(-1).to(device)
+class DiffusionNet(nn.Module):
+    """Diffusion function for SDE (v11-v13)."""
+    def __init__(self, dim: int, dropout_p: float = 0.1):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(dim, 64), nn.Tanh(), nn.Dropout(p=dropout_p),
+            nn.Linear(64, dim), nn.Softplus()
+        )
 
+    def forward(self, t_or_z: torch.Tensor, z: torch.Tensor | None = None) -> torch.Tensor:
+        return self.net(z if z is not None else t_or_z)
+
+
+def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None):
+    input_dim = x_train.shape[1]
+    if cfg.model_type == "transformer": model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
+    elif cfg.model_type == "time_aware": model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
+    elif cfg.model_type == "vae": model = VariationalAutoencoder(input_dim, cfg.hidden_dim)
+    else: model = RobustCellAutoencoder(input_dim, cfg.hidden_dim)
+    
+    model.to(device)
+    is_transformer = isinstance(model, (TimeAwareAutoencoder, TimeAwareTransformer))
+    
+    def prepare_t(t):
+        return t.unsqueeze(0).unsqueeze(-1) if is_transformer else t.unsqueeze(1)
+    def prepare_x(x):
+        return x.unsqueeze(0) if is_transformer else x
+
+    # 1. Pre-training (Legacy support)
+    if x_all is not None and t_all is not None and cfg.ae_pretrain_epochs > 0:
+        opt_pre = optim.Adam(model.parameters(), lr=cfg.lr)
+        xa, ta = prepare_x(x_all.to(device)), prepare_t(t_all.to(device))
+        model.train()
+        for _ in range(cfg.ae_pretrain_epochs):
+            opt_pre.zero_grad()
+            z = model.encode(xa, ta)
+            recon = model.decode(z)
+            loss = F.smooth_l1_loss(recon, xa)
+            loss.backward(); opt_pre.step()
+
+    # 2. Fine-tuning
+    opt_ft = optim.Adam(model.parameters(), lr=cfg.lr if cfg.ae_pretrain_epochs == 0 else cfg.lr / 10.0)
+    xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
     model.train()
-    for _ in range(cfg.epochs):
-        opt.zero_grad()
-        z = model.encode(x_batch, t_batch)
-        pred = model.decode(z)
-        loss = F.smooth_l1_loss(pred, x_batch)
-        if cfg.use_covariance_loss and not cfg.use_distribution_matching:
-            loss = loss + correlation_preservation_loss(pred.squeeze(0), x_batch.squeeze(0), cfg.cov_loss_weight)
+    for _ in range(cfg.epochs if cfg.epochs > 0 else cfg.ae_finetune_epochs):
+        opt_ft.zero_grad()
+        z = model.encode(xt, tt)
+        recon = model.decode(z)
+        loss = F.smooth_l1_loss(recon, xt)
+        
+        if cfg.use_covariance_loss:
+            # Using the optimized version in losses.py
+            loss = loss + correlation_preservation_loss(recon.squeeze(0) if is_transformer else recon, 
+                                                       xt.squeeze(0) if is_transformer else xt, 
+                                                       cfg.cov_loss_weight)
+        
         if cfg.use_distribution_matching:
-            z_flat = z.squeeze(0)
+            z_flat = z.reshape(-1, z.shape[-1])
             z_target = torch.randn_like(z_flat)
             loss = loss + combined_distribution_matching_loss(z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight)
-        loss.backward()
-        opt.step()
+        
+        loss.backward(); opt_ft.step()
 
     model.eval()
     with torch.no_grad():
-        z_train = model.encode(x_batch, t_batch).squeeze(0).cpu()
+        z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
     return model, z_train
 
 
 def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu"):
     node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
-    opt = optim.Adam(node_vf.parameters(), lr=cfg.lr)
+    params = list(node_vf.parameters())
+    
+    diffusion_net = None
+    if cfg.model_type == "sde":
+        diffusion_net = DiffusionNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
+        params += list(diffusion_net.parameters())
+        
+    opt = optim.Adam(params, lr=cfg.lr)
     node_vf.train()
 
     for _ in range(cfg.epochs):
         opt.zero_grad()
+        # Note: torchdiffeq only supports ODE. For SDE, we would need torchsde.
+        # Here we follow the logic in modules/pipeline_logic.py which uses odeint even for SDE type 
+        # but adds a diffusion penalty.
         pred_z = odeint(node_vf, z0.to(device), t_obs.to(device), method=cfg.method)
         loss = F.smooth_l1_loss(pred_z, ot_trajs.to(device))
+        
         if cfg.use_diversity_loss:
+            from .losses import diversity_loss
             loss = loss + diversity_loss(pred_z, z0.to(device), weight=cfg.diversity_weight)
-        loss.backward()
-        opt.step()
+        
+        if cfg.use_covariance_loss:
+            from .losses import correlation_preservation_loss
+            loss = loss + correlation_preservation_loss(pred_z, ot_trajs.to(device), weight=cfg.cov_loss_weight)
+            
+        if cfg.use_mmd_loss:
+            from .losses import mmd_loss
+            loss = loss + mmd_loss(pred_z, ot_trajs.to(device), weight=cfg.mmd_loss_weight)
+            
+        if cfg.use_swd_loss:
+            from .losses import sliced_wasserstein_loss
+            loss = loss + sliced_wasserstein_loss(pred_z, ot_trajs.to(device), n_projections=cfg.swd_projections, weight=cfg.swd_loss_weight)
+            
+        if cfg.trapping_enabled:
+            from .losses import trapping_sindy_penalty
+            loss = loss + trapping_sindy_penalty(pred_z, margin=cfg.trapping_margin, weight=cfg.trapping_weight)
+            
+        if cfg.model_type == "sde" and diffusion_net is not None:
+            loss = loss + cfg.sde_diffusion_weight * diffusion_net(pred_z).mean()
+            
+        loss.backward(); opt.step()
     return node_vf

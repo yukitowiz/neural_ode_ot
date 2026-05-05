@@ -15,29 +15,63 @@ def batch_pearson_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor
 
 
 def correlation_preservation_loss(pred: torch.Tensor, target: torch.Tensor, weight: float = 0.05) -> torch.Tensor:
-    pred_centered = pred - pred.mean(dim=0, keepdim=True)
-    target_centered = target - target.mean(dim=0, keepdim=True)
-    pred_cov = (pred_centered.T @ pred_centered) / max(pred_centered.shape[0] - 1, 1)
-    target_cov = (target_centered.T @ target_centered) / max(target_centered.shape[0] - 1, 1)
-    corr_loss = torch.norm(pred_cov - target_cov, p="fro") / (target_cov.shape[0] ** 2 + 1e-8)
-    return corr_loss * weight
+    """
+    Memory-efficient covariance loss calculation using O(N^2) trick for D >> N.
+    """
+    pred_flat = pred.reshape(-1, pred.shape[-1])
+    target_flat = target.reshape(-1, target.shape[-1])
+    
+    N, D = pred_flat.shape
+    pred_centered = pred_flat - pred_flat.mean(dim=0, keepdim=True)
+    target_centered = target_flat - target_flat.mean(dim=0, keepdim=True)
+    n_minus_1 = max(N - 1, 1)
+
+    if D > N:
+        AA_t = pred_centered @ pred_centered.t()
+        BB_t = target_centered @ target_centered.t()
+        AB_t = pred_centered @ target_centered.t()
+        
+        term1 = torch.sum(AA_t.double() * AA_t.double())
+        term2 = torch.sum(BB_t.double() * BB_t.double())
+        term3 = torch.sum(AB_t.double() * AB_t.double())
+        
+        fro_sq = (term1 + term2 - 2 * term3) / (n_minus_1 ** 2)
+        loss = (torch.clamp(fro_sq, min=0.0) / (D ** 2)).to(pred.dtype)
+    else:
+        pred_cov = (pred_centered.t() @ pred_centered) / n_minus_1
+        target_cov = (target_centered.t() @ target_centered) / n_minus_1
+        loss = F.mse_loss(pred_cov, target_cov)
+    
+    return loss * weight
 
 
 def diversity_loss(pred_z: torch.Tensor, z0: torch.Tensor, weight: float = 0.1) -> torch.Tensor:
+    """Ensures diversity in the ensemble of predictions."""
     return F.mse_loss(pred_z[0].var(dim=0).mean(), z0.var(dim=0).mean()) * weight
 
 
-def mmd_loss(x: torch.Tensor, y: torch.Tensor, bandwidth: float = 1.0, weight: float = 0.1) -> torch.Tensor:
-    n = min(x.shape[0], y.shape[0])
-    x, y = x[:n], y[:n]
-    dist_xx = torch.cdist(x, x, p=2)
-    dist_yy = torch.cdist(y, y, p=2)
-    dist_xy = torch.cdist(x, y, p=2)
-    k_xx = torch.exp(-(dist_xx ** 2) / (2 * bandwidth ** 2))
-    k_yy = torch.exp(-(dist_yy ** 2) / (2 * bandwidth ** 2))
-    k_xy = torch.exp(-(dist_xy ** 2) / (2 * bandwidth ** 2))
-    mmd = k_xx.mean() + k_yy.mean() - 2 * k_xy.mean()
-    return torch.clamp(mmd, min=0.0) * weight
+def trapping_sindy_penalty(traj: torch.Tensor, margin: float = 0.0, weight: float = 0.1) -> torch.Tensor:
+    """Ensures stability by penalizing radial expansion in state space."""
+    traj_flat = traj.reshape(-1, traj.shape[-1])
+    centered = traj_flat - traj_flat.mean(dim=0, keepdim=True)
+    radial = (centered * traj_flat).sum(dim=-1)
+    return torch.mean(F.relu(radial + margin) ** 2) * weight
+
+
+def mmd_loss(x: torch.Tensor, y: torch.Tensor, sigma: float | None = None, weight: float = 0.1) -> torch.Tensor:
+    x_flat = x.reshape(-1, x.shape[-1])
+    y_flat = y.reshape(-1, y.shape[-1])
+    if sigma is None:
+        with torch.no_grad():
+            xy = torch.cat([x_flat, y_flat], dim=0)
+            dists = torch.cdist(xy, xy, p=2)
+            sigma = torch.median(dists[dists > 0])
+            if not torch.isfinite(sigma) or sigma.item() <= 0:
+                sigma = torch.tensor(1.0, device=xy.device, dtype=xy.dtype)
+    gamma = 1.0 / (2.0 * (sigma ** 2) + 1e-8)
+    def kernel(a, b): return torch.exp(-gamma * torch.cdist(a, b, p=2) ** 2)
+    mmd = kernel(x_flat, x_flat).mean() + kernel(y_flat, y_flat).mean() - 2.0 * kernel(x_flat, y_flat).mean()
+    return mmd * weight
 
 
 def sliced_wasserstein_loss(x: torch.Tensor, y: torch.Tensor, n_projections: int = 50, weight: float = 0.1) -> torch.Tensor:

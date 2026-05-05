@@ -1,6 +1,22 @@
-from .metrics import compute_all_metrics
-from .clustering import optimize_umap_clustering
-from .sindy import sindy_grid_search
 from .causal import granger_causality_matrix
+from .clustering import (
+    optimize_umap_clustering,
+    compute_dynamic_features,
+    perform_kinematic_clustering,
+)
+from .metrics import compute_all_metrics, compute_emd, compute_smoothness, compute_local_continuity
+from .sindy import sindy_grid_search, run_cluster_sindy_analysis, evaluate_forward_stability
 
-__all__ = ["compute_all_metrics", "optimize_umap_clustering", "sindy_grid_search", "granger_causality_matrix"]
+__all__ = [
+    "granger_causality_matrix",
+    "optimize_umap_clustering",
+    "compute_dynamic_features",
+    "perform_kinematic_clustering",
+    "compute_all_metrics",
+    "compute_emd",
+    "compute_smoothness",
+    "compute_local_continuity",
+    "sindy_grid_search",
+    "run_cluster_sindy_analysis",
+    "evaluate_forward_stability",
+]
