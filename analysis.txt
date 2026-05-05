@@ -1,0 +1,63 @@
+# PHASE 1: 差分分析結果
+
+## 旧バージョン（v11）が生成していた出力
+
+### テキスト・データファイル:
+1. evaluation_summary.txt - EMD, Smoothness, scTRAM等のメトリクス
+2. kinematic_umap_ablation_summary.csv - キネマティックUMAPのアブレーション結果
+3. summary.txt - 総合サマリー、ターゲット遺伝子ランク、トップ20遺伝子
+4. top20_gene_ranks.txt - 軌道分散による上位20遺伝子とターゲット遺伝子ランク
+5. sindy_cluster_*_equations.txt (クラスタ別, 0-7の個別ファイル)
+6. sindy_equations.txt - SINDy方程式統合版
+7. config.yaml, git_info.json, metrics.json, run_id.txt
+
+### プロット画像:
+1. kinematic_umap_clusters.png (main UMAP)
+2. kinematic_umap_pos.png (position only)
+3. kinematic_umap_pos_vel.png (position + velocity)
+4. cluster_*_ranked_genes_table.png - 遺伝子ランクテーブル
+5. cluster_*_representative_trajectories.png - 代表軌道
+6. cluster_*_summary_panel.png - クラスタ概要パネル
+7. cluster_*_top_trajectories.png - トップ軌道
+
+## 現在の版（v12）が生成している出力
+
+### テキスト・データファイル:
+- sindy_equations.txt のみ（SINDy統合版）
+- metrics.json, config.yaml, git_info.json（unified_pipeline_runner経由）
+
+### プロット画像:
+- kinematic_umap_clusters.png
+- cluster_*_summary_panel.png（plot_cluster_summary_panelから）
+- marker_*.png（save_marker_plotsから）
+- similarity_heatmap.png（plot_similarity_heatmapから）
+- marker_summary_*.png（plot_marker_summaryから）
+- uncertainty_bands_*.png（plot_uncertainty_bandsから）
+
+## 不足している出力
+
+### テキスト・データファイル (☒ MISSING):
+1. ☒ evaluation_summary.txt
+2. ☒ kinematic_umap_ablation_summary.csv
+3. ☒ summary.txt
+4. ☒ top20_gene_ranks.txt
+5. ☒ sindy_cluster_*_equations.txt（個別ファイル）
+
+### プロット画像 (☒ MISSING):
+1. ☒ kinematic_umap_pos.png (位置特性のみ)
+2. ☒ kinematic_umap_pos_vel.png (位置+速度)
+3. ☒ kinematic_umap_full.png (フル動力学特性)
+4. ☒ cluster_*_ranked_genes_table.png
+5. ☒ cluster_*_representative_trajectories.png
+6. ☒ cluster_*_top_trajectories.png
+
+## 分析結論
+
+リファクタリング過程で、以下の出力が削除された：
+1. 評価メトリクスのテキスト出力（3ファイル）
+2. 遺伝子ランク情報（2ファイル）
+3. クラスタ別SINDy方程式の個別出力
+4. キネマティック特性に基づく複数UMAPビュー
+5. クラスタ別の詳細プロット（3種類）
+
+これらは機能としては削除されたのではなく、出力が省略されたもので、再統合が必要です。

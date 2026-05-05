@@ -1,11 +1,8 @@
 name: exp_007_degree1_smoothed_thresh_0_05
-notes: "SINDy: SmoothedFiniteDifference + degree=1 + threshold=0.05. Candidate for simpler, more stable equations after threshold sweep."
 seed: 42
-
 data:
     gtex_all_h5ad: "./data/gtex.h5ad"
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
-
 sindy:
     threshold: 0.05
     degree: 1
@@ -13,28 +10,9 @@ sindy:
     optimizer: "STLSQ"
     alpha: 0.05
     feature_standardize: true
-    smoothing:
-        window_length: null
-        polyorder: null
-
 node:
-    use_covariance_loss: false
-    cov_loss_weight: 0.0
-
-ot:
-    sinkhorn_eps: 0.1
-    unbalanced: false
-
+    model_type: "node"
 training:
-    autoencoder_pretrain_epochs: 30
-    autoencoder_finetune_epochs: 30
-    node_training_steps: 150
-    mc_dropout_samples: 30
-    t_continuous_steps: 100
-    forward_check_steps: 100
-
-outputs:
-    save_equations: true
-    save_plots: true
-    save_metrics: true
-    keep_code_snapshot: true
+    ae_pretrain_epochs: 30
+    ae_finetune_epochs: 30
+    node_train_epochs: 150

@@ -1,5 +1,5 @@
 name: exp_001_baseline
-notes: "Real-data-only baseline: GTEx H5AD inputs required, no demo/mock path. Re-run from scratch with real data; previous discussion/results were demo-data only."
+notes: "Real-data-only baseline: GTEx H5AD inputs, standard FiniteDifference SINDy, standard NODE."
 seed: 42
 
 data:
@@ -15,6 +15,7 @@ sindy:
     feature_standardize: true
 
 node:
+    model_type: "node"
     use_covariance_loss: false
     cov_loss_weight: 0.0
     use_mmd_loss: false
@@ -22,4 +23,3 @@ node:
     use_swd_loss: false
     swd_loss_weight: 0.0
     swd_num_projections: 16
-    model_type:

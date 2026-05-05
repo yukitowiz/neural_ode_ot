@@ -147,60 +147,6 @@ MPV17,0.056,0.68,0.0010,0.271
 ...
 ```
 
-For a short overview of the `model_hybrid` outputs, also see `experiments/notes/hybrid_diagnostics_summary.md`.
-
-
-## Hybrid Embedding Diagnostics for Neural ODE Comparison
-
-Before interpreting the GAM baseline against Neural ODE / SINDy models, it is useful to confirm that the neural hybrid encoder-decoder stage learns a biologically meaningful latent space. The current pipeline reports a set of **hybrid embedding diagnostics** for the `model_hybrid` stage in the ODE runner, and these diagnostics should be read alongside the GAM baseline.
-
-### What to look for in the hybrid diagnostics
-
-1. **Latent age gradient**
-   - PCA and UMAP projections should show smooth age organization.
-   - Strong gradients indicate that the learned representation is time-aware.
-
-2. **Age regression on latent**
-   - `latent_age_r2`, `latent_age_rmse`, `latent_age_mae`, and `latent_age_spearman`
-   - Good values mean that age is recoverable from the latent space.
-
-3. **Reconstruction / covariance preservation**
-   - `recon_rmse_train`, `recon_mae_train`
-   - `covariance_mse_train`
-   - These quantify whether expression structure and gene-gene relationships are preserved.
-
-4. **Phase 1 vs Phase 2 comparison**
-   - The pipeline now reports Phase 1 and Phase 2 embeddings separately.
-   - `phase1_phase2_latent_cka` / `phase1_phase2_latent_svcca` indicate whether refinement is stable rather than destructive.
-   - Phase-specific reconstruction errors show whether fine-tuning improves or harms the learned manifold.
-
-5. **Cluster coherence / marker recovery / stability**
-   - `latent_cluster_silhouette`
-   - `latent_cluster_explained_variance`
-   - `hybrid_marker_recovery.csv`
-   - `hybrid_cluster_seed_stability.csv`
-   - These are useful sanity checks before trusting downstream candidate ranking.
-
-6. **Trustworthiness / neighborhood preservation**
-   - `trustworthiness_train` and `trustworthiness_all`
-   - These indicate whether local geometry is preserved in latent space.
-
-### Recommended reading order for hybrid outputs
-
-1. `hybrid_embedding_diagnostics.csv`
-2. `hybrid_embedding_diagnostics.png`
-3. `hybrid_embedding_phase_comparison.png`
-4. `hybrid_latent_cluster_umap.png`
-5. `hybrid_marker_recovery.csv`
-6. `hybrid_cluster_seed_stability.csv`
-
-### How this helps interpretation
-
-- If the hybrid latent space shows a clean age gradient and good age regression, the ODE pipeline has a strong developmental basis.
-- If Phase 1 to Phase 2 similarity remains high while reconstruction improves, fine-tuning is likely refining rather than overwriting the representation.
-- If cluster coherence and marker recovery are good, downstream candidate extraction is more credible.
-- If trustworthiness is poor or CKA/SVCCA collapses, the latent structure may be too unstable for strong biological claims.
-
 ## Comparison with Neural ODE Approaches
 
 | Aspect | GAM (exp_000) | Neural ODE + SINDy (exp_027/028) |

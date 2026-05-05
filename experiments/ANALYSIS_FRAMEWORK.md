@@ -8,79 +8,7 @@ This framework provides a systematic, reproducible approach to analyzing neural 
 2. **Phase 2: Novel Discovery** - Systematically identify and prioritize new candidate markers
 3. **Phase 3: Mechanistic Understanding** - Generate hypotheses about biological mechanisms
 
-In addition to downstream biological analyses, the current pipeline now includes **hybrid embedding diagnostics** for the `model_hybrid` stage (all-tissue pretraining and brain fine-tuning). These diagnostics are intended to answer:
-
-- Does the latent space encode age in a smooth way?
-- Does fine-tuning improve reconstruction and covariance preservation?
-- Does the representation remain stable across training phases?
-- Does the latent space preserve local neighborhoods and cluster structure?
-
 All analyses are designed to be reproducible when applied to new datasets or configurations.
-
----
-
-## Hybrid Embedding Diagnostics
-
-### 0.1 Objective
-Quantify whether the hybrid autoencoder representation learned before OT / NODE / SINDy is biologically and geometrically useful.
-
-### 0.2 Core Questions and Interpretation
-
-#### A. Latent UMAP / PCA age gradient
-**Metric family**: latent PCA variance, latent UMAP age correlation, qualitative gradient plots  
-**Interpretation**:
-- A smooth age gradient in PCA or UMAP suggests the representation captures developmental progression.
-- Mixed or noisy gradients suggest the latent space is not organizing samples by age.
-
-#### B. Age regression on latent
-**Metric family**: `latent_age_r2`, `latent_age_rmse`, `latent_age_mae`, `latent_age_spearman`  
-**Interpretation**:
-- High `R2` and Spearman correlation indicate the latent representation contains recoverable age signal.
-- This is a key check that the model has learned a time-aware embedding.
-
-#### C. Reconstruction / covariance preservation
-**Metric family**: reconstruction RMSE / MAE, covariance MSE  
-**Interpretation**:
-- Lower reconstruction error means the hybrid encoder-decoder preserves expression structure.
-- Lower covariance MSE means inter-gene relationships are preserved, not just pointwise values.
-
-#### D. Phase 1 vs Phase 2 comparison
-**Metric family**: phase-specific reconstruction error, latent L2 shift, CKA, SVCCA, trustworthiness  
-**Interpretation**:
-- Phase 1 vs Phase 2 differences should be measurable, but not destructive.
-- High CKA / SVCCA imply the coarse representation is retained while specialization improves.
-- Changes in reconstruction and trustworthiness quantify how fine-tuning reshapes the latent space.
-
-#### E. Cluster coherence / marker recovery / stability
-**Metric family**: silhouette, explained variance, within-cluster distance, marker recovery, seed stability  
-**Interpretation**:
-- Better cluster coherence suggests the latent space has meaningful structure.
-- Marker recovery shows whether known markers appear among representative genes.
-- Stability across seeds indicates the structure is not accidental.
-
-#### F. Trustworthiness / neighborhood preservation
-**Metric family**: trustworthiness on train and all-tissue latent spaces  
-**Interpretation**:
-- High trustworthiness indicates that local neighborhoods are preserved from original expression space to latent space.
-
-### 0.3 Recommended Outputs
-The hybrid diagnostics stage should produce:
-- `hybrid_embedding_diagnostics.csv`
-- `hybrid_embedding_diagnostics.png`
-- `hybrid_embedding_phase_comparison.png`
-- `hybrid_latent_cluster_umap.png`
-- `hybrid_cluster_representatives.csv`
-- `hybrid_marker_recovery.csv`
-- `hybrid_cluster_seed_stability.csv`
-
-### 0.4 Recommended Reading Strategy
-When interpreting a run, read the outputs in this order:
-1. `hybrid_embedding_diagnostics.csv`
-2. `hybrid_embedding_diagnostics.png`
-3. `hybrid_embedding_phase_comparison.png`
-4. `hybrid_latent_cluster_umap.png`
-5. `hybrid_marker_recovery.csv`
-6. `hybrid_cluster_seed_stability.csv`
 
 ---
 
@@ -170,19 +98,6 @@ GFAP   | Glia        | ↑ with age              | ↑ with age       | ✓     
   - Check that continuity is NOT achieved at expense of known marker ranking
 - **Threshold**: If scTRAM drops below baseline while maintaining marker ranking, model is improving
 
-#### F. **Hybrid embedding diagnostics**
-**Metric family**: latent age predictability, reconstruction error, covariance preservation, CKA / SVCCA, trustworthiness, cluster structure  
-**Interpretation**:
-- These diagnostics are specific to the pre-ODE hybrid encoder-decoder stage.
-- Phase 1 and Phase 2 should be compared explicitly.
-- A useful run should improve age predictability and reconstruction while keeping latent structure stable enough for downstream dynamics learning.
-
-#### G. **Practical checkpoint interpretation**
-For `model_hybrid`, treat Phase 1 as a global initialization and Phase 2 as a brain-specific refinement:
-- If Phase 2 improves age regression and reconstruction, the latent space is learning the relevant brain manifold.
-- If Phase 2 collapses trustworthiness or CKA/SVCCA becomes extremely low, the refinement may be too destructive.
-- If cluster coherence and marker recovery improve after fine-tuning, downstream clustering is likely to be more interpretable.
-
 #### F. **Cross-Cluster Coordinate Comparison**
 **Metric**: Consistency of marker positions across different cluster definitions
 - **Analysis**: If same gene appears in multiple clusters, do its trajectory coordinates align?
@@ -201,16 +116,6 @@ The model should demonstrate:
 ## Phase 2: Novel Marker Discovery
 
 ### 2.1 Candidate Prioritization Pipeline
-
-#### Step 0: Use hybrid diagnostics as a gate
-Before prioritizing novel candidates, confirm that the hybrid representation is usable:
-- `latent_age_r2` should be nontrivial
-- reconstruction error should be acceptable relative to baseline
-- trustworthiness should not be near-random
-- Phase 1 / Phase 2 similarity should remain measurable
-- cluster structure should not be degenerate
-
-If these conditions fail, novel candidate ranking is likely unstable and should be interpreted cautiously.
 
 #### Step 1: Extraction
 - Extract Top 20 genes from `top20_gene_ranks.txt` for each experiment
@@ -291,9 +196,6 @@ Rank | Gene        | Category      | Percentile | Consistency | PPI_connects | G
 
 ### 3.1 Systematic Search Strategy
 
-#### Step 0: Read hybrid diagnostics first
-When reviewing a run, start from the hybrid embedding diagnostics to understand whether the learned latent space is biologically meaningful. If the latent age gradient, reconstruction, and phase similarity are weak, literature-based claims about novelty should be down-weighted.
-
 #### A. Known Markers Validation
 For each established marker, search:
 1. PubMed: "(gene name) AND (neuroplasticity OR neurodevelopment OR lifespan)"
@@ -356,14 +258,6 @@ For each major cluster, propose unified biological mechanism:
 ```
 Composition: BDNF, EGR1, RBFOX3 (references) + AC007322.3, RP11-700H6.4, MIR3681HG, ...
 Proposed Mechanism:
-```
-
-### 4.2 Mechanistic interpretation with hybrid diagnostics
-The hybrid diagnostics should be used as an upstream sanity check for mechanistic interpretation:
-- stable latent age gradient supports a continuous developmental mechanism
-- strong Phase 1 / Phase 2 similarity supports refinement rather than wholesale relearning
-- cluster coherence and marker recovery support the plausibility of cluster-based mechanistic hypotheses
-- poor trustworthiness or weak CKA/SVCCA should weaken claims about mechanistic interpretability
   1. Activity-dependent transcription (EGR1 → immediate early response)
   2. Growth factor signaling (BDNF → NTRK2 pathway)
   3. Post-transcriptional regulation (RBFOX3 → splicing of synaptic proteins)

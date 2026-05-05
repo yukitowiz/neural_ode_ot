@@ -1,46 +1,20 @@
 name: exp_028_trapping_sindy_degree2
-notes: "Trapping SINDy with degree=2 and threshold=0.05 to test stronger stability constraints against the forward-stable baseline."
 seed: 42
-
 data:
     gtex_all_h5ad: "./data/gtex.h5ad"
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
-
 sindy:
     threshold: 0.05
-    degree: 2
+    degree: 1
     differentiation: "FiniteDifference"
-    optimizer: "STLSQ"
-    alpha: 0.05
-    feature_standardize: true
-    trapping_enabled: true
-    trapping_weight: 0.1
-    trapping_margin: 0.0
-
 node:
+    model_type: "node"
     use_covariance_loss: false
-    cov_loss_weight: 0.0
     use_mmd_loss: false
-    mmd_loss_weight: 0.0
     use_swd_loss: false
-    swd_loss_weight: 0.0
-    swd_num_projections: 16
-
+    trapping_enabled: true
 ot:
-    sinkhorn_eps: 0.05
     unbalanced: false
-
 training:
-    autoencoder_pretrain_epochs: 30
-    autoencoder_finetune_epochs: 30
-    node_training_steps: 150
-    mc_dropout_samples: 30
-    t_continuous_steps: 100
-    forward_check_steps: 100
-    forward_blowup_threshold: 1000.0
-
-outputs:
-    save_equations: true
-    save_plots: true
-    save_metrics: true
-    keep_code_snapshot: true
+    ae_pretrain_epochs: 30
+    node_train_epochs: 150

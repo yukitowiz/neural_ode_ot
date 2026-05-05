@@ -1,32 +1,23 @@
 name: phase3_advanced_visualization
-notes: "Phase 3: Advanced visualization with UMAP optimization, stratified UMAP, and VAE"
-timestamp: null
-
+notes: "Phase 3: Advanced visualization with UMAP optimization and stratified UMAP."
+seed: 42
+data:
+    gtex_all_h5ad: "./data/gtex.h5ad"
+    gtex_brain_h5ad: "./data/gtex_brain.h5ad"
+node:
+    model_type: "node"
 phase3:
-    # UMAP Parameter Optimization
     umap_optimization_enabled: true
     umap_param_grid:
-        n_neighbors: [5, 10, 15, 20, 30]
-        min_dist: [0.01, 0.05, 0.1, 0.2, 0.3]
-        metric: ["euclidean", "cosine"]
-    n_trials: 32
-
-    # Stratified UMAP by Gene Variance
+        n_neighbors: [5, 10, 15, 20]
+        min_dist: [0.01, 0.05, 0.1, 0.3]
+        metric: ["euclidean"]
     stratified_umap_enabled: true
     variance_stratification:
-        percentiles: [33.3, 66.6]  # Divide into 3 groups
-
-    # VAE (Variational Autoencoder)
-    vae_enabled: false
-    vae_config:
-        latent_dim: 32
-        hidden_dim: 128
-        epochs: 50
-        kl_weight: 0.1
-        learning_rate: 0.001
-
+        percentiles: [33.3, 66.6]
+training:
+    ae_pretrain_epochs: 30
+    node_train_epochs: 150
 outputs:
     save_plots: true
-    save_optimization_results: true
-    save_vae_model: true
     dpi: 300
