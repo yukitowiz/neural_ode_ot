@@ -18,6 +18,8 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
 
 def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, adata_train, cfg):
     """Performs cluster-wise SINDy analysis with stability checks."""
+    from tqdm.auto import tqdm
+    
     poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
     optimizer = ps.STLSQ(threshold=cfg.threshold, alpha=cfg.alpha)
 
@@ -29,7 +31,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
         diff_method = ps.FiniteDifference()
 
     results = {}
-    for c, top in cluster_representative_genes.items():
+    for c, top in tqdm(cluster_representative_genes.items(), desc="Running SINDy per Cluster"):
         feat_names = [adata_train.var_names[i] for i in top]
         module_traj = x_traj[top].T
 
@@ -65,6 +67,8 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
 
 
 def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
+    from tqdm.auto import tqdm
+    
     best = None
     best_score = -np.inf
     diagnostics = []
@@ -72,7 +76,7 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
     # Default time array if not provided
     t = np.arange(x.shape[0])
 
-    for th in thresholds:
+    for th in tqdm(thresholds, desc="SINDy Grid Search"):
         model = ps.SINDy(optimizer=ps.STLSQ(threshold=th))
         model.fit(x, t=t)
         score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")

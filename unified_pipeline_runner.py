@@ -17,12 +17,14 @@ def main():
     else:
         cfg = Config()
 
-    # Setup output directory
+    # Setup output directory (use modules naming convention: exp_NAME_YYYYMMDD_HHMMSS_PID)
     if args.out_dir:
         cfg.output_dir = args.out_dir
     else:
-        # Match legacy naming convention
-        cfg.output_dir = f"./results_{args.version}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        config_name = os.path.basename(args.config).replace('.yaml', '').replace('.json', '') if args.config else 'exp'
+        import os as os_module
+        pid = os_module.getpid()
+        cfg.output_dir = f"./{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{pid}"
 
     # Run the unified pipeline
     pipeline = NeuralODEPipeline(cfg)

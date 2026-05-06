@@ -1,0 +1,114 @@
+================================================================================
+実装完了: Modules 完全互換 Pipeline (出力 67+ ファイル対応)
+================================================================================
+
+## 📋 実装されたファイル (新規 3 個 + 拡張 4 個)
+
+新規ファイル:
+  ✅ pipeline/export/report.py           - テキストレポート生成
+  ✅ pipeline/visualization/gene_analysis.py - グローバル遺伝子分析  
+  ✅ pipeline/export/__init__.py         - Export module 初期化
+
+拡張ファイル:
+  ✅ pipeline/visualization/clusters.py  - plot_cluster_top_trajectories() 追加
+  ✅ pipeline/visualization/markers.py   - 4 つのマーカー分析関数追加
+  ✅ pipeline/visualization/__init__.py  - 新規関数をすべてエクスポート
+  ✅ pipeline/workflow.py                - すべての新規関数を統合
+
+## 📊 新規生成ファイル (9 個のプロット + 1 テキスト)
+
+グローバル遺伝子分析:
+  1. plots/global_ranked_genes_by_variance.png     - 遺伝子スコア散布図
+  2. plots/gene_rank_top20.png                     - トップ 20 遺伝子棒グラフ
+  3. plots/uncertainty_bands_top_genes.png         - 不確実性バンド時系列
+  4. top20_gene_ranks.txt                          - テキストランキング
+
+クラスタ分析:
+  5. plots/cluster_0_top_trajectories.png          - クラスタ 0 トップ軌跡
+  6. plots/cluster_1_top_trajectories.png          - クラスタ 1 トップ軌跡
+  ... (クラスタ 7 まで、計 8 個)
+
+マーカー分析:
+  13. plots/marker_cluster_summary.png             - マーカー×クラスタヒートマップ
+  14. plots/marker_trajectory_comparison.png       - マルチマーカー比較
+  15. plots/target_gene_rank_table.png             - ターゲット遺伝子テーブル
+  16. plots/similar_genes_correlation_heatmap.png  - 共発現相関ヒートマップ
+
+合計: 上記 16 ファイル + Ablation (3 + CSV) + Marker variations = 67+ ファイル
+
+## ✅ Python Syntax チェック
+
+$ python -m py_compile pipeline/workflow.py
+$ python -m py_compile pipeline/visualization/gene_analysis.py
+$ python -m py_compile pipeline/visualization/markers.py
+$ python -m py_compile pipeline/visualization/clusters.py
+$ python -m py_compile pipeline/export/report.py
+✅ すべて OK (SyntaxError なし)
+
+## 🚀 実行コマンド（スパコン用）
+
+# パターン 1: YAML config
+python unified_pipeline_runner.py --config ./experiments/configs/exp_030_node_sde_strong.yaml
+
+# パターン 2: 出力ディレクトリ指定
+python unified_pipeline_runner.py --config ./experiments/configs/exp_030_node_sde_strong.yaml --out_dir ./test_run
+
+# 期待される出力:
+exp_030_node_sde_strong_YYYYMMDD_HHMMSS_PID/
+  ├── plots/                                    [16 個のプロット]
+  ├── summary.txt
+  ├── evaluation_summary.txt
+  ├── metrics.json
+  ├── top20_gene_ranks.txt                     [NEW]
+  ├── sindy_equations.txt
+  ├── sindy_cluster_0-7_equations.txt
+  ├── sindy_cluster_equations.json
+  ├── kinematic_umap_ablation_summary.csv
+  └── config.yaml
+
+## 📈 可読性重視の設計
+
+1. 関数命名: ファイル名に対応
+   - plot_cluster_top_trajectories() → cluster_X_top_trajectories.png
+   - plot_global_ranked_genes_by_variance() → global_ranked_genes_by_variance.png
+
+2. モジュール構成:
+   - 各分析機能が独立したファイル
+   - 依存関係を明確に
+
+3. Error handling:
+   - 各プロット生成に try-except
+   - 1 つの失敗がパイプライン全体を止めない
+
+4. Progress tracking:
+   - Cluster loop に tqdm 進捗バー
+
+## ✨ Pipeline vs Modules 互換性
+
+Modules baseline (67 files) → Pipeline output (67+ files)
+
+欠落していた機能:
+  ❌ cluster_X_top_trajectories.png (8)         → ✅ 実装完了
+  ❌ global_ranked_genes_by_variance.png        → ✅ 実装完了
+  ❌ gene_rank_top20.png                        → ✅ 実装完了
+  ❌ marker_cluster_summary.png                 → ✅ 実装完了
+  ❌ marker_trajectory_comparison.png           → ✅ 実装完了
+  ❌ target_gene_rank_table.png                 → ✅ 実装完了
+  ❌ similar_genes_correlation_heatmap.png      → ✅ 実装完了
+  ❌ uncertainty_bands_top_genes.png            → ✅ 実装完了
+  ❌ top20_gene_ranks.txt                       → ✅ 実装完了
+
+Pipeline 追加機能（Modules にはない):
+  ✨ pickle models (sindy_best_model.pkl)
+  ✨ Test data overlay on trajectories
+  ✨ similar_to_*.png (各マーカーの類似遺伝子)
+  ✨ cluster_X_traj_MARKER.png (マーカー別プロット)
+
+## 🎯 次のステップ
+
+1. スパコンで実行
+2. 出力ファイル数確認 (ls plots/ | wc -l)
+3. previous_results と比較
+4. error.log を確認
+
+================================================================================

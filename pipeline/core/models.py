@@ -113,6 +113,8 @@ class DiffusionNet(nn.Module):
 
 
 def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None):
+    from tqdm.auto import tqdm
+    
     input_dim = x_train.shape[1]
     if cfg.model_type == "transformer": model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
     elif cfg.model_type == "time_aware": model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
@@ -132,7 +134,7 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
         opt_pre = optim.Adam(model.parameters(), lr=cfg.lr)
         xa, ta = prepare_x(x_all.to(device)), prepare_t(t_all.to(device))
         model.train()
-        for _ in range(cfg.ae_pretrain_epochs):
+        for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
             opt_pre.zero_grad()
             z = model.encode(xa, ta)
             recon = model.decode(z)
@@ -143,7 +145,8 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
     opt_ft = optim.Adam(model.parameters(), lr=cfg.lr if cfg.ae_pretrain_epochs == 0 else cfg.lr / 10.0)
     xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
     model.train()
-    for _ in range(cfg.epochs if cfg.epochs > 0 else cfg.ae_finetune_epochs):
+    n_epochs = cfg.epochs if cfg.epochs > 0 else cfg.ae_finetune_epochs
+    for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
         opt_ft.zero_grad()
         z = model.encode(xt, tt)
         recon = model.decode(z)
@@ -169,6 +172,8 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
 
 
 def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu"):
+    from tqdm.auto import tqdm
+    
     node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
     params = list(node_vf.parameters())
     
@@ -180,7 +185,7 @@ def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cf
     opt = optim.Adam(params, lr=cfg.lr)
     node_vf.train()
 
-    for _ in range(cfg.epochs):
+    for _ in tqdm(range(cfg.epochs), desc=f"Training {cfg.model_type.upper()}"):
         opt.zero_grad()
         # Note: torchdiffeq only supports ODE. For SDE, we would need torchsde.
         # Here we follow the logic in modules/pipeline_logic.py which uses odeint even for SDE type 

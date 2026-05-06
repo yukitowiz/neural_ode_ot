@@ -231,3 +231,186 @@ def save_marker_plots(
                 _save(fig, os.path.join(out_dir, f"cluster_{c_label}_traj_{marker}.png"))
             except Exception:
                 pass
+
+
+def plot_marker_cluster_summary(
+    available_markers: list[str],
+    adata_train,
+    cluster_labels: np.ndarray | None,
+    gene_trajectories_norm: np.ndarray,
+    out_dir: str,
+) -> None:
+    """
+    Heatmap: marker genes × clusters, showing mean normalized expression.
+    
+    Parameters
+    ----------
+    cluster_labels : [genes] - cluster assignment for each gene
+    gene_trajectories_norm : [genes, T] - normalized trajectories
+    """
+    if cluster_labels is None or not available_markers:
+        return
+    
+    marker_indices = []
+    for marker in available_markers:
+        if marker in adata_train.var_names:
+            marker_indices.append(adata_train.var_names.get_loc(marker))
+    
+    if not marker_indices:
+        return
+    
+    n_clusters = int(np.max(cluster_labels)) + 1
+    cluster_means = np.zeros((len(marker_indices), n_clusters))
+    
+    for mi, gene_idx in enumerate(marker_indices):
+        c_label = int(cluster_labels[gene_idx])
+        cluster_genes = np.where(cluster_labels == c_label)[0]
+        cluster_means[mi, c_label] = gene_trajectories_norm[cluster_genes].mean()
+    
+    fig, ax = plt.subplots(figsize=(10, max(4, len(marker_indices) * 0.3)))
+    im = ax.imshow(cluster_means, cmap='RdBu_r', aspect='auto', vmin=-2, vmax=2)
+    ax.set_xlabel('Cluster', fontsize=11)
+    ax.set_ylabel('Marker Gene', fontsize=11)
+    ax.set_xticks(range(n_clusters))
+    ax.set_yticks(range(len(marker_indices)))
+    ax.set_yticklabels(available_markers, fontsize=9)
+    ax.set_title('Marker Genes: Cluster-wise Mean Expression', fontweight='bold', fontsize=12)
+    
+    plt.colorbar(im, ax=ax, label='Mean Normalized Expression')
+    plt.tight_layout()
+    save_plot(fig, os.path.join(out_dir, "marker_cluster_summary.png"))
+
+
+def plot_marker_trajectory_comparison(
+    available_markers: list[str],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    std_pred_x: np.ndarray,
+    t_plot: np.ndarray,
+    out_dir: str,
+) -> None:
+    """
+    Multi-marker comparison: all markers on one plot for direct comparison.
+    """
+    if not available_markers:
+        return
+    
+    marker_indices = []
+    for marker in available_markers:
+        if marker in adata_train.var_names:
+            marker_indices.append(adata_train.var_names.get_loc(marker))
+    
+    if not marker_indices:
+        return
+    
+    # Normalize each marker independently for fair comparison
+    fig, ax = plt.subplots(figsize=(14, 7))
+    colors = plt.cm.tab10(np.linspace(0, 1, len(marker_indices)))
+    
+    for idx, (gene_idx, color) in enumerate(zip(marker_indices, colors)):
+        marker = available_markers[idx]
+        mean_traj = mean_pred_x[:, gene_idx]
+        std_traj = std_pred_x[:, gene_idx]
+        
+        # Normalize
+        m, s = mean_traj.mean(), mean_traj.std() + 1e-8
+        mean_norm = (mean_traj - m) / s
+        std_norm = std_traj / s
+        
+        ax.plot(t_plot, mean_norm, color=color, linewidth=2.5, label=marker, zorder=10-idx)
+        ax.fill_between(t_plot, mean_norm - std_norm, mean_norm + std_norm,
+                        color=color, alpha=0.2, zorder=1)
+    
+    ax.set_xlabel('Timepoint', fontsize=11)
+    ax.set_ylabel('Z-scored Expression', fontsize=11)
+    ax.set_title('Multi-Marker Trajectory Comparison', fontweight='bold', fontsize=12)
+    ax.legend(loc='best', fontsize=10)
+    ax.grid(True, alpha=0.3)
+    
+    save_plot(fig, os.path.join(out_dir, "marker_trajectory_comparison.png"))
+
+
+def plot_target_gene_rank_table(
+    available_markers: list[str],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    out_dir: str,
+) -> None:
+    """
+    Table: rank marker genes by trajectory variance.
+    """
+    if not available_markers:
+        return
+    
+    marker_indices = []
+    marker_names = []
+    for marker in available_markers:
+        if marker in adata_train.var_names:
+            idx = adata_train.var_names.get_loc(marker)
+            marker_indices.append(idx)
+            marker_names.append(marker)
+    
+    if not marker_indices:
+        return
+    
+    # Compute variance
+    variances = np.var(mean_pred_x, axis=0)[marker_indices]
+    sort_idx = np.argsort(variances)[::-1]
+    
+    fig, ax = plt.subplots(figsize=(10, max(4, len(marker_names) * 0.4)))
+    ax.axis("off")
+    
+    cell_text = []
+    for rank, idx in enumerate(sort_idx, start=1):
+        cell_text.append([str(rank), marker_names[idx], f"{variances[idx]:.6f}"])
+    
+    table = ax.table(
+        cellText=cell_text,
+        colLabels=["Rank", "Gene", "Trajectory Variance"],
+        loc="center",
+        cellLoc='center'
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(10)
+    table.scale(1, 2)
+    
+    ax.set_title("Target Gene Rankings by Trajectory Variance",
+                pad=20, fontweight='bold', fontsize=12)
+    
+    save_plot(fig, os.path.join(out_dir, "target_gene_rank_table.png"))
+
+
+def plot_similar_genes_correlation_heatmap(
+    adata_train,
+    mean_pred_x: np.ndarray,
+    out_dir: str,
+    top_n_genes: int = 30,
+) -> None:
+    """
+    Correlation heatmap for top N genes by variance (co-expression patterns).
+    """
+    # Select top genes
+    gene_scores = np.var(mean_pred_x, axis=0)
+    top_indices = np.argsort(gene_scores)[::-1][:top_n_genes]
+    
+    # Compute Pearson correlation matrix
+    from scipy.stats import pearsonr
+    
+    selected_trajs = mean_pred_x[:, top_indices]  # [T, top_n]
+    corr_matrix = np.corrcoef(selected_trajs.T)   # [top_n, top_n]
+    
+    fig, ax = plt.subplots(figsize=(12, 10))
+    im = ax.imshow(corr_matrix, cmap='coolwarm', aspect='auto', vmin=-1, vmax=1)
+    
+    gene_labels = [adata_train.var_names[i] for i in top_indices]
+    ax.set_xticks(range(top_n_genes))
+    ax.set_yticks(range(top_n_genes))
+    ax.set_xticklabels(gene_labels, rotation=45, ha='right', fontsize=8)
+    ax.set_yticklabels(gene_labels, fontsize=8)
+    
+    ax.set_title(f'Co-Expression Heatmap (Top {top_n_genes} Genes)',
+                fontweight='bold', fontsize=12)
+    plt.colorbar(im, ax=ax, label='Pearson Correlation')
+    plt.tight_layout()
+    
+    save_plot(fig, os.path.join(out_dir, "similar_genes_correlation_heatmap.png"))

@@ -1,0 +1,442 @@
+================================================================================
+DETAILED COMPARISON MATRIX: MODULES vs PIPELINE FRAMEWORKS
+================================================================================
+
+1. COMPLETE FILE LISTING - MODULES OUTPUT (from baseline exp_001)
+================================================================================
+
+MODULES produces 67 total files:
+
+PNG Visualizations (49 files):
+  Root level (3):
+    - kinematic_umap_full.png
+    - kinematic_umap_pos.png
+    - kinematic_umap_pos_vel.png
+
+  plots/ subdirectory (46):
+    Cluster outputs (8 clusters × 4 plots each = 32):
+      - cluster_N_summary_panel.png (2x2 panel: genes table, trajectories, uncertainty, markers)
+      - cluster_N_ranked_genes_table.png (ranked representative genes)
+      - cluster_N_representative_trajectories.png (line plot with markers)
+      - cluster_N_top_trajectories.png (3 top genes with uncertainty bands)
+    
+    Global analysis (5):
+      - kinematic_umap_clusters.png (kinematic UMAP with cluster labels)
+      - gene_rank_top20.png (bar chart of top 20 genes)
+      - global_ranked_genes_by_variance.png (horizontal bar chart)
+      - similar_genes_correlation_heatmap.png (correlation matrix heatmap)
+      - marker_cluster_summary.png (table: marker → cluster mapping)
+    
+    Marker-specific (9):
+      - marker_trajectory_comparison.png (all known markers overlay)
+      - target_gene_rank_table.png (text table in plot)
+      - uncertainty_bands_top_genes.png (top 10 uncertain genes)
+      - trajectory_violin_BDNF.png (and other markers)
+    
+    Single marker files (root level, 6 per marker):
+      - trajectory_raw_BDNF.png
+      - trajectory_raw_dot_BDNF.png
+      - trajectory_norm_BDNF.png
+      - trajectory_norm_dot_BDNF.png
+      - traj_z_BDNF.png (alias)
+
+Text Reports (13 files):
+  - summary.txt (comprehensive summary with metrics + top genes)
+  - top20_gene_ranks.txt (formatted gene ranking)
+  - evaluation_summary.txt (EMD, smoothness, scTRAM metrics)
+  - sindy_cluster_0_equations.txt through sindy_cluster_7_equations.txt (8 clusters)
+  - sindy_equations.txt (consolidated equations)
+
+JSON/Config (2 files):
+  - metrics.json (performance metrics)
+  - git_info.json (git commit information)
+
+CSV Data (1 file):
+  - kinematic_umap_ablation_summary.csv (ablation study results)
+
+Config (1 file):
+  - config.yaml (experiment configuration)
+
+Other (1 file):
+  - run_id.txt
+  - train_timeseries_uncertainty_v12.py (training script)
+
+================================================================================
+2. PIPELINE EXPECTED OUTPUT CAPABILITY
+================================================================================
+
+PIPELINE would generate ~35-40 files:
+
+PNG Visualizations (~30 files):
+  Root level:
+    - umap_gene_clusters_tier1.png (Tier 1 general UMAP)
+    - umap_gene_clusters_tier3_stratified.png (Tier 3 stratified)
+    - pca_trajectory_with_arrows.png (PCA with phase flow)
+    - umap_trajectory_with_arrows.png (UMAP with phase flow)
+    - kinematic_umap_*.png (ablation variants)
+    - expression_heatmap.png (top 50 genes)
+    - phase_portrait.png (phase space)
+    - selected_genes_lineplot.png (selected genes)
+  
+  plots/ subdirectory:
+    Cluster outputs (N clusters × 3 plots = 3N files):
+      - cluster_N_summary_panel.png
+      - cluster_N_ranked_genes_table.png
+      - cluster_N_representative_trajectories.png
+      [NOTE: MISSING cluster_N_top_trajectories.png with uncertainty]
+    
+    Marker plots (M markers × 5 plots per marker = 5M files):
+      - trajectory_raw_{marker}.png
+      - trajectory_norm_{marker}.png
+      - traj_z_{marker}.png
+      - trajectory_raw_dot_{marker}.png
+      - trajectory_norm_dot_{marker}.png
+      [NOTE: Missing similar_to_{marker}.png correlation analysis]
+
+Text/Structured Output (~5-8 files):
+  - sindy_cluster_equations.json (structured all clusters)
+  - sindy_cluster_0_equations.txt through sindy_cluster_N_equations.txt
+  - sindy_equations.txt (consolidated)
+  - metrics.json or similar
+
+Model Persistence (1 file):
+  - sindy_best_model.pkl (serialized best SINDy model)
+
+================================================================================
+3. OUTPUT FILE COMPARISON
+================================================================================
+
+MODULES (67 total):
+  ✓ 49 PNGs (visualization rich)
+  ✓ 13 text files (detailed reporting)
+  ✓ 2 JSON files (structured metrics)
+  ✓ 1 CSV file (ablation data)
+  ✗ 0 model pickle files (not stored)
+
+PIPELINE (estimated 35-40 total):
+  ✓ ~30 PNGs (visualization adequate)
+  ✓ 3-5 text files (basic reporting)
+  ✓ 1 JSON file (structured output)
+  ✗ No CSV ablation file
+  ✓ 1 model pickle file (optional reuse)
+
+KEY DIFFERENCES:
+  - MODULES generates 16+ more PNG files (~40% more visualization)
+  - MODULES missing model persistence (advantage: no version issues)
+  - PIPELINE missing ablation study output
+  - MODULES missing cluster_N_top_trajectories.py per cluster (pipeline has)
+  - PIPELINE has better structured JSON for downstream processing
+
+================================================================================
+4. MARKER PLOTS GENERATION - DETAILED COMPARISON
+================================================================================
+
+MODULES (6 outputs per marker):
+  Signature: save_marker_plots(available_markers, adata_train, mean_pred_x, 
+                                std_pred_x, t_plot, cluster_labels, out_dir, 
+                                x_train=None, t_train=None)
+  
+  Outputs:
+    1. trajectory_raw_{marker}.png - Raw + 95% CI + train data overlay
+    2. trajectory_raw_dot_{marker}.png - Raw with scatter points
+    3. trajectory_norm_{marker}.png - Z-score normalized
+    4. trajectory_norm_dot_{marker}.png - Z-score with scatter
+    5. trajectory_violin_{marker}.png - Violin + distribution
+    6. similar_to_{marker}.png - Top 5 correlated genes (UNIQUE)
+
+PIPELINE (5-6 outputs per marker):
+  Signature: save_marker_plots(available_markers, adata_train, mean_pred_x, 
+                                std_pred_x, t_plot, cluster_labels, 
+                                x_train, t_train, x_test, t_test, out_dir,
+                                test_age_min=30.0, test_age_max=40.0)
+  
+  Outputs:
+    1. trajectory_raw_{marker}.png - Raw + train/test scatter colored
+    2. trajectory_norm_{marker}.png - Z-score normalized
+    3. traj_z_{marker}.png - Alias (dual save)
+    4. trajectory_raw_dot_{marker}.png - Raw with scatter
+    5. trajectory_norm_dot_{marker}.png - Z-score with scatter
+    6. trajectory_violin_{marker}.png - Violin + distribution
+    [MISSING: similar_to_{marker}.png correlation]
+
+KEY DIFFERENCES:
+  ✓ PIPELINE: Handles test data separately (test_age_min/max filtering)
+  ✓ PIPELINE: Color-codes train vs test in scatter plots
+  ✗ PIPELINE: Missing similar_genes correlation analysis
+  ✓ MODULES: Can compute without test data
+  ✓ MODULES: Includes similarity network analysis
+
+Parameters:
+  MODULES: Optional x_train/t_train only
+  PIPELINE: Required x_train, t_train, x_test, t_test (more comprehensive)
+
+================================================================================
+5. SINDY OUTPUTS & MODEL PERSISTENCE REQUIREMENTS
+================================================================================
+
+MODULES (No Model Persistence):
+  Files saved:
+    - sindy_cluster_0_equations.txt - per cluster
+    - sindy_cluster_1_equations.txt
+    - ...N clusters...
+    - sindy_equations.txt - consolidated
+    - JSON metrics with R2, forward stability
+  
+  Model lifecycle:
+    1. pysindy.SINDy() created
+    2. model.fit(module_traj_std, t=t_cont, feature_names)
+    3. r2 = model.score()
+    4. Equations extracted and saved as text
+    5. Model object DISCARDED (not needed after extraction)
+    6. Forward stability evaluated and reported
+  
+  Required for baseline: NO .pkl files
+    - Deterministic (reproducible with same seed)
+    - Lightweight (no binary serialization)
+    - Version-agnostic (only text equations matter)
+
+PIPELINE (Model Persistence Required):
+  Files saved:
+    - sindy_cluster_equations.json - structured all clusters
+    - sindy_cluster_N_equations.txt - per cluster text
+    - sindy_equations.txt - consolidated
+    - sindy_best_model.pkl - SERIALIZED MODEL OBJECT
+  
+  Model lifecycle:
+    1. Grid search over multiple configurations
+    2. Best model tracked during search
+    3. pickle.dump(sindy_model, file)
+    4. JSON + text equations generated
+    5. Model PRESERVED for:
+       - Re-use without refitting
+       - Further predictions
+       - Transfer to other datasets
+  
+  Critical dependency: sindy_best_model.pkl
+    ✗ RISK: Version compatibility with pysindy
+    ✗ RISK: Python pickle can break across versions
+    ✓ BENEFIT: No need to refit model
+    ✓ BENEFIT: Grid search not lost
+
+Comparison:
+  MODULES: Simpler, deterministic, version-safe
+  PIPELINE: More capable (grid search), version-risky, reusable
+
+================================================================================
+6. EXECUTION METHODS & SIGNATURES
+================================================================================
+
+MODULES FRAMEWORK - Imperative/Functional:
+  
+  How to run (from train_timeseries_uncertainty_v12.py):
+    # Step 1
+    ae_model = train_autoencoder(model, x_train, t_train, x_all, t_all, ...)
+    
+    # Step 2
+    ot_trajs, t_binned = compute_ot_trajectories(z_train, t_train, num_bins)
+    
+    # Step 3
+    node_model = train_latent_node(node_model, z0, t_tensor, target_trajs, ...)
+    
+    # Step 4
+    kmeans, labels, emb, cluster_to_target, cluster_reps, x_traj = \
+        run_kinematic_analysis(pred_x_mean, adata_train, clustering_cfg, ...)
+    
+    # Step 5
+    run_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ...)
+  
+  Variations supported:
+    ✓ Granular control over each step
+    ✓ Can skip steps or re-use intermediate results
+    ✓ Can modify configs between steps
+    ✓ Manual error handling needed
+    ✗ No built-in error recovery
+    ✗ No integrated logging
+
+PIPELINE FRAMEWORK - Object-Oriented/Declarative:
+  
+  How to run:
+    # Step 1: Config
+    cfg = Config.from_yaml("config.yaml")
+    
+    # Step 2: Pipeline
+    pipeline = NeuralODEPipeline(cfg)
+    
+    # Step 3: Run all
+    results = pipeline.run()
+  
+  Variations supported:
+    ✓ Single integrated run()
+    ✓ Built-in error handling (try/except per step)
+    ✓ Integrated logging to file
+    ✓ Automatic output directory handling
+    ✓ Structured Config object
+    ✗ Cannot skip steps or modify mid-run
+    ✗ Cannot reuse intermediate results
+    ✗ Cannot run partial pipeline
+
+CONFIG STRUCTURE:
+  MODULES: Dict-based configs
+    clustering_cfg = {"n_clusters": 8, "umap_n_neighbors": 15, ...}
+    sindy_cfg = {"degree": 2, "threshold": 0.01, ...}
+  
+  PIPELINE: Typed Config object
+    class Config:
+        data: DataConfig
+        ae: AEConfig
+        ot: OTConfig
+        node: NodeConfig
+        clustering: ClusteringConfig
+        sindy: SindyConfig
+        device: str
+        output_dir: str
+
+Execution flexibility:
+  MODULES: ✓ High (function-level control)
+  PIPELINE: ✓ Low (all-or-nothing)
+  
+  Error handling:
+  MODULES: ✗ Manual try/except needed
+  PIPELINE: ✓ Built-in for each step
+  
+  Configuration:
+  MODULES: ✗ Scattered across dicts
+  PIPELINE: ✓ Centralized Config
+  
+  Logging:
+  MODULES: ✗ Manual print statements
+  PIPELINE: ✓ Logger infrastructure
+
+================================================================================
+7. GAP ANALYSIS - MISSING IN PIPELINE
+================================================================================
+
+CRITICAL GAPS (Impact: HIGH):
+
+1. Ablation Analysis
+   - MODULES: perform_ablation_analysis() computes multi-view UMAP
+   - PIPELINE: No equivalent
+   - Output: kinematic_umap_ablation_summary.csv (MISSING in pipeline)
+   - Impact: Cannot perform parameter sensitivity analysis
+
+2. Forward Stability Analysis
+   - MODULES: evaluate_forward_stability() checks SINDy predictions
+   - PIPELINE: Not implemented
+   - Impact: Cannot assess SINDy equation quality
+
+MEDIUM GAPS (Impact: MEDIUM):
+
+3. Visualization outputs:
+   - MODULES has: plot_global_ranked_genes() - bar chart of top 30
+   - PIPELINE missing
+   - Output: global_ranked_genes_by_variance.png (NOT generated)
+   - Workaround: Can add manually
+
+4. Marker analysis:
+   - MODULES: similar_to_{marker}.png - top correlated genes
+   - PIPELINE: Not generated
+   - Impact: Cannot see gene co-expression patterns
+
+5. Cluster visualization:
+   - MODULES: 4 plots per cluster (+ top trajectories with uncertainty)
+   - PIPELINE: 3 plots per cluster (missing top_trajectories)
+   - Impact: Fewer uncertainty visualization options
+
+6. UMAP variants:
+   - MODULES: 3 views (pos, vel, pos+vel combined)
+   - PIPELINE: 2 views (tier1, tier3 stratified)
+   - Missing: kinematic_umap_pos_vel.png
+
+MINOR GAPS (Impact: LOW):
+
+7. Marker comparison plot
+   - MODULES: marker_trajectory_comparison.png - all markers overlay
+   - PIPELINE: Can generate but may be missing
+
+COMPLETENESS ESTIMATE:
+  MODULES: ~92% (missing error handling, model persistence)
+  PIPELINE: ~85% (missing ablation, some viz, forward stability)
+
+================================================================================
+8. EXECUTION METHOD COVERAGE MATRIX
+================================================================================
+
+┌─────────────────────────────────────┬──────────────┬─────────────┐
+│ Feature                             │ MODULES      │ PIPELINE    │
+├─────────────────────────────────────┼──────────────┼─────────────┤
+│ Granular step control               │ ✓ YES        │ ✗ NO        │
+│ Single integrated run()             │ ✗ NO         │ ✓ YES       │
+│ Skip optional steps                 │ ✓ YES        │ ✗ NO        │
+│ Reuse intermediate results          │ ✓ YES        │ ✗ NO        │
+│ Partial pipeline execution          │ ✓ YES        │ ✗ NO        │
+│ Built-in error handling             │ ✗ NO         │ ✓ YES       │
+│ Structured config object            │ ✗ Dict only  │ ✓ YES       │
+│ MC Dropout uncertainty              │ ✓ Manual     │ ✓ Automatic │
+│ Ablation analysis                   │ ✓ YES        │ ✗ NO        │
+│ SINDy grid search                   │ ✗ NO         │ ✓ YES       │
+│ Model serialization (pickle)        │ ✗ NO         │ ✓ YES       │
+│ JSON structured output              │ ✗ NO         │ ✓ YES       │
+│ Logging infrastructure              │ ✗ MANUAL     │ ✓ BUILT-IN  │
+│ Logging to file                     │ ✗ NO         │ ✓ YES       │
+│ Forward stability analysis          │ ✓ YES        │ ✗ NO        │
+│ Test data visualization             │ ~ PARTIAL    │ ✓ YES       │
+│ Per-marker similar genes plot       │ ✓ YES        │ ✗ NO        │
+│ Global gene ranking viz             │ ✓ YES        │ ✗ NO        │
+│ Marker comparison overlay           │ ✓ YES        │ ~ PARTIAL   │
+└─────────────────────────────────────┴──────────────┴─────────────┘
+
+================================================================================
+9. FINAL SUMMARY
+================================================================================
+
+MODULES STRENGTHS:
+  ✓ Rich visualization output (49 PNGs vs ~30)
+  ✓ Detailed ablation analysis capability
+  ✓ Comprehensive gene correlation analysis
+  ✓ Forward stability assessment of SINDy
+  ✓ Fine-grained control over execution
+  ✓ No version dependencies (text-based output)
+  ✓ Lightweight outputs (no pickle files)
+
+MODULES WEAKNESSES:
+  ✗ No built-in error handling
+  ✗ Manual logging/configuration
+  ✗ Requires orchestration code
+  ✗ No model reusability
+  ✗ No structured JSON output
+  ✗ Scattered config parameters
+
+PIPELINE STRENGTHS:
+  ✓ Single .run() integrated execution
+  ✓ Built-in error handling per step
+  ✓ Structured Config system
+  ✓ Logging to file infrastructure
+  ✓ SINDy grid search capability
+  ✓ Better test/train visualization
+  ✓ Model serialization for reuse
+
+PIPELINE WEAKNESSES:
+  ✗ Missing ablation analysis
+  ✗ Fewer visualization outputs
+  ✗ No forward stability checking
+  ✗ Cannot rerun individual steps
+  ✗ Model pickle version issues
+  ✗ Missing similar_genes analysis
+  ✗ Inflexible execution order
+
+RECOMMENDATION FOR COMPLETENESS:
+  To match MODULES output capability, PIPELINE needs:
+    1. Add plot_global_ranked_genes()
+    2. Add plot_marker_trajectory_comparison()
+    3. Add similar_genes_correlation analysis
+    4. Add plot_cluster_top_trajectories() with uncertainty
+    5. Add kinematic_umap_ablation_study()
+    6. Add evaluate_forward_stability()
+    7. Add multi-view UMAP (pos, vel, combined)
+
+ESTIMATED EFFORT: ~3-4 functions to match 95% coverage
+
+OUTPUT STATISTICS:
+  MODULES:    67 files (49 PNGs, 13 text, 2 JSON, 1 CSV, 2 other)
+  PIPELINE:   35-40 files (30 PNGs, 3-5 text, 1 JSON, 1 PKL)
+  Difference: +27 files in MODULES (61% more)

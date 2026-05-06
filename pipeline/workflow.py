@@ -13,6 +13,7 @@ from pipeline.core import load_data, train_autoencoder, train_node, build_ot_tra
 from pipeline.analysis import compute_all_metrics
 from pipeline.analysis.sindy import sindy_grid_search
 from pipeline.utils import Logger
+from pipeline.export import save_top_gene_ranks_text
 from pipeline.visualization import (
     plot_umap_gene_trajectories,
     plot_umap_gene_trajectories_tier3_stratified,
@@ -23,6 +24,14 @@ from pipeline.visualization import (
     plot_phase_portrait,
     plot_selected_genes_lineplot,
     save_marker_plots,
+    plot_marker_cluster_summary,
+    plot_marker_trajectory_comparison,
+    plot_target_gene_rank_table,
+    plot_similar_genes_correlation_heatmap,
+    plot_cluster_top_trajectories,
+    plot_global_ranked_genes_by_variance,
+    plot_gene_rank_top20_barchart,
+    plot_uncertainty_bands_top_genes,
 )
 
 
@@ -135,6 +144,13 @@ class NeuralODEPipeline:
         ranking_lines = ["Top 20 genes by trajectory variance:"]
         for i, gene in enumerate(gene_ranked_names[:20], start=1):
             ranking_lines.append(f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i-1]]:.6f}")
+        
+        # Export gene rankings to text file
+        try:
+            save_top_gene_ranks_text(adata_train, mean_pred_x, out_dir, top_n=20)
+            self.logger.info("Saved top20_gene_ranks.txt")
+        except Exception as e:
+            self.logger.warning(f"Gene ranking export failed: {e}")
 
         # ------------------------------------------------------------------
         # 8. Kinematic Analysis & Clustering
@@ -173,6 +189,7 @@ class NeuralODEPipeline:
                     plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples_viz, {}, out_dir)
                     plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, out_dir)
                     plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir)
+                    plot_cluster_top_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir, n_top=3)
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
@@ -186,9 +203,25 @@ class NeuralODEPipeline:
             sindy_cluster_results = run_cluster_sindy_analysis(
                 x_traj, cluster_representative_genes, t_continuous.numpy(), adata_train, self.cfg.sindy
             )
-            # Save detailed equations
+            # Save JSON format (for data processing)
             with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
                 json.dump(sindy_cluster_results, f, indent=2)
+            
+            # Save text format (for readability) - split by cluster
+            all_equations = []
+            for c, result in sindy_cluster_results.items():
+                txt_file = os.path.join(out_dir, f"sindy_cluster_{c}_equations.txt")
+                with open(txt_file, "w") as f:
+                    eq_str = result.get("equation", "N/A")
+                    f.write(f"Cluster {c} Equations\n")
+                    f.write("=" * 40 + "\n")
+                    f.write(eq_str + "\n")
+                all_equations.append((c, eq_str))
+            
+            # Save unified text file
+            with open(os.path.join(out_dir, "sindy_equations.txt"), "w") as f:
+                for c, eq_str in all_equations:
+                    f.write(f"Cluster {c}:\n{eq_str}\n\n")
         except Exception as e:
             self.logger.warning(f"Cluster SINDy analysis failed: {e}")
 
@@ -232,6 +265,31 @@ class NeuralODEPipeline:
             self.logger.info("Saved kinematic ablation UMAPs")
         except Exception as e:
             self.logger.warning(f"plot_kinematic_ablation_umap failed: {e}")
+        
+        # Global gene analysis plots
+        try:
+            plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, out_dir)
+            self.logger.info("Saved global_ranked_genes_by_variance.png")
+        except Exception as e:
+            self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
+        
+        try:
+            plot_gene_rank_top20_barchart(adata_train, mean_pred_x, out_dir)
+            self.logger.info("Saved gene_rank_top20.png")
+        except Exception as e:
+            self.logger.warning(f"plot_gene_rank_top20_barchart failed: {e}")
+        
+        try:
+            plot_uncertainty_bands_top_genes(adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), out_dir, top_n=5)
+            self.logger.info("Saved uncertainty_bands_top_genes.png")
+        except Exception as e:
+            self.logger.warning(f"plot_uncertainty_bands_top_genes failed: {e}")
+        
+        try:
+            plot_similar_genes_correlation_heatmap(adata_train, mean_pred_x, out_dir, top_n_genes=30)
+            self.logger.info("Saved similar_genes_correlation_heatmap.png")
+        except Exception as e:
+            self.logger.warning(f"plot_similar_genes_correlation_heatmap failed: {e}")
 
         # Expression heatmap
         try:
@@ -272,6 +330,24 @@ class NeuralODEPipeline:
                 test_age_max=self.cfg.data.test_age_max,
             )
             self.logger.info(f"Saved marker plots for: {', '.join(available_markers)}")
+            
+            # Additional marker analysis plots
+            try:
+                gene_trajectories = mean_pred_x.T  # [genes, T]
+                scaler_g = StandardScaler()
+                try:
+                    from sklearn.preprocessing import StandardScaler
+                    gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
+                except Exception:
+                    gene_trajectories_norm = gene_trajectories.copy()
+                
+                plot_marker_cluster_summary(available_markers, adata_train, cluster_labels, gene_trajectories_norm, out_dir)
+                plot_marker_trajectory_comparison(available_markers, adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), out_dir)
+                plot_target_gene_rank_table(available_markers, adata_train, mean_pred_x, out_dir)
+                self.logger.info("Saved additional marker analysis plots")
+            except Exception as e:
+                self.logger.warning(f"Additional marker analysis failed: {e}")
+                
         except Exception as e:
             self.logger.warning(f"save_marker_plots failed: {e}")
 

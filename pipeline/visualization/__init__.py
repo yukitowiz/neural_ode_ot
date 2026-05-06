@@ -7,12 +7,24 @@ from .trajectories import (
 )
 from .phase_space import plot_phase_portrait
 from .heatmaps import plot_expression_heatmap
-from .markers import save_marker_plots
+from .markers import (
+    save_marker_plots,
+    plot_marker_cluster_summary,
+    plot_marker_trajectory_comparison,
+    plot_target_gene_rank_table,
+    plot_similar_genes_correlation_heatmap,
+)
 from .ablation import plot_kinematic_ablation_umap, plot_selected_genes_lineplot
 from .clusters import (
     plot_cluster_summary_panel,
     plot_cluster_ranked_genes_table,
     plot_cluster_representative_trajectories,
+    plot_cluster_top_trajectories,
+)
+from .gene_analysis import (
+    plot_global_ranked_genes_by_variance,
+    plot_gene_rank_top20_barchart,
+    plot_uncertainty_bands_top_genes,
 )
 
 __all__ = [
@@ -24,9 +36,17 @@ __all__ = [
     "plot_phase_portrait",
     "plot_expression_heatmap",
     "save_marker_plots",
+    "plot_marker_cluster_summary",
+    "plot_marker_trajectory_comparison",
+    "plot_target_gene_rank_table",
+    "plot_similar_genes_correlation_heatmap",
     "plot_kinematic_ablation_umap",
     "plot_selected_genes_lineplot",
     "plot_cluster_summary_panel",
     "plot_cluster_ranked_genes_table",
     "plot_cluster_representative_trajectories",
+    "plot_cluster_top_trajectories",
+    "plot_global_ranked_genes_by_variance",
+    "plot_gene_rank_top20_barchart",
+    "plot_uncertainty_bands_top_genes",
 ]
