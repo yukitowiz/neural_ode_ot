@@ -145,7 +145,8 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
     opt_ft = optim.Adam(model.parameters(), lr=cfg.lr if cfg.ae_pretrain_epochs == 0 else cfg.lr / 10.0)
     xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
     model.train()
-    n_epochs = cfg.epochs if cfg.epochs > 0 else cfg.ae_finetune_epochs
+    # Prioritize ae_finetune_epochs from legacy modules support
+    n_epochs = cfg.ae_finetune_epochs if cfg.ae_finetune_epochs > 0 else cfg.epochs
     for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
         opt_ft.zero_grad()
         z = model.encode(xt, tt)

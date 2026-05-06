@@ -26,7 +26,7 @@ class DataConfig:
 class AutoencoderConfig:
     model_type: str = "robust"  # robust, transformer, time_aware, vae
     hidden_dim: int = 64
-    epochs: int = 50
+    epochs: int = 30  # Fine-tuning epochs (matches modules default)
     lr: float = 1e-3
     use_covariance_loss: bool = True
     cov_loss_weight: float = 0.05
