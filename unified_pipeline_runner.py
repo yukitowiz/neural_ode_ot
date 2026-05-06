@@ -26,6 +26,9 @@ def main():
         pid = os_module.getpid()
         cfg.output_dir = f"./{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{pid}"
 
+    # Print output directory at the very start
+    print(f"[INFO] Output directory will be: {os.path.abspath(cfg.output_dir)}")
+
     # Run the unified pipeline
     pipeline = NeuralODEPipeline(cfg)
     pipeline.run()

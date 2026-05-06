@@ -61,6 +61,20 @@ class NeuralODEPipeline:
 
     def run(self) -> dict:
         out_dir = self.cfg.output_dir
+        
+        # Create output subdirectories
+        plots_dir = os.path.join(out_dir, "plots")
+        clusters_dir = os.path.join(plots_dir, "clusters")
+        kinematics_dir = os.path.join(plots_dir, "kinematics")
+        markers_dir = os.path.join(plots_dir, "markers")
+        
+        Path(plots_dir).mkdir(parents=True, exist_ok=True)
+        Path(clusters_dir).mkdir(parents=True, exist_ok=True)
+        Path(kinematics_dir).mkdir(parents=True, exist_ok=True)
+        Path(markers_dir).mkdir(parents=True, exist_ok=True)
+        
+        # Print output directory explicitly
+        self.logger.info(f"Output directory: {os.path.abspath(out_dir)}")
 
         # ------------------------------------------------------------------
         # 1. Data
@@ -186,10 +200,10 @@ class NeuralODEPipeline:
                 cluster_representative_genes[i] = top_indices
                 
                 try:
-                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples_viz, {}, out_dir)
-                    plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, out_dir)
-                    plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir)
-                    plot_cluster_top_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir, n_top=3)
+                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples_viz, {}, clusters_dir)
+                    plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, clusters_dir)
+                    plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, clusters_dir)
+                    plot_cluster_top_trajectories(i, top_indices, adata_train, mean_pred_x, clusters_dir, n_top=3)
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
@@ -232,7 +246,7 @@ class NeuralODEPipeline:
 
         # UMAP Tier 1
         try:
-            cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train, out_dir)
+            cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train, kinematics_dir)
             self.logger.info("Saved umap_gene_clusters_tier1.png")
         except Exception as e:
             self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
@@ -240,74 +254,74 @@ class NeuralODEPipeline:
 
         # UMAP Tier 3-2
         try:
-            plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, out_dir)
+            plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, kinematics_dir)
             self.logger.info("Saved umap_gene_clusters_tier3_stratified.png")
         except Exception as e:
             self.logger.warning(f"plot_umap_gene_trajectories_tier3_stratified failed: {e}")
 
         # PCA + arrows
         try:
-            plot_pca_trajectory_with_arrows(pred_x_node, out_dir)
+            plot_pca_trajectory_with_arrows(pred_x_node, kinematics_dir)
             self.logger.info("Saved pca_trajectory_with_arrows.png")
         except Exception as e:
             self.logger.warning(f"plot_pca_trajectory_with_arrows failed: {e}")
 
         # UMAP + arrows
         try:
-            plot_umap_trajectory_with_arrows(pred_x_node, out_dir)
+            plot_umap_trajectory_with_arrows(pred_x_node, kinematics_dir)
             self.logger.info("Saved umap_trajectory_with_arrows.png")
         except Exception as e:
             self.logger.warning(f"plot_umap_trajectory_with_arrows failed: {e}")
 
         # Kinematic ablation
         try:
-            plot_kinematic_ablation_umap(pred_x_node, adata_train, out_dir)
+            plot_kinematic_ablation_umap(pred_x_node, adata_train, kinematics_dir)
             self.logger.info("Saved kinematic ablation UMAPs")
         except Exception as e:
             self.logger.warning(f"plot_kinematic_ablation_umap failed: {e}")
         
         # Global gene analysis plots
         try:
-            plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, out_dir)
+            plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, kinematics_dir)
             self.logger.info("Saved global_ranked_genes_by_variance.png")
         except Exception as e:
             self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
         
         try:
-            plot_gene_rank_top20_barchart(adata_train, mean_pred_x, out_dir)
+            plot_gene_rank_top20_barchart(adata_train, mean_pred_x, kinematics_dir)
             self.logger.info("Saved gene_rank_top20.png")
         except Exception as e:
             self.logger.warning(f"plot_gene_rank_top20_barchart failed: {e}")
         
         try:
-            plot_uncertainty_bands_top_genes(adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), out_dir, top_n=5)
+            plot_uncertainty_bands_top_genes(adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), kinematics_dir, top_n=5)
             self.logger.info("Saved uncertainty_bands_top_genes.png")
         except Exception as e:
             self.logger.warning(f"plot_uncertainty_bands_top_genes failed: {e}")
         
         try:
-            plot_similar_genes_correlation_heatmap(adata_train, mean_pred_x, out_dir, top_n_genes=30)
+            plot_similar_genes_correlation_heatmap(adata_train, mean_pred_x, kinematics_dir, top_n_genes=30)
             self.logger.info("Saved similar_genes_correlation_heatmap.png")
         except Exception as e:
             self.logger.warning(f"plot_similar_genes_correlation_heatmap failed: {e}")
 
         # Expression heatmap
         try:
-            plot_expression_heatmap(pred_x_node, adata_train, out_dir, n_genes_show=50)
+            plot_expression_heatmap(pred_x_node, adata_train, kinematics_dir, n_genes_show=50)
             self.logger.info("Saved expression_heatmap.png")
         except Exception as e:
             self.logger.warning(f"plot_expression_heatmap failed: {e}")
 
         # Phase portrait
         try:
-            plot_phase_portrait(pred_x_node, out_dir)
+            plot_phase_portrait(pred_x_node, kinematics_dir)
             self.logger.info("Saved phase_portrait.png")
         except Exception as e:
             self.logger.warning(f"plot_phase_portrait failed: {e}")
 
         # Selected genes lineplot
         try:
-            plot_selected_genes_lineplot(pred_x_node, adata_train, out_dir)
+            plot_selected_genes_lineplot(pred_x_node, adata_train, kinematics_dir)
             self.logger.info("Saved selected_genes_lineplot.png")
         except Exception as e:
             self.logger.warning(f"plot_selected_genes_lineplot failed: {e}")
@@ -325,7 +339,7 @@ class NeuralODEPipeline:
                 mean_pred_x, std_pred_x,
                 t_continuous.numpy(), cluster_labels,
                 x_train, t_train, x_test, t_test,
-                out_dir,
+                markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
                 test_age_max=self.cfg.data.test_age_max,
             )
@@ -341,9 +355,9 @@ class NeuralODEPipeline:
                 except Exception:
                     gene_trajectories_norm = gene_trajectories.copy()
                 
-                plot_marker_cluster_summary(available_markers, adata_train, cluster_labels, gene_trajectories_norm, out_dir)
-                plot_marker_trajectory_comparison(available_markers, adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), out_dir)
-                plot_target_gene_rank_table(available_markers, adata_train, mean_pred_x, out_dir)
+                plot_marker_cluster_summary(available_markers, adata_train, cluster_labels, gene_trajectories_norm, kinematics_dir)
+                plot_marker_trajectory_comparison(available_markers, adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), markers_dir)
+                plot_target_gene_rank_table(available_markers, adata_train, mean_pred_x, kinematics_dir)
                 self.logger.info("Saved additional marker analysis plots")
             except Exception as e:
                 self.logger.warning(f"Additional marker analysis failed: {e}")
