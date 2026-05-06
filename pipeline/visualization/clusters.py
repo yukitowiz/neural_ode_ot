@@ -17,6 +17,13 @@ def plot_cluster_summary_panel(
     out_dir: str,
 ) -> None:
     """Detailed analysis panel for a single gene cluster."""
+    import sys
+    # DEBUG: Log what we received
+    print(f"[DEBUG c{c_label}] top_indices={top_indices}, range: {min(top_indices)}-{max(top_indices)}", file=sys.stderr, flush=True)
+    print(f"[DEBUG c{c_label}] pred_x_samples type={type(pred_x_samples)}, pred_x_mean shape={pred_x_mean.shape}", file=sys.stderr, flush=True)
+    if isinstance(pred_x_samples, list) and len(pred_x_samples) > 0:
+        print(f"[DEBUG c{c_label}] pred_x_samples[0] shape={pred_x_samples[0].shape}", file=sys.stderr, flush=True)
+    
     gene_names = [adata_train.var_names[i] for i in top_indices]
     ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))

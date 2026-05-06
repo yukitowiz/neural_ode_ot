@@ -68,11 +68,14 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
     best = None
     best_score = -np.inf
     diagnostics = []
+    
+    # Default time array if not provided
+    t = np.arange(x.shape[0])
 
     for th in thresholds:
         model = ps.SINDy(optimizer=ps.STLSQ(threshold=th))
-        model.fit(x)
-        score = float(model.score(x)) if hasattr(model, "score") else float("nan")
+        model.fit(x, t=t)
+        score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
         diagnostics.append({"threshold": th, "score": score})
         if np.isfinite(score) and score > best_score:
             best = model

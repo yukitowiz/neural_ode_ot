@@ -158,7 +158,11 @@ class NeuralODEPipeline:
         )
 
         cluster_representative_genes = {}
-        for i in range(self.cfg.clustering.n_clusters):
+        # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
+        pred_x_samples_viz = [pred_x_samples[i].mean(dim=1).cpu().numpy() for i in range(pred_x_samples.shape[0])]
+        
+        from tqdm.auto import tqdm
+        for i in tqdm(range(self.cfg.clustering.n_clusters), desc="Generating Cluster Summaries"):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
                 dists = np.linalg.norm(dynamic_features[indices] - kmeans.cluster_centers_[i], axis=1)
@@ -166,7 +170,7 @@ class NeuralODEPipeline:
                 cluster_representative_genes[i] = top_indices
                 
                 try:
-                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples.numpy(), {}, out_dir)
+                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples_viz, {}, out_dir)
                     plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, out_dir)
                     plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, out_dir)
                 except Exception as e:
