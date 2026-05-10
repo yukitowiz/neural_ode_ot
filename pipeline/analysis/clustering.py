@@ -33,13 +33,20 @@ def perform_kinematic_clustering(
 ):
     """Performs KMeans clustering and UMAP embedding on kinematic features."""
     import umap.umap_ as umap
-    kmeans = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=5)
+    kmeans = KMeans(
+        n_clusters=n_clusters,
+        random_state=random_state,
+        n_init=5,
+        verbose=2
+    )
     labels = kmeans.fit_predict(dynamic_features)
     reducer = umap.UMAP(
         n_neighbors=umap_n_neighbors,
         min_dist=umap_min_dist,
         metric=umap_metric,
         random_state=random_state,
+        verbose=True,
+        tqdm_kwds={'desc': 'UMAP embedding', 'disable': False}
     )
     embedding = reducer.fit_transform(dynamic_features)
     return kmeans, labels, embedding

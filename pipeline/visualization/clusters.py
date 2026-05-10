@@ -59,7 +59,7 @@ def plot_cluster_summary_panel(
     axes[3].text(0.1, 0.5, txt, fontsize=12, va='center', family='monospace')
 
     fig.suptitle(f"Cluster {c_label} Analysis Summary", fontsize=16, fontweight='bold')
-    save_plot(fig, os.path.join(out_dir, "plots", f"cluster_{c_label}_summary_panel.png"))
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_summary_panel.png"))
 
 
 def plot_cluster_ranked_genes_table(c_label: int, top_indices: list[int], distances: np.ndarray, adata_train, out_dir: str) -> None:
@@ -72,7 +72,7 @@ def plot_cluster_ranked_genes_table(c_label: int, top_indices: list[int], distan
     table.set_fontsize(10)
     table.scale(1, 2)
     ax.set_title(f"Cluster {c_label}: Ranked Representative Genes", pad=20, fontweight='bold', fontsize=14)
-    save_plot(fig, os.path.join(out_dir, "plots", f"cluster_{c_label}_ranked_genes_table.png"))
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_ranked_genes_table.png"))
 
 
 def plot_cluster_representative_trajectories(c_label: int, top_indices: list[int], adata_train, pred_x_mean: np.ndarray, out_dir: str) -> None:
@@ -85,7 +85,7 @@ def plot_cluster_representative_trajectories(c_label: int, top_indices: list[int
     ax.set_ylabel("Scaled Expression")
     ax.legend(loc='best', fontsize=10)
     ax.grid(True, alpha=0.3)
-    save_plot(fig, os.path.join(out_dir, "plots", f"cluster_{c_label}_representative_trajectories.png"))
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_representative_trajectories.png"))
 
 
 def plot_cluster_top_trajectories(
@@ -98,34 +98,34 @@ def plot_cluster_top_trajectories(
 ) -> None:
     """
     Plot top N gene trajectories for a cluster with emphasis and styling.
-    
+
     Parameters
     ----------
     top_indices : List of gene indices in the cluster
     n_top : Number of top genes to highlight
     """
     fig, ax = plt.subplots(figsize=(14, 7))
-    
+
     gene_names = [adata_train.var_names[i] for i in top_indices]
     colors = plt.cm.tab10(np.linspace(0, 1, len(top_indices)))
-    
+
     # Plot all cluster genes, highlight top n_top
     for idx, (gene_idx, color) in enumerate(zip(top_indices, colors)):
         gene_name = adata_train.var_names[gene_idx]
         trajectory = mean_pred_x[:, gene_idx]
-        
+
         if idx < n_top:
             # Top genes: thick, marked
-            ax.plot(trajectory, linewidth=3, label=f"{gene_name} (Top {idx+1})", 
+            ax.plot(trajectory, linewidth=3, label=f"{gene_name} (Top {idx+1})",
                    color=color, marker='o', markersize=6, alpha=0.9, zorder=10-idx)
         else:
             # Other genes: thin, faded
             ax.plot(trajectory, linewidth=1, alpha=0.3, color=color, zorder=1)
-    
+
     ax.set_title(f"Cluster {c_label}: Top Gene Trajectories", fontweight='bold', fontsize=14)
     ax.set_xlabel("Time Step", fontsize=11)
     ax.set_ylabel("Scaled Expression", fontsize=11)
     ax.legend(loc='upper left', fontsize=10, framealpha=0.95)
     ax.grid(True, alpha=0.3)
-    
-    save_plot(fig, os.path.join(out_dir, "plots", f"cluster_{c_label}_top_trajectories.png"))
+
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories.png"))

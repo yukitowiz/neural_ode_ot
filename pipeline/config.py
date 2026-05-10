@@ -10,6 +10,7 @@ import json
 class GeneFilteringConfig:
     filter_low_variance: bool = False
     variance_percentile: float = 30.0
+    n_hvg: int | None = None
 
 
 @dataclass
@@ -20,21 +21,28 @@ class DataConfig:
     test_age_max: float = 40.0
     seed: int = 42
     filtering: GeneFilteringConfig = field(default_factory=GeneFilteringConfig)
+    # Extra preprocessing settings from GAM/Legacy
+    age_column: str = "age_numerical"
+    standardize_on_train_only: bool = True
+    min_genes_per_sample: int = 1
+    min_samples_per_gene: int = 1
+    drop_all_nan_genes: bool = True
+    drop_all_nan_samples: bool = True
 
 
 @dataclass
 class AutoencoderConfig:
     model_type: str = "robust"  # robust, transformer, time_aware, vae
     hidden_dim: int = 64
-    epochs: int = 30  # Fine-tuning epochs (matches modules default)
+    epochs: int = 30
     lr: float = 1e-3
     use_covariance_loss: bool = True
     cov_loss_weight: float = 0.05
     use_distribution_matching: bool = True
     mmd_weight: float = 0.05
     swd_weight: float = 0.05
-    ae_pretrain_epochs: int = 30  # Legacy modules support
-    ae_finetune_epochs: int = 30  # Legacy modules support
+    ae_pretrain_epochs: int = 30
+    ae_finetune_epochs: int = 30
 
 
 @dataclass
@@ -55,8 +63,13 @@ class NodeConfig:
     trapping_enabled: bool = False
     trapping_weight: float = 0.1
     trapping_margin: float = 0.0
+    use_sde_loss: bool = False
     sde_diffusion_weight: float = 0.1
+    sde_num_samples: int = 16
     method: str = "rk4"
+    t_continuous_steps: int = 50
+    forward_check_steps: int = 100
+    forward_blowup_threshold: float = 1000.0
 
 
 @dataclass
@@ -75,11 +88,13 @@ class OTConfig:
 class SINDyConfig:
     degree: int = 2
     include_interaction: bool = False
-    threshold: float = 0.01  # Legacy modules support
-    alpha: float = 0.05      # Legacy modules support
+    threshold: float = 0.01
+    alpha: float = 0.05
     thresholds_grid: tuple[float, ...] = (1e-2, 1e-3, 1e-4)
-    differentiation: str = "FiniteDifference"  # FiniteDifference, SmoothedFiniteDifference, Spline
+    differentiation: str = "FiniteDifference"
     feature_standardize: bool = True
+    optimizer: str = "STLSQ"
+    smoothing: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -94,6 +109,28 @@ class ClusteringConfig:
 
 
 @dataclass
+class OutputConfig:
+    save_equations: bool = True
+    save_plots: bool = True
+    save_metrics: bool = True
+    save_diagnostics: bool = False
+    keep_code_snapshot: bool = True
+    dpi: int = 300
+    plot_dir_name: str = "plots"
+
+
+@dataclass
+class GAMConfig:
+    spline_df: int = 5
+    spline_degree: int = 3
+    smoothing_alpha: float = 0.05
+    fit_method: str = "glm_gam"
+    extrapolation_grid_points: int = 100
+    predict_intervals: bool = True
+    interval_alpha: float = 0.05
+
+
+@dataclass
 class Config:
     data: DataConfig = field(default_factory=DataConfig)
     ae: AutoencoderConfig = field(default_factory=AutoencoderConfig)
@@ -101,6 +138,8 @@ class Config:
     ot: OTConfig = field(default_factory=OTConfig)
     sindy: SINDyConfig = field(default_factory=SINDyConfig)
     clustering: ClusteringConfig = field(default_factory=ClusteringConfig)
+    outputs: OutputConfig = field(default_factory=OutputConfig)
+    gam: GAMConfig = field(default_factory=GAMConfig)
     output_dir: str = "./results_merged"
     device: str = "cpu"
     verbose: bool = True
@@ -110,17 +149,8 @@ class Config:
     @classmethod
     def from_yaml(cls, path: str) -> "Config":
         payload = _read_structured(path)
+        payload = _normalize_legacy_payload(payload)
         cfg = cls()
-        
-        # Handle legacy "training" key from modules
-        if "training" in payload:
-            t = payload["training"]
-            if "ae_pretrain_epochs" in t: cfg.ae.ae_pretrain_epochs = t["ae_pretrain_epochs"]
-            if "ae_finetune_epochs" in t: cfg.ae.ae_finetune_epochs = t["ae_finetune_epochs"]
-            if "ot_num_bins" in t: cfg.ot.num_bins = t["ot_num_bins"]
-            if "node_train_epochs" in t: cfg.node.epochs = t["node_train_epochs"]
-            if "mc_samples" in t: cfg.mc_samples = t["mc_samples"]
-
         return _merge_config(cfg, payload)
 
 
@@ -128,19 +158,73 @@ def _read_structured(path: str) -> dict[str, Any]:
     text = Path(path).read_text(encoding="utf-8")
     try:
         import yaml  # type: ignore
-
         data = yaml.safe_load(text)
         return data or {}
     except Exception:
         return json.loads(text)
 
 
-def _merge_config(cfg: Config, payload: dict[str, Any]) -> Config:
+def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    # 1. gene_filtering block -> data.filtering
+    if "gene_filtering" in payload:
+        gf = payload.pop("gene_filtering")
+        payload.setdefault("data", {}).setdefault("filtering", {}).update(gf)
+
+    # 2. preprocessing block -> data mappings
+    if "preprocessing" in payload:
+        p = payload.pop("preprocessing")
+        d = payload.setdefault("data", {})
+        if "age_holdout_min" in p: d["test_age_min"] = p["age_holdout_min"]
+        if "age_holdout_max" in p: d["test_age_max"] = p["age_holdout_max"]
+        
+        # Move other preproc keys to data root for now to match DataConfig
+        for k in ["age_column", "standardize_on_train_only", "min_genes_per_sample", 
+                  "min_samples_per_gene", "drop_all_nan_genes", "drop_all_nan_samples"]:
+            if k in p: d[k] = p[k]
+            
+        if "filter_low_variance" in p:
+            d.setdefault("filtering", {})["filter_low_variance"] = p["filter_low_variance"]
+        if "variance_percentile" in p:
+            d.setdefault("filtering", {})["variance_percentile"] = p["variance_percentile"]
+
+    # 3. training block mappings
+    if "training" in payload:
+        t = payload.pop("training")
+        ae = payload.setdefault("ae", {})
+        node = payload.setdefault("node", {})
+        ot = payload.setdefault("ot", {})
+        
+        if "ae_pretrain_epochs" in t: ae["ae_pretrain_epochs"] = t["ae_pretrain_epochs"]
+        if "ae_finetune_epochs" in t: ae["ae_finetune_epochs"] = t["ae_finetune_epochs"]
+        if "autoencoder_pretrain_epochs" in t: ae["ae_pretrain_epochs"] = t["autoencoder_pretrain_epochs"]
+        if "autoencoder_finetune_epochs" in t: ae["ae_finetune_epochs"] = t["autoencoder_finetune_epochs"]
+        
+        if "node_train_epochs" in t: node["epochs"] = t["node_train_epochs"]
+        if "node_training_steps" in t: node["epochs"] = t["node_training_steps"]
+        if "t_continuous_steps" in t: node["t_continuous_steps"] = t["t_continuous_steps"]
+        if "forward_check_steps" in t: node["forward_check_steps"] = t["forward_check_steps"]
+        if "forward_blowup_threshold" in t: node["forward_blowup_threshold"] = t["forward_blowup_threshold"]
+        
+        if "mc_samples" in t: payload["mc_samples"] = t["mc_samples"]
+        if "mc_dropout_samples" in t: payload["mc_samples"] = t["mc_dropout_samples"]
+        
+        if "ot_num_bins" in t: ot["num_bins"] = t["ot_num_bins"]
+
+    # 4. node sub-block internal mappings
+    if "node" in payload:
+        n = payload["node"]
+        if "swd_num_projections" in n: n["swd_projections"] = n.pop("swd_num_projections")
+
+    return payload
+
+
+def _merge_config(obj: Any, payload: dict[str, Any]) -> Any:
+    import dataclasses
     for key, value in payload.items():
-        current = getattr(cfg, key, None)
-        if hasattr(current, "__dict__") and isinstance(value, dict):
-            for k, v in value.items():
-                setattr(current, k, v)
-        else:
-            setattr(cfg, key, value)
-    return cfg
+        if hasattr(obj, key):
+            current = getattr(obj, key)
+            if dataclasses.is_dataclass(current) and isinstance(value, dict):
+                _merge_config(current, value)
+            else:
+                setattr(obj, key, value)
+    return obj
