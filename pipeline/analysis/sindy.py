@@ -76,7 +76,7 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
     best = None
     best_score = -np.inf
     diagnostics = []
-    
+
     # Default time array if not provided
     t = np.arange(x.shape[0])
 
@@ -84,7 +84,7 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
         logger.info("SINDy grid search trial start: threshold=%s", th)
         start = time.perf_counter()
         try:
-            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th))
+            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=ps.PolynomialLibrary(degree=3))
             model.fit(x, t=t)
             score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
             elapsed = time.perf_counter() - start
