@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import logging
+import time
+
 import numpy as np
 from sklearn.preprocessing import StandardScaler
 from tqdm.auto import tqdm
 
 import pysindy as ps
+
+logger = logging.getLogger(__name__)
 
 
 def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
@@ -67,7 +72,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
 
 
 def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
-
+    logger.info("Starting SINDy grid search: x.shape=%s thresholds=%s", x.shape, thresholds)
     best = None
     best_score = -np.inf
     diagnostics = []
@@ -76,11 +81,20 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
     t = np.arange(x.shape[0])
 
     for th in tqdm(thresholds, desc="SINDy Grid Search"):
-        model = ps.SINDy(optimizer=ps.STLSQ(threshold=th))
-        model.fit(x, t=t)
-        score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
-        diagnostics.append({"threshold": th, "score": score})
-        if np.isfinite(score) and score > best_score:
-            best = model
-            best_score = score
+        logger.info("SINDy grid search trial start: threshold=%s", th)
+        start = time.perf_counter()
+        try:
+            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th))
+            model.fit(x, t=t)
+            score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
+            elapsed = time.perf_counter() - start
+            logger.info("SINDy grid search trial done: threshold=%s score=%.6f elapsed=%.2fs", th, score, elapsed)
+            diagnostics.append({"threshold": th, "score": score, "elapsed_sec": elapsed})
+            if np.isfinite(score) and score > best_score:
+                best = model
+                best_score = score
+        except Exception as exc:
+            elapsed = time.perf_counter() - start
+            logger.warning("SINDy grid search trial failed: threshold=%s elapsed=%.2fs error=%s", th, elapsed, exc)
+            diagnostics.append({"threshold": th, "error": str(exc), "elapsed_sec": elapsed})
     return best, {"best_score": best_score, "trials": diagnostics}
