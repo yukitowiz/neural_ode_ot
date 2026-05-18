@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 
 from pipeline.config import Config
+from pipeline.workflow import NeuralODEPipeline
 
 
 def main() -> None:
@@ -15,8 +16,6 @@ def main() -> None:
     if args.dry_run:
         print(cfg)
         return
-
-    from pipeline.workflow import NeuralODEPipeline
 
     pipeline = NeuralODEPipeline(cfg)
     pipeline.run()

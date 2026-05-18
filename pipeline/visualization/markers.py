@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
@@ -40,7 +41,8 @@ def save_marker_plots(
     scaler_g = StandardScaler()
     try:
         gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
-    except Exception:
+    except Exception as exc:
+        warnings.warn(f"Marker trajectory normalization failed; using raw trajectories: {exc}")
         gene_trajectories_norm = gene_trajectories.copy()
 
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else np.asarray(t_train)
@@ -52,8 +54,8 @@ def save_marker_plots(
     def _save(fig, path):
         try:
             fig.savefig(path, dpi=300, bbox_inches="tight")
-        except Exception:
-            pass
+        except Exception as exc:
+            warnings.warn(f"Failed to save marker figure to {path!r}: {exc}")
         finally:
             plt.close(fig)
 
@@ -145,8 +147,8 @@ def save_marker_plots(
                 for pc in parts.get("bodies", []):
                     pc.set_facecolor("blue")
                     pc.set_alpha(0.3)
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
         if test_mask.any():
             uniq_test_ages = np.unique(t_test_np[test_mask])
             test_data = [x_test_np[(t_test_np == a) & test_mask, idx] for a in uniq_test_ages]
@@ -156,8 +158,8 @@ def save_marker_plots(
                     for pc in parts_t.get("bodies", []):
                         pc.set_facecolor("green")
                         pc.set_alpha(0.3)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    warnings.warn(f"Failed to render test violin plot for {marker!r}: {exc}")
         ax.set_title(f"Decoded Trajectory & Cell Distribution: {marker}")
         ax.set_xlabel("Age (Numerical)")
         ax.set_ylabel("Expression Level")
@@ -229,8 +231,8 @@ def save_marker_plots(
                 ax.set_ylabel("Z-scored Expression Level")
                 ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left")
                 _save(fig, os.path.join(out_dir, f"cluster_{c_label}_traj_{marker}.png"))
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
 
 
 def plot_marker_cluster_summary(
@@ -394,8 +396,6 @@ def plot_similar_genes_correlation_heatmap(
     top_indices = np.argsort(gene_scores)[::-1][:top_n_genes]
     
     # Compute Pearson correlation matrix
-    from scipy.stats import pearsonr
-    
     selected_trajs = mean_pred_x[:, top_indices]  # [T, top_n]
     corr_matrix = np.corrcoef(selected_trajs.T)   # [top_n, top_n]
     

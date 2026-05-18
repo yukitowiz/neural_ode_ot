@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import numpy as np
+from sklearn.preprocessing import StandardScaler
+from tqdm.auto import tqdm
 
 import pysindy as ps
 
@@ -18,8 +20,7 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
 
 def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, adata_train, cfg):
     """Performs cluster-wise SINDy analysis with stability checks."""
-    from tqdm.auto import tqdm
-    
+
     poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
     optimizer = ps.STLSQ(threshold=cfg.threshold, alpha=cfg.alpha)
 
@@ -36,7 +37,6 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
         module_traj = x_traj[top].T
 
         if cfg.feature_standardize:
-            from sklearn.preprocessing import StandardScaler
             scaler = StandardScaler()
             module_traj_std = scaler.fit_transform(module_traj)
         else:
@@ -67,8 +67,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
 
 
 def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
-    from tqdm.auto import tqdm
-    
+
     best = None
     best_score = -np.inf
     diagnostics = []

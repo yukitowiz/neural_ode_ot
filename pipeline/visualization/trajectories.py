@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import os
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import davies_bouldin_score
 import umap.umap_ as umap
 
 from .base import save_plot
+from target_gene_sets import genes_in_data
 
 
 # ---------------------------------------------------------------------------
@@ -42,7 +45,6 @@ def _estimate_optimal_n_clusters(features: np.ndarray, max_clusters: int = 15) -
         km = KMeans(n_clusters=k, random_state=42, n_init=3)
         labels = km.fit_predict(features)
         scores_sil.append(silhouette_score(features, labels) if k < n else -1.0)
-        from sklearn.metrics import davies_bouldin_score
         scores_db.append(davies_bouldin_score(features, labels))
     best_sil = np.argmax(scores_sil)
     best_db = np.argmin(scores_db)
@@ -85,8 +87,8 @@ def _optimize_umap_parameters(features: np.ndarray):
                 best_score = score
                 best_params = params.copy()
                 best_embedding = emb
-        except Exception:
-            pass
+        except Exception as exc:
+            warnings.warn(f"UMAP parameter search failed for params={params!r}: {exc}")
     if best_embedding is None:
         best_embedding = umap.UMAP(random_state=42).fit_transform(features)
     return best_params, best_embedding
@@ -102,7 +104,6 @@ def plot_umap_gene_trajectories(
     out_dir: str,
 ) -> np.ndarray:
     """Tier 1 optimised UMAP of gene trajectories. Returns full cluster_labels array."""
-    from target_gene_sets import genes_in_data
 
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
     scaler = StandardScaler()
@@ -165,7 +166,6 @@ def plot_umap_gene_trajectories_tier3_stratified(
     out_dir: str,
 ) -> None:
     """[Tier 3-2] Variance-stratified UMAP grouping."""
-    from target_gene_sets import genes_in_data
 
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
     gene_vars = np.var(gene_trajs, axis=1)

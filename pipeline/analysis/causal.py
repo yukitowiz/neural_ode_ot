@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import numpy as np
 
+try:
+    from statsmodels.tsa.stattools import grangercausalitytests
+except ImportError as exc:
+    grangercausalitytests = None
+    _GRANGER_IMPORT_ERROR = exc
+
 
 def granger_causality_matrix(x: np.ndarray, maxlag: int = 2) -> np.ndarray:
-    from statsmodels.tsa.stattools import grangercausalitytests
+    if grangercausalitytests is None:
+        raise ImportError("statsmodels is required for granger_causality_matrix") from _GRANGER_IMPORT_ERROR
 
     n_genes = x.shape[1]
     result = np.ones((n_genes, n_genes), dtype=float)

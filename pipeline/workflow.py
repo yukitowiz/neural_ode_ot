@@ -2,18 +2,28 @@ from __future__ import annotations
 
 import json
 import os
+import pickle
 from pathlib import Path
 
 import numpy as np
 import torch
+from sklearn.preprocessing import StandardScaler
 from torchdiffeq import odeint
+from tqdm.auto import tqdm
 
 from pipeline.config import Config
-from pipeline.core import load_data, train_autoencoder, train_node, build_ot_trajectory_highres
-from pipeline.analysis import compute_all_metrics
+from pipeline.core import build_ot_trajectory_highres, load_data, train_autoencoder, train_node
+from pipeline.analysis import (
+    compute_all_metrics,
+    compute_dynamic_features,
+    perform_kinematic_clustering,
+    run_cluster_sindy_analysis,
+)
+from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.sindy import sindy_grid_search
 from pipeline.utils import Logger
 from pipeline.export import save_top_gene_ranks_text
+from target_gene_sets import flatten_target_genes, iter_target_genes_within_data, summary_header_lines
 from pipeline.visualization import (
     plot_umap_gene_trajectories,
     plot_umap_gene_trajectories_tier3_stratified,
@@ -28,6 +38,9 @@ from pipeline.visualization import (
     plot_marker_trajectory_comparison,
     plot_target_gene_rank_table,
     plot_similar_genes_correlation_heatmap,
+    plot_cluster_summary_panel,
+    plot_cluster_ranked_genes_table,
+    plot_cluster_representative_trajectories,
     plot_cluster_top_trajectories,
     plot_global_ranked_genes_by_variance,
     plot_gene_rank_top20_barchart,
@@ -170,13 +183,6 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        from pipeline.analysis import compute_dynamic_features, perform_kinematic_clustering
-        from pipeline.visualization import (
-            plot_cluster_summary_panel,
-            plot_cluster_ranked_genes_table,
-            plot_cluster_representative_trajectories,
-        )
-        
         x_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(mean_pred_x)
         kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
             dynamic_features, 
@@ -190,8 +196,6 @@ class NeuralODEPipeline:
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
         pred_x_samples_viz = [pred_x_samples[i].mean(dim=1).cpu().numpy() for i in range(pred_x_samples.shape[0])]
-        
-        from tqdm.auto import tqdm
         for i in tqdm(range(self.cfg.clustering.n_clusters), desc="Generating Cluster Summaries"):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
@@ -211,7 +215,6 @@ class NeuralODEPipeline:
         # 9. SINDy Cluster Analysis
         # ------------------------------------------------------------------
         self.logger.info("Running cluster-wise SINDy analysis")
-        from pipeline.analysis import run_cluster_sindy_analysis
         sindy_cluster_results = {}
         try:
             sindy_cluster_results = run_cluster_sindy_analysis(
@@ -328,7 +331,6 @@ class NeuralODEPipeline:
 
         # Marker plots
         try:
-            from target_gene_sets import iter_target_genes_within_data, flatten_target_genes
             available_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
             if not available_markers:
                 available_markers = flatten_target_genes()
@@ -349,11 +351,7 @@ class NeuralODEPipeline:
             try:
                 gene_trajectories = mean_pred_x.T  # [genes, T]
                 scaler_g = StandardScaler()
-                try:
-                    from sklearn.preprocessing import StandardScaler
-                    gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
-                except Exception:
-                    gene_trajectories_norm = gene_trajectories.copy()
+                gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
                 
                 plot_marker_cluster_summary(available_markers, adata_train, cluster_labels, gene_trajectories_norm, kinematics_dir)
                 plot_marker_trajectory_comparison(available_markers, adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), markers_dir)
@@ -378,7 +376,6 @@ class NeuralODEPipeline:
             )
             sindy_diag = sindy_meta
             if sindy_model is not None:
-                import pickle
                 model_path = os.path.join(out_dir, "sindy_best_model.pkl")
                 with open(model_path, "wb") as fh:
                     pickle.dump(sindy_model, fh)
@@ -394,7 +391,6 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         self.logger.info("Running causal (Granger) analysis")
         try:
-            from pipeline.analysis.causal import granger_causality_matrix
             gene_count = min(10, mean_pred_x.shape[1])
             g_mat = granger_causality_matrix(mean_pred_x[:, :gene_count], maxlag=2)
             np.savetxt(os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=",")
@@ -406,7 +402,6 @@ class NeuralODEPipeline:
         # 13. summary.txt
         # ------------------------------------------------------------------
         try:
-            from target_gene_sets import summary_header_lines
             summary_lines = summary_header_lines()
         except Exception:
             summary_lines = []

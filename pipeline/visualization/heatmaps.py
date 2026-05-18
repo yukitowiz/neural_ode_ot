@@ -1,9 +1,20 @@
 from __future__ import annotations
 
 import os
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.preprocessing import StandardScaler
+
+try:
+    import seaborn as sns
+    _HAVE_SNS = True
+except ImportError as exc:
+    sns = None
+    _HAVE_SNS = False
+    _SEABORN_IMPORT_ERROR = exc
+    warnings.warn("seaborn is not installed; falling back to matplotlib for heatmaps.")
+
 from .base import save_plot
 
 
@@ -14,12 +25,6 @@ def plot_expression_heatmap(
     n_genes_show: int = 50,
 ) -> None:
     """[Tier 4-2] Heatmap of top-variance gene expression across timepoints."""
-    try:
-        import seaborn as sns
-        _have_sns = True
-    except ImportError:
-        _have_sns = False
-
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)
@@ -30,7 +35,7 @@ def plot_expression_heatmap(
     gene_names = adata_train.var_names[top_idx]
 
     fig, ax = plt.subplots(figsize=(12, 8))
-    if _have_sns:
+    if _HAVE_SNS:
         sns.heatmap(
             subset, cmap="RdBu_r", center=0,
             cbar_kws={"label": "Expression (normalized)"},

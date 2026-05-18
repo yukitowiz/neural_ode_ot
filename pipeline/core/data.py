@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import anndata as ad
 from dataclasses import dataclass
 from pathlib import Path
 import torch
+from sklearn.preprocessing import StandardScaler
 
 from pipeline.config import DataConfig
 
@@ -20,9 +22,6 @@ def filter_low_variance_genes(x: torch.Tensor, percentile: float = 30.0):
 
 
 def load_data(cfg: DataConfig):
-    import anndata as ad
-    from sklearn.preprocessing import StandardScaler
-
     all_path = Path(cfg.gtex_all_h5ad)
     brain_path = Path(cfg.gtex_brain_h5ad)
     if not all_path.exists() or not brain_path.exists():

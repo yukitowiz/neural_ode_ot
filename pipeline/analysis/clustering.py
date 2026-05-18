@@ -3,13 +3,14 @@ from __future__ import annotations
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
+from sklearn.preprocessing import StandardScaler
+import umap.umap_ as umap
 
 from pipeline.utils.constants import DEFAULT_UMAP_METRIC, DEFAULT_UMAP_MIN_DIST, DEFAULT_UMAP_N_NEIGHBORS
 
 
 def compute_dynamic_features(pred_x_mean: np.ndarray):
     """Extracts position, velocity, and acceleration features from mean trajectories."""
-    from sklearn.preprocessing import StandardScaler
     x_traj = pred_x_mean.T
     v_traj = np.gradient(x_traj, axis=1)
     a_traj = np.gradient(v_traj, axis=1)
@@ -32,7 +33,6 @@ def perform_kinematic_clustering(
     random_state: int
 ):
     """Performs KMeans clustering and UMAP embedding on kinematic features."""
-    import umap.umap_ as umap
     kmeans = KMeans(
         n_clusters=n_clusters,
         random_state=random_state,
@@ -53,7 +53,6 @@ def perform_kinematic_clustering(
 
 
 def optimize_umap_clustering(features: np.ndarray, n_clusters: int | None = None):
-    import umap.umap_ as umap
 
     reducer = umap.UMAP(
         n_neighbors=DEFAULT_UMAP_N_NEIGHBORS,

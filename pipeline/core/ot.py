@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 import numpy as np
 import torch
 from scipy.spatial.distance import cdist
@@ -49,7 +50,8 @@ def build_ot_trajectory_highres(
         if unbalanced:
             try:
                 p = ot.unbalanced.sinkhorn_knopp_unbalanced(a, b, m, sinkhorn_eps, reg_m)
-            except Exception:
+            except Exception as exc:
+                warnings.warn(f"Unbalanced Sinkhorn failed; falling back to balanced Sinkhorn: {exc}")
                 p = ot.sinkhorn(a, b, m, sinkhorn_eps)
         else:
             p = ot.sinkhorn(a, b, m, sinkhorn_eps)

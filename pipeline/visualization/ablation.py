@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -10,6 +11,7 @@ from sklearn.preprocessing import StandardScaler
 import umap.umap_ as umap
 
 from .base import save_plot
+from target_gene_sets import genes_in_data
 
 
 def plot_kinematic_ablation_umap(
@@ -18,8 +20,6 @@ def plot_kinematic_ablation_umap(
     out_dir: str,
 ) -> None:
     """[Tier 4-KA] Kinematic ablation: pos / pos+vel / pos+vel+acc UMAPs."""
-    from target_gene_sets import genes_in_data
-
     pred_mean = pred_x_node.mean(axis=1)  # [T, genes]
     x_traj = pred_mean.T  # [genes, T]
     v_traj = np.gradient(x_traj, axis=1)
@@ -51,8 +51,8 @@ def plot_kinematic_ablation_umap(
         if len(np.unique(labels)) > 1 and features.shape[0] > len(np.unique(labels)):
             try:
                 sil = silhouette_score(features, labels)
-            except Exception:
-                pass
+            except Exception as exc:
+                warnings.warn(f"Silhouette score calculation failed for mode {mode_name!r}: {exc}")
         summary_rows.append({
             "mode": mode_name,
             "n_genes": int(features.shape[0]),
@@ -89,8 +89,6 @@ def plot_selected_genes_lineplot(
     out_dir: str,
 ) -> None:
     """[Tier 4-4] Line plot of selected marker genes across timepoints."""
-    from target_gene_sets import genes_in_data
-
     gene_trajs = pred_x_node.mean(axis=1).T
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)

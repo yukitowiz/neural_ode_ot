@@ -5,9 +5,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
 from torchdiffeq import odeint
+from tqdm.auto import tqdm
 
 from pipeline.config import AutoencoderConfig, NodeConfig
-from .losses import correlation_preservation_loss, combined_distribution_matching_loss, diversity_loss
+from .losses import (
+    correlation_preservation_loss,
+    combined_distribution_matching_loss,
+    diversity_loss,
+    mmd_loss,
+    sliced_wasserstein_loss,
+    trapping_sindy_penalty,
+)
 
 
 class RobustCellAutoencoder(nn.Module):
@@ -113,8 +121,7 @@ class DiffusionNet(nn.Module):
 
 
 def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None):
-    from tqdm.auto import tqdm
-    
+
     input_dim = x_train.shape[1]
     if cfg.model_type == "transformer": model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
     elif cfg.model_type == "time_aware": model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
@@ -173,8 +180,7 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
 
 
 def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu"):
-    from tqdm.auto import tqdm
-    
+
     node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
     params = list(node_vf.parameters())
     
@@ -195,23 +201,18 @@ def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cf
         loss = F.smooth_l1_loss(pred_z, ot_trajs.to(device))
         
         if cfg.use_diversity_loss:
-            from .losses import diversity_loss
             loss = loss + diversity_loss(pred_z, z0.to(device), weight=cfg.diversity_weight)
         
         if cfg.use_covariance_loss:
-            from .losses import correlation_preservation_loss
             loss = loss + correlation_preservation_loss(pred_z, ot_trajs.to(device), weight=cfg.cov_loss_weight)
             
         if cfg.use_mmd_loss:
-            from .losses import mmd_loss
             loss = loss + mmd_loss(pred_z, ot_trajs.to(device), weight=cfg.mmd_loss_weight)
             
         if cfg.use_swd_loss:
-            from .losses import sliced_wasserstein_loss
             loss = loss + sliced_wasserstein_loss(pred_z, ot_trajs.to(device), n_projections=cfg.swd_projections, weight=cfg.swd_loss_weight)
             
         if cfg.trapping_enabled:
-            from .losses import trapping_sindy_penalty
             loss = loss + trapping_sindy_penalty(pred_z, margin=cfg.trapping_margin, weight=cfg.trapping_weight)
             
         if cfg.model_type == "sde" and diffusion_net is not None:

@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import dataclasses
+import json
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-import json
+
+try:
+    import yaml  # type: ignore
+except ImportError as exc:
+    yaml = None
+    _YAML_IMPORT_ERROR = exc
 
 
 @dataclass
@@ -156,12 +164,15 @@ class Config:
 
 def _read_structured(path: str) -> dict[str, Any]:
     text = Path(path).read_text(encoding="utf-8")
-    try:
-        import yaml  # type: ignore
-        data = yaml.safe_load(text)
-        return data or {}
-    except Exception:
-        return json.loads(text)
+    if yaml is not None:
+        try:
+            data = yaml.safe_load(text)
+            return data or {}
+        except Exception as exc:
+            warnings.warn(f"Failed to parse YAML config {path!r}; falling back to JSON: {exc}")
+    else:
+        warnings.warn(f"PyYAML is not installed; reading structured config {path!r} as JSON instead.")
+    return json.loads(text)
 
 
 def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -219,7 +230,6 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _merge_config(obj: Any, payload: dict[str, Any]) -> Any:
-    import dataclasses
     for key, value in payload.items():
         if hasattr(obj, key):
             current = getattr(obj, key)
