@@ -1,13 +1,12 @@
 import os
 import glob
-import json
 import yaml
 import dataclasses
 from typing import Any
 from pipeline.config import Config
 
 def get_all_configs():
-    patterns = ["configs/*.json", "experiments/configs/*.yaml"]
+    patterns = ["configs/*.yaml", "experiments/configs/*.yaml"]
     configs = []
     for p in patterns:
         configs.extend(glob.glob(p))
@@ -87,7 +86,7 @@ IGNORE_KEYS = [
 def test_config_exhaustive(config_path):
     print(f"  Validating: {config_path}")
     with open(config_path, "r") as f:
-        raw = json.load(f) if config_path.endswith(".json") else yaml.safe_load(f)
+        raw = yaml.safe_load(f)
 
     cfg = Config.from_yaml(config_path)
     flat_raw = flatten_dict(raw)

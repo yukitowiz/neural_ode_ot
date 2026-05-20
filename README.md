@@ -68,7 +68,7 @@ neural_ode_ot/
 │
 ├── modules/                       # Legacy framework (for reference)
 ├── experiments/configs/           # YAML configs (43 files)
-├── configs/                       # JSON configs (4 files)
+├── configs/                       # YAML configs (4 files)
 ├── tests/                         # Unit tests
 └── examples/                      # Example scripts
 
@@ -105,8 +105,8 @@ sindy:
 
 ### All 47 Configs Tested ✅
 - 43 YAML configs in `experiments/configs/`
-- 4 JSON configs in `configs/`
-- Full feature parity across all formats
+- 4 YAML configs in `configs/`
+- Full feature parity across YAML configs
 
 ## 📊 Output Files
 

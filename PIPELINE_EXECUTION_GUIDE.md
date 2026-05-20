@@ -51,23 +51,23 @@ python unified_pipeline_runner.py \
   --config ./experiments/configs/exp_003_thresh_0.05.yaml
 ```
 
-### Using JSON Format (Pipeline Configs)
+### Using YAML Format (Pipeline Configs)
 ```bash
-# List available JSON configs
+# List available YAML configs
 ls -la configs/
 
-# Run JSON config
+# Run config
 python unified_pipeline_runner.py \
-  --config ./configs/tier4_viz.json
+  --config ./configs/tier4_viz.yaml
 
 python unified_pipeline_runner.py \
-  --config ./configs/merged.json
+  --config ./configs/merged.yaml
 ```
 
 ### Config Compatibility
 ✅ **All 47 configs tested and working:**
 - 43 YAML configs: `experiments/configs/exp_*.yaml`
-- 4 JSON configs: `configs/*.json`
+- 4 YAML configs: `configs/*.yaml`
 
 ## ⏱️ Expected Runtime
 

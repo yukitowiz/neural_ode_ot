@@ -7,7 +7,7 @@ from pipeline.workflow import NeuralODEPipeline
 def main():
     parser = argparse.ArgumentParser(description="Unified Pipeline Runner (Refactored to use 'pipeline' framework)")
     parser.add_argument("--version", type=str, default="v13", help="Legacy version name (for backward compatibility)")
-    parser.add_argument("--config", type=str, default=None, help="YAML/JSON config file")
+    parser.add_argument("--config", type=str, default=None, help="YAML config file")
     parser.add_argument("--out_dir", type=str, default=None, help="Output directory")
     args = parser.parse_args()
 
@@ -21,7 +21,7 @@ def main():
     if args.out_dir:
         cfg.output_dir = args.out_dir
     else:
-        config_name = os.path.basename(args.config).replace('.yaml', '').replace('.json', '') if args.config else 'exp'
+        config_name = os.path.basename(args.config).replace('.yaml', '') if args.config else 'exp'
         import os as os_module
         pid = os_module.getpid()
         cfg.output_dir = f"./{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{pid}"

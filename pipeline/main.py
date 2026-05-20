@@ -8,7 +8,7 @@ from pipeline.workflow import NeuralODEPipeline
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Refactored Neural ODE OT pipeline")
-    parser.add_argument("--config", type=str, default=None, help="YAML/JSON config file")
+    parser.add_argument("--config", type=str, default=None, help="YAML config file")
     parser.add_argument("--dry-run", action="store_true", help="Load config only")
     args = parser.parse_args()
 

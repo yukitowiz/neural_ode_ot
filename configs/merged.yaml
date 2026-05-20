@@ -1,0 +1,30 @@
+_comment: "train_timeseries_uncertainty_merged.py 相当 (base, Tier improvements なし)"
+output_dir: "./results_merged"
+device: "cpu"
+verbose: true
+ae:
+  hidden_dim: 64
+  epochs: 50
+  lr: 0.001
+  use_covariance_loss: false
+  cov_loss_weight: 0.05
+  use_distribution_matching: false
+  mmd_weight: 0.05
+  swd_weight: 0.05
+ot:
+  num_bins: 5
+  reg_start: 0.1
+  reg_end: 0.01
+  normalize_cells: false
+  smooth: false
+node:
+  dropout_p: 0.1
+  epochs: 150
+  lr: 0.001
+  use_diversity_loss: false
+  diversity_weight: 0.1
+  method: "rk4"
+sindy:
+  degree: 2
+  include_interaction: false
+  thresholds_grid: [0.01, 0.001, 0.0001]

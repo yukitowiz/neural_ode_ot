@@ -9,7 +9,7 @@
 The Neural ODE-OT pipeline now provides **complete feature parity** between the legacy `modules/` framework and new `pipeline/` framework.
 
 ### Scope: Unified Execution Model
-- **Input**: Single config file (YAML or JSON)
+- **Input**: Single config file (YAML)
 - **Output**: 67+ files (complete with Modules compatibility)
 - **Configs Tested**: 47/47 (100% compatibility)
 - **Progress Tracking**: tqdm on 5 long-running phases
@@ -53,7 +53,7 @@ grep -r "except.*pass" pipeline/
 ```
 Total Configs: 47
 ├── YAML configs (experiments/configs/): 43 ✅
-├── JSON configs (configs/): 4 ✅
+├── YAML configs (configs/): 4 ✅
 └── Pass Rate: 100% (47/47)
 ```
 
@@ -62,14 +62,13 @@ Total Configs: 47
 - ✅ `exp_003_thresh_0.05.yaml`
 - ✅ `exp_010_sde_high_uncertainty.yaml`
 - ✅ `exp_030_node_sde_strong.yaml` (primary test case)
-- ✅ `tier4_viz.json`
-- ✅ `merged.json`
+- ✅ `tier4_viz.yaml`
+- ✅ `merged.yaml`
 - ... (47 total)
 
 **Validation Details**:
 ```python
-Config.from_yaml(path)      # All 43 YAML files ✅
-Config.from_json(path)      # All 4 JSON files ✅
+Config.from_yaml(path)      # All 47 YAML files ✅
 config.validate()           # All required fields present ✅
 ```
 

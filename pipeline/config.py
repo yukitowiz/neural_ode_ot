@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,7 +96,7 @@ class SINDyConfig:
     include_interaction: bool = False
     threshold: float = 0.01
     alpha: float = 0.05
-    thresholds_grid: tuple[float, ...] = (1e-2, 1e-3, 1e-4)
+    thresholds_grid: tuple[float, ...] | list[float] | None = None
     differentiation: str = "FiniteDifference"
     feature_standardize: bool = True
     optimizer: str = "STLSQ"
@@ -163,16 +161,11 @@ class Config:
 
 
 def _read_structured(path: str) -> dict[str, Any]:
+    if yaml is None:
+        raise ImportError("PyYAML is required to load config files.")
     text = Path(path).read_text(encoding="utf-8")
-    if yaml is not None:
-        try:
-            data = yaml.safe_load(text)
-            return data or {}
-        except Exception as exc:
-            warnings.warn(f"Failed to parse YAML config {path!r}; falling back to JSON: {exc}")
-    else:
-        warnings.warn(f"PyYAML is not installed; reading structured config {path!r} as JSON instead.")
-    return json.loads(text)
+    data = yaml.safe_load(text)
+    return data or {}
 
 
 def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:

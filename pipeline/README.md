@@ -6,7 +6,7 @@
 
 ```bash
 python -m pipeline.main --dry-run
-python -m pipeline.main --config config.json
+python -m pipeline.main --config config.yaml
 ```
 
 ## 構成

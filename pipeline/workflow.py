@@ -366,25 +366,29 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 11. SINDy Global Grid Search
         # ------------------------------------------------------------------
-        self.logger.info("Running global SINDy grid search")
         sindy_diag: dict | None = None
-        try:
-            selected_traj = mean_pred_x  # [T, genes]
-            sindy_model, sindy_meta = sindy_grid_search(
-                selected_traj,
-                thresholds=self.cfg.sindy.thresholds_grid,
-            )
-            sindy_diag = sindy_meta
-            if sindy_model is not None:
-                model_path = os.path.join(out_dir, "sindy_best_model.pkl")
-                with open(model_path, "wb") as fh:
-                    pickle.dump(sindy_model, fh)
-                self.logger.info(f"SINDy best model saved to {model_path}")
-                cfg_path = os.path.join(out_dir, "sindy_best_cfg.json")
-                with open(cfg_path, "w", encoding="utf-8") as fh:
-                    json.dump(sindy_meta, fh, indent=2, default=str)
-        except Exception as e:
-            self.logger.warning(f"Global SINDy failed: {e}")
+        thresholds_grid = self.cfg.sindy.thresholds_grid
+        if thresholds_grid:
+            self.logger.info("Running global SINDy grid search")
+            try:
+                selected_traj = mean_pred_x  # [T, genes]
+                sindy_model, sindy_meta = sindy_grid_search(
+                    selected_traj,
+                    thresholds=tuple(thresholds_grid),
+                )
+                sindy_diag = sindy_meta
+                if sindy_model is not None:
+                    model_path = os.path.join(out_dir, "sindy_best_model.pkl")
+                    with open(model_path, "wb") as fh:
+                        pickle.dump(sindy_model, fh)
+                    self.logger.info(f"SINDy best model saved to {model_path}")
+                    cfg_path = os.path.join(out_dir, "sindy_best_cfg.json")
+                    with open(cfg_path, "w", encoding="utf-8") as fh:
+                        json.dump(sindy_meta, fh, indent=2, default=str)
+            except Exception as e:
+                self.logger.warning(f"Global SINDy failed: {e}")
+        else:
+            self.logger.info("Skipping global SINDy grid search (sindy.thresholds_grid is not defined).")
 
         # ------------------------------------------------------------------
         # 12. Causal analysis
