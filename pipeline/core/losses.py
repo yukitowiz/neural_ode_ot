@@ -75,15 +75,21 @@ def mmd_loss(x: torch.Tensor, y: torch.Tensor, sigma: float | None = None, weigh
 
 
 def sliced_wasserstein_loss(x: torch.Tensor, y: torch.Tensor, n_projections: int = 50, weight: float = 0.1) -> torch.Tensor:
-    n = min(x.shape[0], y.shape[0])
-    x, y = x[:n], y[:n]
-    d = x.shape[1]
+    """Compute sliced Wasserstein between two tensors by flattening samples over leading dims and projecting along last dim.
+
+    Expects x,y shaped [..., D], will flatten to [N, D] where N is total samples.
+    """
+    x_flat = x.reshape(-1, x.shape[-1])
+    y_flat = y.reshape(-1, y.shape[-1])
+    n = min(x_flat.shape[0], y_flat.shape[0])
+    x_flat, y_flat = x_flat[:n], y_flat[:n]
+    d = x_flat.shape[1]
     total = torch.tensor(0.0, device=x.device)
     for _ in range(n_projections):
         theta = torch.randn(d, device=x.device)
         theta = theta / (torch.norm(theta) + 1e-8)
-        xp = torch.sort(x @ theta)[0]
-        yp = torch.sort(y @ theta)[0]
+        xp = torch.sort(x_flat @ theta)[0]
+        yp = torch.sort(y_flat @ theta)[0]
         total = total + torch.norm(xp - yp, p=2)
     return (total / n_projections) * weight
 
