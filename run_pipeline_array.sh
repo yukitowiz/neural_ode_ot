@@ -12,48 +12,16 @@ export OMP_NUM_THREADS=20 MKL_NUM_THREADS=20 OPENBLAS_NUM_THREADS=20
 
 set -euo pipefail
 
-readonly CONFIGS=(
-  "experiments/configs/exp_001_baseline.yaml"
-  "experiments/configs/exp_002_sindy_smoothed_diff.yaml"
-  "experiments/configs/exp_003_thresh_0.02.yaml"
-  "experiments/configs/exp_003_thresh_0.05.yaml"
-  "experiments/configs/exp_003_thresh_0.1.yaml"
-  "experiments/configs/exp_003_thresh_0.2.yaml"
-  "experiments/configs/exp_004_sindy_smoothed_thresh_0_05.yaml"
-  "experiments/configs/exp_005_finite_thresh_0_05.yaml"
-  "experiments/configs/exp_006_spline_thresh_0_05.yaml"
-  "experiments/configs/exp_007_degree1_smoothed_thresh_0_05.yaml"
-  "experiments/configs/exp_008_smooth_thresh_0_05_alpha_0_01.yaml"
-  "experiments/configs/exp_009_smooth_thresh_0_05_alpha_0_05.yaml"
-  "experiments/configs/exp_010_smooth_thresh_0_05_alpha_0_1.yaml"
-  "experiments/configs/exp_011_degree1_finite_thresh_0_05.yaml"
-  "experiments/configs/exp_012_smooth_thresh_0_05_alpha_0_05_forward.yaml"
-  "experiments/configs/exp_013_smooth_thresh_0_05_alpha_0_1_forward.yaml"
-  "experiments/configs/exp_014_degree1_finite_thresh_0_05_forward.yaml"
-  "experiments/configs/exp_015_node_covloss_0_1.yaml"
-  "experiments/configs/exp_016_node_covloss_0_5.yaml"
-  "experiments/configs/exp_017_ot_eps_0_05.yaml"
-  "experiments/configs/exp_018_ot_eps_0_5.yaml"
-  "experiments/configs/exp_019_node_mmd_0_1.yaml"
-  "experiments/configs/exp_020_node_mmd_0_5.yaml"
-  "experiments/configs/exp_021_node_swd_0_1.yaml"
-  "experiments/configs/exp_022_node_swd_0_5.yaml"
-  "experiments/configs/exp_023_node_swd_0_1.yaml"
-  "experiments/configs/exp_024_node_swd_0_5.yaml"
-  "experiments/configs/exp_025_unbalanced_ot_eps_0_05.yaml"
-  "experiments/configs/exp_026_unbalanced_ot_eps_0_05_regm_2.yaml"
-  "experiments/configs/exp_027_trapping_sindy_degree1.yaml"
-  "experiments/configs/exp_028_trapping_sindy_degree2.yaml"
-  "experiments/configs/exp_029_node_sde.yaml"
-  "experiments/configs/exp_030_node_sde_strong.yaml"
-  "experiments/configs/exp_thresh_0.01.yaml"
-  "experiments/configs/exp_thresh_0.02.yaml"
-  "experiments/configs/exp_thresh_0.05.yaml"
-  "experiments/configs/exp_thresh_0.1.yaml"
-  "experiments/configs/exp_thresh_0.2.yaml"
-  "experiments/configs/phase2_ot_gene_filter.yaml"
-  "experiments/configs/phase3_advanced_visualization.yaml"
-)
+# Read config list from external file (one YAML path per line). Set CONFIG_LIST env var to override the default path.
+CONFIG_LIST=${CONFIG_LIST:-configs/config_list.txt}
+
+if [[ ! -f "$CONFIG_LIST" ]]; then
+  echo "Config list not found: $CONFIG_LIST"
+  exit 1
+fi
+
+# Load non-empty, non-comment lines into CONFIGS array
+mapfile -t CONFIGS < <(grep -vE '^\s*(#|$)' "$CONFIG_LIST")
 
 mkdir -p logs results
 
