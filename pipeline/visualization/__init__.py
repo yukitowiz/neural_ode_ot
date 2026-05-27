@@ -6,7 +6,7 @@ from .trajectories import (
     plot_umap_trajectory_with_arrows,
 )
 from .phase_space import plot_phase_portrait
-from .heatmaps import plot_expression_heatmap
+from .heatmaps import plot_expression_heatmap, plot_hierarchical_clustermap
 from .markers import (
     save_marker_plots,
     plot_marker_cluster_summary,
@@ -35,6 +35,7 @@ __all__ = [
     "plot_umap_trajectory_with_arrows",
     "plot_phase_portrait",
     "plot_expression_heatmap",
+    "plot_hierarchical_clustermap",
     "save_marker_plots",
     "plot_marker_cluster_summary",
     "plot_marker_trajectory_comparison",

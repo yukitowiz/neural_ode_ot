@@ -55,3 +55,46 @@ def plot_expression_heatmap(
         fontsize=12, fontweight="bold",
     )
     save_plot(fig, os.path.join(out_dir, "expression_heatmap.png"))
+
+
+def plot_hierarchical_clustermap(
+    pred_x_node: np.ndarray,
+    adata_train,
+    out_dir: str,
+    n_genes_show: int = 100,
+) -> None:
+    """[Tier 4-HC] Hierarchical clustering heatmap (Clustermap) of gene trajectories."""
+    if not _HAVE_SNS:
+        return
+
+    import pandas as pd
+    gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+    scaler = StandardScaler()
+    gene_norm = scaler.fit_transform(gene_trajs)
+
+    # Select top variance genes
+    gene_vars = np.var(gene_norm, axis=1)
+    top_idx = np.argsort(gene_vars)[-min(n_genes_show, len(gene_vars)):][::-1]
+    subset = gene_norm[top_idx]
+    gene_names = adata_train.var_names[top_idx]
+
+    df = pd.DataFrame(subset, index=gene_names, columns=[f"T{i}" for i in range(subset.shape[1])])
+
+    # Generate Clustermap
+    g = sns.clustermap(
+        df,
+        cmap="RdBu_r",
+        center=0,
+        z_score=None,  # Already normalized
+        col_cluster=True,
+        row_cluster=True,
+        figsize=(14, 12),
+        cbar_kws={"label": "Expression (scaled)"},
+    )
+    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {n_genes_show})", 
+                    fontsize=16, fontweight="bold", y=1.02)
+    
+    # Save the figure object directly using save_plot helper
+    p = os.path.join(out_dir, "hierarchical_clustermap.png")
+    g.savefig(p, dpi=300, bbox_inches='tight')
+    plt.close(g.fig)

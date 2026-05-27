@@ -315,6 +315,14 @@ class NeuralODEPipeline:
         except Exception as e:
             self.logger.warning(f"plot_expression_heatmap failed: {e}")
 
+        # Hierarchical Clustermap
+        try:
+            from pipeline.visualization import plot_hierarchical_clustermap
+            plot_hierarchical_clustermap(pred_x_node, adata_train, kinematics_dir, n_genes_show=100)
+            self.logger.info("Saved hierarchical_clustermap.png")
+        except Exception as e:
+            self.logger.warning(f"plot_hierarchical_clustermap failed: {e}")
+
         # Phase portrait
         try:
             plot_phase_portrait(pred_x_node, kinematics_dir)
