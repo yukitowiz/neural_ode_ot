@@ -39,3 +39,7 @@ experiments/configs/exp_thresh_0.1.yaml
 experiments/configs/exp_thresh_0.2.yaml
 experiments/configs/phase2_ot_gene_filter.yaml
 experiments/configs/phase3_advanced_visualization.yaml
+configs/merged.yaml
+configs/tier2.yaml
+configs/tier3.yaml
+configs/tier4_viz.yaml

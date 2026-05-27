@@ -83,8 +83,10 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
     for th in tqdm(thresholds, desc="SINDy Grid Search"):
         logger.info("SINDy grid search trial start: threshold=%s", th)
         start = time.perf_counter()
+        poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
+
         try:
-            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=ps.PolynomialLibrary(degree=3))
+            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=poly)
             model.fit(x, t=t)
             score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
             elapsed = time.perf_counter() - start
