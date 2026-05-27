@@ -6,6 +6,10 @@ data:
     gtex_all_h5ad: "./data/gtex.h5ad"
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
 
+ae:
+    use_covariance_loss: true
+    cov_loss_weight: 0.1
+
 gene_filtering:
     filter_low_variance: true
     variance_percentile: 30

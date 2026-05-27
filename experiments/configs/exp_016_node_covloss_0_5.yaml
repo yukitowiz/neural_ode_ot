@@ -10,6 +10,7 @@ sindy:
 node:
     model_type: "node"
     use_covariance_loss: true
+    cov_loss_weight: 0.5
     use_mmd_loss: false
     use_swd_loss: false
     trapping_enabled: false

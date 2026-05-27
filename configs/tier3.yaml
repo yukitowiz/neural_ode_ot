@@ -28,3 +28,6 @@ sindy:
   degree: 2
   include_interaction: false
   thresholds_grid: [0.01, 0.001, 0.0001]
+outputs:
+  enable_tier3_viz: true
+  enable_tier4_viz: false

@@ -11,6 +11,7 @@ node:
     model_type: "node"
     use_covariance_loss: false
     use_mmd_loss: true
+    mmd_loss_weight: 0.5
     use_swd_loss: false
     trapping_enabled: false
 ot:

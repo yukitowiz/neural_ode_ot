@@ -8,7 +8,7 @@ sindy:
     degree: 2
     differentiation: "SmoothedFiniteDifference"
     optimizer: "STLSQ"
-    alpha: 0.05
+    alpha: 0.01
     feature_standardize: true
 node:
     model_type: "node"

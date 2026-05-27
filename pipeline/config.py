@@ -42,9 +42,9 @@ class AutoencoderConfig:
     hidden_dim: int = 64
     epochs: int = 30
     lr: float = 1e-3
-    use_covariance_loss: bool = True
+    use_covariance_loss: bool = False
     cov_loss_weight: float = 0.05
-    use_distribution_matching: bool = True
+    use_distribution_matching: bool = False
     mmd_weight: float = 0.05
     swd_weight: float = 0.05
     ae_pretrain_epochs: int = 30
@@ -123,6 +123,8 @@ class OutputConfig:
     keep_code_snapshot: bool = True
     dpi: int = 300
     plot_dir_name: str = "plots"
+    enable_tier3_viz: bool = False  # Stratified UMAP
+    enable_tier4_viz: bool = False  # Full advanced suite
 
 
 @dataclass

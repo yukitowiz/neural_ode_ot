@@ -6,6 +6,10 @@ data:
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
 node:
     model_type: "node"
+outputs:
+    save_plots: true
+    enable_tier3_viz: true
+    dpi: 300
 phase3:
     umap_optimization_enabled: true
     umap_param_grid:

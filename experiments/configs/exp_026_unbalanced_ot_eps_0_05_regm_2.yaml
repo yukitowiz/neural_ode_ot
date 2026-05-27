@@ -14,7 +14,9 @@ node:
     use_swd_loss: false
     trapping_enabled: false
 ot:
+    sinkhorn_eps: 0.05
     unbalanced: true
+    reg_m: 2.0
 training:
     ae_pretrain_epochs: 30
     node_train_epochs: 150

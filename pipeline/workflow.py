@@ -245,50 +245,72 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 10. Visualizations (General)
         # ------------------------------------------------------------------
-        self.logger.info("Generating general visualizations")
+        if not self.cfg.outputs.save_plots:
+            self.logger.info("Skipping visualizations (outputs.save_plots is False)")
+        else:
+            self.logger.info("Generating general visualizations")
 
-        # UMAP Tier 1
-        try:
-            cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train, kinematics_dir)
-            self.logger.info("Saved umap_gene_clusters_tier1.png")
-        except Exception as e:
-            self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
-            cluster_labels = None
+            # UMAP Tier 1
+            try:
+                cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train, kinematics_dir)
+                self.logger.info("Saved umap_gene_clusters_tier1.png")
+            except Exception as e:
+                self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
+                cluster_labels = None
 
-        # UMAP Tier 3-2
-        try:
-            plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, kinematics_dir)
-            self.logger.info("Saved umap_gene_clusters_tier3_stratified.png")
-        except Exception as e:
-            self.logger.warning(f"plot_umap_gene_trajectories_tier3_stratified failed: {e}")
+            # Tier 3 Stratified UMAP
+            if self.cfg.outputs.enable_tier3_viz or self.cfg.outputs.enable_tier4_viz:
+                try:
+                    plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, kinematics_dir)
+                    self.logger.info("Saved umap_gene_clusters_tier3_stratified.png")
+                except Exception as e:
+                    self.logger.warning(f"plot_umap_gene_trajectories_tier3_stratified failed: {e}")
 
-        # PCA + arrows
-        try:
-            plot_pca_trajectory_with_arrows(pred_x_node, kinematics_dir)
-            self.logger.info("Saved pca_trajectory_with_arrows.png")
-        except Exception as e:
-            self.logger.warning(f"plot_pca_trajectory_with_arrows failed: {e}")
+            # Tier 4 Advanced Visualizations
+            if self.cfg.outputs.enable_tier4_viz:
+                self.logger.info("Generating Tier 4 advanced visualizations")
+                
+                # PCA + arrows
+                try:
+                    plot_pca_trajectory_with_arrows(pred_x_node, kinematics_dir)
+                    self.logger.info("Saved pca_trajectory_with_arrows.png")
+                except Exception as e:
+                    self.logger.warning(f"plot_pca_trajectory_with_arrows failed: {e}")
 
-        # UMAP + arrows
-        try:
-            plot_umap_trajectory_with_arrows(pred_x_node, kinematics_dir)
-            self.logger.info("Saved umap_trajectory_with_arrows.png")
-        except Exception as e:
-            self.logger.warning(f"plot_umap_trajectory_with_arrows failed: {e}")
+                # UMAP + arrows
+                try:
+                    plot_umap_trajectory_with_arrows(pred_x_node, kinematics_dir)
+                    self.logger.info("Saved umap_trajectory_with_arrows.png")
+                except Exception as e:
+                    self.logger.warning(f"plot_umap_trajectory_with_arrows failed: {e}")
 
-        # Kinematic ablation
-        try:
-            plot_kinematic_ablation_umap(pred_x_node, adata_train, kinematics_dir)
-            self.logger.info("Saved kinematic ablation UMAPs")
-        except Exception as e:
-            self.logger.warning(f"plot_kinematic_ablation_umap failed: {e}")
-        
-        # Global gene analysis plots
-        try:
-            plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, kinematics_dir)
-            self.logger.info("Saved global_ranked_genes_by_variance.png")
-        except Exception as e:
-            self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
+                # Kinematic ablation
+                try:
+                    plot_kinematic_ablation_umap(pred_x_node, adata_train, kinematics_dir)
+                    self.logger.info("Saved kinematic ablation UMAPs")
+                except Exception as e:
+                    self.logger.warning(f"plot_kinematic_ablation_umap failed: {e}")
+                
+                # Phase portrait
+                try:
+                    plot_phase_portrait(pred_x_node, kinematics_dir)
+                    self.logger.info("Saved phase_portrait.png")
+                except Exception as e:
+                    self.logger.warning(f"plot_phase_portrait failed: {e}")
+
+                # Expression heatmap
+                try:
+                    plot_expression_heatmap(pred_x_node, adata_train, kinematics_dir, n_genes_show=50)
+                    self.logger.info("Saved expression_heatmap.png")
+                except Exception as e:
+                    self.logger.warning(f"plot_expression_heatmap failed: {e}")
+
+            # Global gene analysis plots (Always run if save_plots is True)
+            try:
+                plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, kinematics_dir)
+                self.logger.info("Saved global_ranked_genes_by_variance.png")
+            except Exception as e:
+                self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
         
         try:
             plot_gene_rank_top20_barchart(adata_train, mean_pred_x, kinematics_dir)

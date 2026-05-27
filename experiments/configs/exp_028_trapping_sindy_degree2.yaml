@@ -5,7 +5,7 @@ data:
     gtex_brain_h5ad: "./data/gtex_brain.h5ad"
 sindy:
     threshold: 0.05
-    degree: 1
+    degree: 2
     differentiation: "FiniteDifference"
 node:
     model_type: "node"

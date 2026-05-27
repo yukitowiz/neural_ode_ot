@@ -12,6 +12,7 @@ node:
     use_covariance_loss: false
     use_mmd_loss: false
     use_swd_loss: true
+    swd_loss_weight: 0.1
     trapping_enabled: false
 ot:
     unbalanced: false
