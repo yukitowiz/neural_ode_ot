@@ -11,8 +11,6 @@ from sklearn.preprocessing import StandardScaler
 from torchdiffeq import odeint
 from tqdm.auto import tqdm
 
-from pipeline.config import Config
-from pipeline.core import build_ot_trajectory_highres, load_data, train_autoencoder, train_node
 from pipeline.analysis import (
     compute_all_metrics,
     compute_dynamic_features,
@@ -21,30 +19,41 @@ from pipeline.analysis import (
 )
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.sindy import sindy_grid_search
-from pipeline.utils import Logger
+from pipeline.config import Config
+from pipeline.core import (
+    build_ot_trajectory_highres,
+    load_data,
+    train_autoencoder,
+    train_node,
+)
 from pipeline.export import save_top_gene_ranks_text
-from target_gene_sets import flatten_target_genes, iter_target_genes_within_data, summary_header_lines
+from pipeline.utils import Logger
 from pipeline.visualization import (
-    plot_umap_gene_trajectories,
-    plot_umap_gene_trajectories_tier3_stratified,
-    plot_pca_trajectory_with_arrows,
-    plot_umap_trajectory_with_arrows,
-    plot_kinematic_ablation_umap,
-    plot_expression_heatmap,
-    plot_phase_portrait,
-    plot_selected_genes_lineplot,
-    save_marker_plots,
-    plot_marker_cluster_summary,
-    plot_marker_trajectory_comparison,
-    plot_target_gene_rank_table,
-    plot_similar_genes_correlation_heatmap,
-    plot_cluster_summary_panel,
     plot_cluster_ranked_genes_table,
     plot_cluster_representative_trajectories,
+    plot_cluster_summary_panel,
     plot_cluster_top_trajectories,
-    plot_global_ranked_genes_by_variance,
+    plot_expression_heatmap,
     plot_gene_rank_top20_barchart,
+    plot_global_ranked_genes_by_variance,
+    plot_kinematic_ablation_umap,
+    plot_marker_cluster_summary,
+    plot_marker_trajectory_comparison,
+    plot_pca_trajectory_with_arrows,
+    plot_phase_portrait,
+    plot_selected_genes_lineplot,
+    plot_similar_genes_correlation_heatmap,
+    plot_target_gene_rank_table,
+    plot_umap_gene_trajectories,
+    plot_umap_gene_trajectories_tier3_stratified,
+    plot_umap_trajectory_with_arrows,
     plot_uncertainty_bands_top_genes,
+    save_marker_plots,
+)
+from target_gene_sets import (
+    flatten_target_genes,
+    iter_target_genes_within_data,
+    summary_header_lines,
 )
 
 
@@ -61,7 +70,9 @@ def _sample_node_predictions(
     with torch.no_grad():
         for _ in range(n_samples):
             z0_noisy = z0 + torch.randn_like(z0) * 0.1
-            pred_z = odeint(node_vf, z0_noisy.to(device), t_continuous.to(device), method="rk4")
+            pred_z = odeint(
+                node_vf, z0_noisy.to(device), t_continuous.to(device), method="rk4"
+            )
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
 
@@ -74,18 +85,18 @@ class NeuralODEPipeline:
 
     def run(self) -> dict:
         out_dir = self.cfg.output_dir
-        
+
         # Create output subdirectories
         plots_dir = os.path.join(out_dir, "plots")
         clusters_dir = os.path.join(plots_dir, "clusters")
         kinematics_dir = os.path.join(plots_dir, "kinematics")
         markers_dir = os.path.join(plots_dir, "markers")
-        
+
         Path(plots_dir).mkdir(parents=True, exist_ok=True)
         Path(clusters_dir).mkdir(parents=True, exist_ok=True)
         Path(kinematics_dir).mkdir(parents=True, exist_ok=True)
         Path(markers_dir).mkdir(parents=True, exist_ok=True)
-        
+
         # Print output directory explicitly
         self.logger.info(f"Output directory: {os.path.abspath(out_dir)}")
 
@@ -93,7 +104,9 @@ class NeuralODEPipeline:
         # 1. Data
         # ------------------------------------------------------------------
         self.logger.info("Loading data")
-        adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(self.cfg.data)
+        adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
+            self.cfg.data
+        )
 
         # ------------------------------------------------------------------
         # 2. Autoencoder
@@ -124,15 +137,23 @@ class NeuralODEPipeline:
         # 4. Neural ODE / SDE
         # ------------------------------------------------------------------
         self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
-        node_model = train_node(ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device)
+        node_model = train_node(
+            ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device
+        )
 
         # ------------------------------------------------------------------
         # 5. MC-Dropout inference -> expression space
         # ------------------------------------------------------------------
         self.logger.info(f"Running MC-Dropout inference (n={self.cfg.mc_samples})")
-        t_continuous = torch.linspace(t_train.min().item(), t_train.max().item(), steps=50)
+        t_continuous = torch.linspace(
+            t_train.min().item(), t_train.max().item(), steps=50
+        )
         pred_z_samples = _sample_node_predictions(
-            node_model, ot_trajs[0], t_continuous, n_samples=self.cfg.mc_samples, device=self.cfg.device
+            node_model,
+            ot_trajs[0],
+            t_continuous,
+            n_samples=self.cfg.mc_samples,
+            device=self.cfg.device,
         )
 
         self.logger.info("Decoding to expression space")
@@ -143,11 +164,13 @@ class NeuralODEPipeline:
             for s in range(n_samp):
                 decoded = ae_model.decode(pred_z_samples[s].to(self.cfg.device)).cpu()
                 pred_x_list.append(decoded.unsqueeze(0))
-            pred_x_samples = torch.cat(pred_x_list, dim=0)  # [n_samples, T, cells, genes]
+            pred_x_samples = torch.cat(
+                pred_x_list, dim=0
+            )  # [n_samples, T, cells, genes]
 
-        mean_pred_x = pred_x_samples.mean(dim=(0, 2)).numpy()   # [T, genes]
-        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy()     # [T, genes]
-        pred_x_node = pred_x_samples.mean(dim=0).numpy()        # [T, cells, genes]
+        mean_pred_x = pred_x_samples.mean(dim=(0, 2)).numpy()  # [T, genes]
+        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy()  # [T, genes]
+        pred_x_node = pred_x_samples.mean(dim=0).numpy()  # [T, cells, genes]
 
         # ------------------------------------------------------------------
         # 6. Metrics
@@ -167,11 +190,13 @@ class NeuralODEPipeline:
         gene_rank_scores = np.var(mean_pred_x, axis=0)
         gene_rank_order = np.argsort(gene_rank_scores)[::-1]
         gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
-        
+
         ranking_lines = ["Top 20 genes by trajectory variance:"]
         for i, gene in enumerate(gene_ranked_names[:20], start=1):
-            ranking_lines.append(f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i-1]]:.6f}")
-        
+            ranking_lines.append(
+                f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i - 1]]:.6f}"
+            )
+
         # Export gene rankings to text file
         try:
             save_top_gene_ranks_text(adata_train, mean_pred_x, out_dir, top_n=20)
@@ -183,9 +208,11 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        x_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(mean_pred_x)
+        x_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(
+            mean_pred_x
+        )
         kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
-            dynamic_features, 
+            dynamic_features,
             n_clusters=self.cfg.clustering.n_clusters,
             umap_n_neighbors=self.cfg.clustering.umap_n_neighbors,
             umap_min_dist=self.cfg.clustering.umap_min_dist,
@@ -195,19 +222,45 @@ class NeuralODEPipeline:
 
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
-        pred_x_samples_viz = [pred_x_samples[i].mean(dim=1).cpu().numpy() for i in range(pred_x_samples.shape[0])]
-        for i in tqdm(range(self.cfg.clustering.n_clusters), desc="Generating Cluster Summaries"):
+        pred_x_samples_viz = [
+            pred_x_samples[i].mean(dim=1).cpu().numpy()
+            for i in range(pred_x_samples.shape[0])
+        ]
+        for i in tqdm(
+            range(self.cfg.clustering.n_clusters), desc="Generating Cluster Summaries"
+        ):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
-                dists = np.linalg.norm(dynamic_features[indices] - kmeans.cluster_centers_[i], axis=1)
+                dists = np.linalg.norm(
+                    dynamic_features[indices] - kmeans.cluster_centers_[i], axis=1
+                )
                 top_indices = indices[np.argsort(dists)[:5]].tolist()
                 cluster_representative_genes[i] = top_indices
-                
+
                 try:
-                    plot_cluster_summary_panel(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, mean_pred_x, pred_x_samples_viz, {}, clusters_dir)
-                    plot_cluster_ranked_genes_table(i, top_indices, dists[np.argsort(dists)[:5]], adata_train, clusters_dir)
-                    plot_cluster_representative_trajectories(i, top_indices, adata_train, mean_pred_x, clusters_dir)
-                    plot_cluster_top_trajectories(i, top_indices, adata_train, mean_pred_x, clusters_dir, n_top=3)
+                    plot_cluster_summary_panel(
+                        i,
+                        top_indices,
+                        dists[np.argsort(dists)[:5]],
+                        adata_train,
+                        mean_pred_x,
+                        pred_x_samples_viz,
+                        {},
+                        clusters_dir,
+                    )
+                    plot_cluster_ranked_genes_table(
+                        i,
+                        top_indices,
+                        dists[np.argsort(dists)[:5]],
+                        adata_train,
+                        clusters_dir,
+                    )
+                    plot_cluster_representative_trajectories(
+                        i, top_indices, adata_train, mean_pred_x, clusters_dir
+                    )
+                    plot_cluster_top_trajectories(
+                        i, top_indices, adata_train, mean_pred_x, clusters_dir, n_top=3
+                    )
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
@@ -218,23 +271,27 @@ class NeuralODEPipeline:
         sindy_cluster_results = {}
         try:
             sindy_cluster_results = run_cluster_sindy_analysis(
-                x_traj, cluster_representative_genes, t_continuous.numpy(), adata_train, self.cfg.sindy
+                x_traj,
+                cluster_representative_genes,
+                t_continuous.numpy(),
+                adata_train,
+                self.cfg.sindy,
             )
             # Save JSON format (for data processing)
             with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
                 json.dump(sindy_cluster_results, f, indent=2)
-            
+
             # Save text format (for readability) - split by cluster
             all_equations = []
             for c, result in sindy_cluster_results.items():
                 txt_file = os.path.join(out_dir, f"sindy_cluster_{c}_equations.txt")
                 with open(txt_file, "w") as f:
-                    eq_str = result.get("equation", "N/A")
+                    eq_str = result.get("equations", "N/A")
                     f.write(f"Cluster {c} Equations\n")
                     f.write("=" * 40 + "\n")
                     f.write(eq_str + "\n")
                 all_equations.append((c, eq_str))
-            
+
             # Save unified text file
             with open(os.path.join(out_dir, "sindy_equations.txt"), "w") as f:
                 for c, eq_str in all_equations:
@@ -252,7 +309,9 @@ class NeuralODEPipeline:
 
             # UMAP Tier 1
             try:
-                cluster_labels = plot_umap_gene_trajectories(pred_x_node, adata_train, kinematics_dir)
+                cluster_labels = plot_umap_gene_trajectories(
+                    pred_x_node, adata_train, kinematics_dir
+                )
                 self.logger.info("Saved umap_gene_clusters_tier1.png")
             except Exception as e:
                 self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
@@ -261,15 +320,19 @@ class NeuralODEPipeline:
             # Tier 3 Stratified UMAP
             if self.cfg.outputs.enable_tier3_viz or self.cfg.outputs.enable_tier4_viz:
                 try:
-                    plot_umap_gene_trajectories_tier3_stratified(pred_x_node, adata_train, kinematics_dir)
+                    plot_umap_gene_trajectories_tier3_stratified(
+                        pred_x_node, adata_train, kinematics_dir
+                    )
                     self.logger.info("Saved umap_gene_clusters_tier3_stratified.png")
                 except Exception as e:
-                    self.logger.warning(f"plot_umap_gene_trajectories_tier3_stratified failed: {e}")
+                    self.logger.warning(
+                        f"plot_umap_gene_trajectories_tier3_stratified failed: {e}"
+                    )
 
             # Tier 4 Advanced Visualizations
             if self.cfg.outputs.enable_tier4_viz:
                 self.logger.info("Generating Tier 4 advanced visualizations")
-                
+
                 # PCA + arrows
                 try:
                     plot_pca_trajectory_with_arrows(pred_x_node, kinematics_dir)
@@ -286,11 +349,13 @@ class NeuralODEPipeline:
 
                 # Kinematic ablation
                 try:
-                    plot_kinematic_ablation_umap(pred_x_node, adata_train, kinematics_dir)
+                    plot_kinematic_ablation_umap(
+                        pred_x_node, adata_train, kinematics_dir
+                    )
                     self.logger.info("Saved kinematic ablation UMAPs")
                 except Exception as e:
                     self.logger.warning(f"plot_kinematic_ablation_umap failed: {e}")
-                
+
                 # Phase portrait
                 try:
                     plot_phase_portrait(pred_x_node, kinematics_dir)
@@ -300,39 +365,54 @@ class NeuralODEPipeline:
 
                 # Expression heatmap
                 try:
-                    plot_expression_heatmap(pred_x_node, adata_train, kinematics_dir, n_genes_show=50)
+                    plot_expression_heatmap(
+                        pred_x_node, adata_train, kinematics_dir, n_genes_show=50
+                    )
                     self.logger.info("Saved expression_heatmap.png")
                 except Exception as e:
                     self.logger.warning(f"plot_expression_heatmap failed: {e}")
 
             # Global gene analysis plots (Always run if save_plots is True)
             try:
-                plot_global_ranked_genes_by_variance(adata_train, mean_pred_x, kinematics_dir)
+                plot_global_ranked_genes_by_variance(
+                    adata_train, mean_pred_x, kinematics_dir
+                )
                 self.logger.info("Saved global_ranked_genes_by_variance.png")
             except Exception as e:
                 self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
-        
+
         try:
             plot_gene_rank_top20_barchart(adata_train, mean_pred_x, kinematics_dir)
             self.logger.info("Saved gene_rank_top20.png")
         except Exception as e:
             self.logger.warning(f"plot_gene_rank_top20_barchart failed: {e}")
-        
+
         try:
-            plot_uncertainty_bands_top_genes(adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), kinematics_dir, top_n=5)
+            plot_uncertainty_bands_top_genes(
+                adata_train,
+                mean_pred_x,
+                std_pred_x,
+                t_continuous.numpy(),
+                kinematics_dir,
+                top_n=5,
+            )
             self.logger.info("Saved uncertainty_bands_top_genes.png")
         except Exception as e:
             self.logger.warning(f"plot_uncertainty_bands_top_genes failed: {e}")
-        
+
         try:
-            plot_similar_genes_correlation_heatmap(adata_train, mean_pred_x, kinematics_dir, top_n_genes=30)
+            plot_similar_genes_correlation_heatmap(
+                adata_train, mean_pred_x, kinematics_dir, top_n_genes=30
+            )
             self.logger.info("Saved similar_genes_correlation_heatmap.png")
         except Exception as e:
             self.logger.warning(f"plot_similar_genes_correlation_heatmap failed: {e}")
 
         # Expression heatmap
         try:
-            plot_expression_heatmap(pred_x_node, adata_train, kinematics_dir, n_genes_show=50)
+            plot_expression_heatmap(
+                pred_x_node, adata_train, kinematics_dir, n_genes_show=50
+            )
             self.logger.info("Saved expression_heatmap.png")
         except Exception as e:
             self.logger.warning(f"plot_expression_heatmap failed: {e}")
@@ -340,7 +420,10 @@ class NeuralODEPipeline:
         # Hierarchical Clustermap
         try:
             from pipeline.visualization import plot_hierarchical_clustermap
-            plot_hierarchical_clustermap(pred_x_node, adata_train, kinematics_dir, n_genes_show=100)
+
+            plot_hierarchical_clustermap(
+                pred_x_node, adata_train, kinematics_dir, n_genes_show=100
+            )
             self.logger.info("Saved hierarchical_clustermap.png")
         except Exception as e:
             self.logger.warning(f"plot_hierarchical_clustermap failed: {e}")
@@ -361,35 +444,59 @@ class NeuralODEPipeline:
 
         # Marker plots
         try:
-            available_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
+            available_markers = [
+                gene
+                for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)
+            ]
             if not available_markers:
                 available_markers = flatten_target_genes()
             if not available_markers:
                 available_markers = list(adata_train.var_names[:3])
             save_marker_plots(
-                available_markers, adata_train,
-                mean_pred_x, std_pred_x,
-                t_continuous.numpy(), cluster_labels,
-                x_train, t_train, x_test, t_test,
+                available_markers,
+                adata_train,
+                mean_pred_x,
+                std_pred_x,
+                t_continuous.numpy(),
+                cluster_labels,
+                x_train,
+                t_train,
+                x_test,
+                t_test,
                 markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
                 test_age_max=self.cfg.data.test_age_max,
             )
             self.logger.info(f"Saved marker plots for: {', '.join(available_markers)}")
-            
+
             # Additional marker analysis plots
             try:
                 gene_trajectories = mean_pred_x.T  # [genes, T]
                 scaler_g = StandardScaler()
                 gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
-                
-                plot_marker_cluster_summary(available_markers, adata_train, cluster_labels, gene_trajectories_norm, kinematics_dir)
-                plot_marker_trajectory_comparison(available_markers, adata_train, mean_pred_x, std_pred_x, t_continuous.numpy(), markers_dir)
-                plot_target_gene_rank_table(available_markers, adata_train, mean_pred_x, kinematics_dir)
+
+                plot_marker_cluster_summary(
+                    available_markers,
+                    adata_train,
+                    cluster_labels,
+                    gene_trajectories_norm,
+                    kinematics_dir,
+                )
+                plot_marker_trajectory_comparison(
+                    available_markers,
+                    adata_train,
+                    mean_pred_x,
+                    std_pred_x,
+                    t_continuous.numpy(),
+                    markers_dir,
+                )
+                plot_target_gene_rank_table(
+                    available_markers, adata_train, mean_pred_x, kinematics_dir
+                )
                 self.logger.info("Saved additional marker analysis plots")
             except Exception as e:
                 self.logger.warning(f"Additional marker analysis failed: {e}")
-                
+
         except Exception as e:
             self.logger.warning(f"save_marker_plots failed: {e}")
 
@@ -418,7 +525,9 @@ class NeuralODEPipeline:
             except Exception as e:
                 self.logger.warning(f"Global SINDy failed: {e}")
         else:
-            self.logger.info("Skipping global SINDy grid search (sindy.thresholds_grid is not defined).")
+            self.logger.info(
+                "Skipping global SINDy grid search (sindy.thresholds_grid is not defined)."
+            )
 
         # ------------------------------------------------------------------
         # 12. Causal analysis
@@ -427,7 +536,9 @@ class NeuralODEPipeline:
         try:
             gene_count = min(10, mean_pred_x.shape[1])
             g_mat = granger_causality_matrix(mean_pred_x[:, :gene_count], maxlag=2)
-            np.savetxt(os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=",")
+            np.savetxt(
+                os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=","
+            )
             self.logger.info("Saved granger_pvalue_matrix.csv")
         except Exception as e:
             self.logger.warning(f"Granger causality failed: {e}")
@@ -450,12 +561,14 @@ class NeuralODEPipeline:
             "",
             "=== SINDy Cluster Diagnostics ===",
         ]
-        
+
         for c, res in sindy_cluster_results.items():
             if "error" in res:
                 summary_lines.append(f"Cluster {c}: FAILED ({res['error']})")
             else:
-                summary_lines.append(f"Cluster {c}: R2={res['r2']:.4f}, Bounded={res['forward_simulation_bounded']}")
+                summary_lines.append(
+                    f"Cluster {c}: R2={res['r2']:.4f}, Bounded={res['forward_simulation_bounded']}"
+                )
 
         summary_lines += [
             "",
