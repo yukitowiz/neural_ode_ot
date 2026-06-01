@@ -123,8 +123,15 @@ class OutputConfig:
     keep_code_snapshot: bool = True
     dpi: int = 300
     plot_dir_name: str = "plots"
-    enable_tier3_viz: bool = False  # Stratified UMAP
-    enable_tier4_viz: bool = False  # Full advanced suite
+    enable_tier3_viz: bool = False
+    enable_tier4_viz: bool = False
+
+
+@dataclass
+class CausalConfig:
+    top_n_genes: int = 20
+    maxlag: int = 2
+    p_value_threshold: float = 0.05
 
 
 @dataclass
@@ -148,6 +155,7 @@ class Config:
     clustering: ClusteringConfig = field(default_factory=ClusteringConfig)
     outputs: OutputConfig = field(default_factory=OutputConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
+    causal: CausalConfig = field(default_factory=CausalConfig)
     output_dir: str = "./results_merged"
     device: str = "cpu"
     verbose: bool = True

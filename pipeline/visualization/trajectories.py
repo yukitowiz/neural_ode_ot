@@ -148,7 +148,7 @@ def plot_umap_gene_trajectories(
             )
 
     ax.set_title(
-        f"UMAP of Gene Trajectories (Tier 1 Optimized)\n"
+        f"UMAP of Gene Trajectories (Optimized)\n"
         f"n_clusters={optimal_k}, "
         f"UMAP(n_neighbors={best_params['n_neighbors']}, min_dist={best_params['min_dist']})",
         fontsize=12, fontweight="bold",
@@ -156,8 +156,66 @@ def plot_umap_gene_trajectories(
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
     plt.colorbar(sc, ax=ax, label="Gene Cluster")
-    save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_tier1.png"))
+    save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_auto.png"))
     return cluster_labels_full
+
+
+def plot_umap_kinematic_clusters(
+    pred_x_node: np.ndarray,
+    cluster_labels_dyn: np.ndarray,
+    adata_train,
+    out_dir: str,
+) -> None:
+    """Explicitly visualize the provided kinematic clusters on UMAP."""
+    gene_trajs = pred_x_node.mean(axis=1).T
+    scaler = StandardScaler()
+    gene_norm = scaler.fit_transform(gene_trajs)
+
+    # Use the same filter logic as auto-plot to ensure spatial consistency
+    gene_norm_filtered, selected_idx = _filter_low_variance_genes(
+        gene_norm, adata_train.var_names.tolist(), variance_threshold=0.1
+    )
+    labels_selected = cluster_labels_dyn[selected_idx]
+    n_clusters = len(np.unique(cluster_labels_dyn))
+
+    # Optimize UMAP parameters for this filtered set
+    best_params, best_emb = _optimize_umap_parameters(gene_norm_filtered)
+
+    fig, ax = plt.subplots(figsize=(10, 8))
+    sc = ax.scatter(
+        best_emb[:, 0], best_emb[:, 1],
+        c=labels_selected, cmap="tab10", s=20, alpha=0.7,
+        edgecolors="gray", linewidth=0.5,
+    )
+
+    # Re-draw markers
+    marker_groups = genes_in_data(adata_train.var_names)
+    marker_idx_full = [
+        i for i, g in enumerate(adata_train.var_names)
+        if any(g in genes for genes in marker_groups.values())
+    ]
+    for idx_full in marker_idx_full:
+        hits = np.where(selected_idx == idx_full)[0]
+        if len(hits):
+            i_f = hits[0]
+            ax.scatter(best_emb[i_f, 0], best_emb[i_f, 1],
+                       color="red", s=150, edgecolors="black", linewidth=1.5, zorder=5, marker="*")
+            ax.annotate(
+                str(adata_train.var_names[idx_full]),
+                (best_emb[i_f, 0], best_emb[i_f, 1]),
+                textcoords="offset points", xytext=(5, 5), fontsize=9, fontweight="bold",
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
+            )
+
+    ax.set_title(
+        f"UMAP of Kinematic Clusters\nn_clusters={n_clusters}, "
+        f"UMAP(n_neighbors={best_params['n_neighbors']}, min_dist={best_params['min_dist']})",
+        fontsize=12, fontweight="bold",
+    )
+    ax.set_xlabel("UMAP 1", fontsize=11)
+    ax.set_ylabel("UMAP 2", fontsize=11)
+    plt.colorbar(sc, ax=ax, label="Kinematic Cluster")
+    save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_kinematic.png"))
 
 
 def plot_umap_gene_trajectories_tier3_stratified(

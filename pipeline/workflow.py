@@ -307,15 +307,24 @@ class NeuralODEPipeline:
         else:
             self.logger.info("Generating general visualizations")
 
-            # UMAP Tier 1
+            # UMAP (Auto-estimated clusters)
             try:
-                cluster_labels = plot_umap_gene_trajectories(
+                plot_umap_gene_trajectories(
                     pred_x_node, adata_train, kinematics_dir
                 )
-                self.logger.info("Saved umap_gene_clusters_tier1.png")
+                self.logger.info("Saved umap_gene_clusters_auto.png")
             except Exception as e:
                 self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
-                cluster_labels = None
+
+            # UMAP (Kinematic clusters from Section 8)
+            try:
+                from pipeline.visualization import plot_umap_kinematic_clusters
+                plot_umap_kinematic_clusters(
+                    pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
+                )
+                self.logger.info("Saved umap_gene_clusters_kinematic.png")
+            except Exception as e:
+                self.logger.warning(f"plot_umap_kinematic_clusters failed: {e}")
 
             # Tier 3 Stratified UMAP
             if self.cfg.outputs.enable_tier3_viz or self.cfg.outputs.enable_tier4_viz:
@@ -442,35 +451,43 @@ class NeuralODEPipeline:
         except Exception as e:
             self.logger.warning(f"plot_selected_genes_lineplot failed: {e}")
 
-        # Marker plots
+        # Marker plots (Known Positive Controls)
         try:
-            available_markers = [
-                gene
-                for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)
-            ]
+            available_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
             if not available_markers:
                 available_markers = flatten_target_genes()
             if not available_markers:
                 available_markers = list(adata_train.var_names[:3])
+
             save_marker_plots(
-                available_markers,
-                adata_train,
-                mean_pred_x,
-                std_pred_x,
-                t_continuous.numpy(),
-                cluster_labels,
-                x_train,
-                t_train,
-                x_test,
-                t_test,
+                available_markers, adata_train,
+                mean_pred_x, std_pred_x,
+                t_continuous.numpy(), cluster_labels,
+                x_train, t_train, x_test, t_test,
                 markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
                 test_age_max=self.cfg.data.test_age_max,
             )
-            self.logger.info(f"Saved marker plots for: {', '.join(available_markers)}")
+            self.logger.info(f"Saved known marker plots for: {', '.join(available_markers)}")
+
+            # --- Novel Data-Driven Marker Plots ---
+            novel_markers_dir = os.path.join(plots_dir, "novel_markers")
+            Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
+
+            save_marker_plots(
+                novel_markers, adata_train,
+                mean_pred_x, std_pred_x,
+                t_continuous.numpy(), cluster_labels,
+                x_train, t_train, x_test, t_test,
+                novel_markers_dir,
+                test_age_min=self.cfg.data.test_age_min,
+                test_age_max=self.cfg.data.test_age_max,
+            )
+            self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir}")
 
             # Additional marker analysis plots
             try:
+
                 gene_trajectories = mean_pred_x.T  # [genes, T]
                 scaler_g = StandardScaler()
                 gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
@@ -532,14 +549,35 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 12. Causal analysis
         # ------------------------------------------------------------------
-        self.logger.info("Running causal (Granger) analysis")
+        self.logger.info(f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)")
         try:
-            gene_count = min(10, mean_pred_x.shape[1])
-            g_mat = granger_causality_matrix(mean_pred_x[:, :gene_count], maxlag=2)
+            from pipeline.analysis.causal import granger_causality_matrix
+            from pipeline.visualization import plot_causal_network
+            
+            # Use top N genes by variance for network analysis
+            gene_count = min(self.cfg.causal.top_n_genes, mean_pred_x.shape[1])
+            top_v_idx = np.argsort(np.var(mean_pred_x, axis=0))[::-1][:gene_count]
+            
+            selected_data = mean_pred_x[:, top_v_idx]
+            selected_names = [adata_train.var_names[i] for i in top_v_idx]
+            
+            g_mat = granger_causality_matrix(selected_data, maxlag=self.cfg.causal.maxlag)
+            
+            # Save matrix
             np.savetxt(
                 os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=","
             )
             self.logger.info("Saved granger_pvalue_matrix.csv")
+            
+            # Save network visualization
+            plot_causal_network(
+                g_mat, 
+                selected_names, 
+                p_threshold=self.cfg.causal.p_value_threshold, 
+                out_dir=out_dir
+            )
+            self.logger.info("Saved causal_network.png")
+            
         except Exception as e:
             self.logger.warning(f"Granger causality failed: {e}")
 

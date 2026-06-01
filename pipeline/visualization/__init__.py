@@ -1,6 +1,7 @@
 from .base import save_plot
 from .trajectories import (
     plot_umap_gene_trajectories,
+    plot_umap_kinematic_clusters,
     plot_umap_gene_trajectories_tier3_stratified,
     plot_pca_trajectory_with_arrows,
     plot_umap_trajectory_with_arrows,
@@ -21,6 +22,7 @@ from .clusters import (
     plot_cluster_representative_trajectories,
     plot_cluster_top_trajectories,
 )
+from .networks import plot_causal_network
 from .gene_analysis import (
     plot_global_ranked_genes_by_variance,
     plot_gene_rank_top20_barchart,
@@ -30,6 +32,7 @@ from .gene_analysis import (
 __all__ = [
     "save_plot",
     "plot_umap_gene_trajectories",
+    "plot_umap_kinematic_clusters",
     "plot_umap_gene_trajectories_tier3_stratified",
     "plot_pca_trajectory_with_arrows",
     "plot_umap_trajectory_with_arrows",
@@ -47,6 +50,7 @@ __all__ = [
     "plot_cluster_ranked_genes_table",
     "plot_cluster_representative_trajectories",
     "plot_cluster_top_trajectories",
+    "plot_causal_network",
     "plot_global_ranked_genes_by_variance",
     "plot_gene_rank_top20_barchart",
     "plot_uncertainty_bands_top_genes",

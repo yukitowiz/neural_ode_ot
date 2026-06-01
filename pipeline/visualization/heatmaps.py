@@ -26,11 +26,15 @@ def plot_expression_heatmap(
 ) -> None:
     """[Tier 4-2] Heatmap of top-variance gene expression across timepoints."""
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+    
+    # FIX: Calculate variance on raw data to find the truly dynamic genes
+    raw_gene_vars = np.var(gene_trajs, axis=1)
+    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
+    
+    # Scale only for visualization (so colors are comparable)
     scaler = StandardScaler()
-    gene_norm = scaler.fit_transform(gene_trajs)
-
-    gene_vars = np.var(gene_norm, axis=1)
-    top_idx = np.argsort(gene_vars)[-min(n_genes_show, len(gene_vars)):][::-1]
+    gene_norm = scaler.fit_transform(gene_trajs.T).T  # Transpose correctly for scaling over time
+    
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
 
@@ -51,7 +55,7 @@ def plot_expression_heatmap(
     ax.set_xlabel("Timepoint")
     ax.set_ylabel("Gene")
     ax.set_title(
-        f"Gene Expression Heatmap (Top {min(n_genes_show, len(gene_vars))} by Variance)",
+        f"Gene Expression Heatmap (Top {len(gene_names)} by Raw Variance)",
         fontsize=12, fontweight="bold",
     )
     save_plot(fig, os.path.join(out_dir, "expression_heatmap.png"))
@@ -69,12 +73,15 @@ def plot_hierarchical_clustermap(
 
     import pandas as pd
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+    
+    # FIX: Calculate variance on raw data
+    raw_gene_vars = np.var(gene_trajs, axis=1)
+    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
+    
+    # Scale only for visualization
     scaler = StandardScaler()
-    gene_norm = scaler.fit_transform(gene_trajs)
-
-    # Select top variance genes
-    gene_vars = np.var(gene_norm, axis=1)
-    top_idx = np.argsort(gene_vars)[-min(n_genes_show, len(gene_vars)):][::-1]
+    gene_norm = scaler.fit_transform(gene_trajs.T).T
+    
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
 
@@ -91,7 +98,7 @@ def plot_hierarchical_clustermap(
         figsize=(14, 12),
         cbar_kws={"label": "Expression (scaled)"},
     )
-    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {n_genes_show})", 
+    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})", 
                     fontsize=16, fontweight="bold", y=1.02)
     
     # Save the figure object directly using save_plot helper
