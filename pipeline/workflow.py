@@ -33,6 +33,9 @@ from pipeline.visualization import (
     plot_cluster_representative_trajectories,
     plot_cluster_summary_panel,
     plot_cluster_top_trajectories,
+    plot_cluster_top_trajectories_with_violin,
+    plot_cluster_top_trajectories_with_boxplot,
+    plot_cluster_top_trajectories_scatter_overlay,
     plot_expression_heatmap,
     plot_gene_rank_top20_barchart,
     plot_global_ranked_genes_by_variance,
@@ -264,6 +267,25 @@ class NeuralODEPipeline:
                     plot_cluster_top_trajectories(
                         i, top_indices, adata_train, mean_pred_x, clusters_dir, n_top=3
                     )
+                    # New: trajectories with data distribution overlays
+                    try:
+                        plot_cluster_top_trajectories_with_violin(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_top_trajectories_with_boxplot(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_top_trajectories_scatter_overlay(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}")
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 

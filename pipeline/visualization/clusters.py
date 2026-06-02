@@ -129,3 +129,189 @@ def plot_cluster_top_trajectories(
     ax.grid(True, alpha=0.3)
 
     save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories.png"))
+
+
+def plot_cluster_top_trajectories_with_violin(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with real data distribution overlaid (violin plots).
+    
+    Parameters
+    ----------
+    x_train : [cells, genes] expression data
+    t_train : [cells] time points (continuous, will be binned)
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    # Bin time points into ~20 bins for data distribution
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    gene_names = [adata_train.var_names[i] for i in top_indices]
+    n_genes = min(len(top_indices), n_top)
+    
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        # Prepare data for violin plot
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        # Create violin data
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        # Plot violin
+        if len(parts) > 1:
+            ax.violinplot(parts, positions=positions, widths=0.7, 
+                         showmeans=False, showmedians=False, showextrema=False)
+        
+        # Overlay predicted trajectory
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted', zorder=10)
+        
+        ax.set_title(f"{gene_name} - Trajectory with Data Distribution", 
+                    fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3)
+    
+    fig.suptitle(f"Cluster {c_label}: Top Trajectories with Data Distribution (Violin)", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_with_violin.png"))
+
+
+def plot_cluster_top_trajectories_with_boxplot(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with real data distribution overlaid (box plots).
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    # Bin time points
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    n_genes = min(len(top_indices), n_top)
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        # Prepare box plot data
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        # Plot box plot
+        if len(parts) > 1:
+            ax.boxplot(parts, positions=positions, widths=0.6,
+                      patch_artist=True,
+                      boxprops=dict(facecolor='lightblue', alpha=0.7),
+                      medianprops=dict(color='blue', linewidth=2))
+        
+        # Overlay predicted trajectory
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted', zorder=10, marker='o', markersize=5)
+        
+        ax.set_title(f"{gene_name} - Trajectory with Data Distribution", 
+                    fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3, axis='y')
+    
+    fig.suptitle(f"Cluster {c_label}: Top Trajectories with Data Distribution (Box Plot)", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_with_box.png"))
+
+
+def plot_cluster_top_trajectories_scatter_overlay(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with real data points scattered (all data, semi-transparent).
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    n_genes = min(len(top_indices), n_top)
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        # Scatter real data
+        gene_data = x_train_np[:, gene_idx]
+        scatter = ax.scatter(t_train_np, gene_data, alpha=0.2, s=10, c='gray', label='Real data points')
+        
+        # Overlay predicted trajectory with confidence
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted mean', zorder=10, marker='o', markersize=5)
+        
+        ax.set_title(f"{gene_name} - Trajectory with Individual Cells", 
+                    fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3)
+    
+    fig.suptitle(f"Cluster {c_label}: Top Trajectories with Scatter Data Overlay", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_with_scatter.png"))
