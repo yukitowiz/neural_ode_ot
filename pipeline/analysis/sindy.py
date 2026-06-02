@@ -71,7 +71,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
     return results
 
 
-def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
+def sindy_grid_search(x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
     logger.info("Starting SINDy grid search: x.shape=%s thresholds=%s", x.shape, thresholds)
     best = None
     best_score = -np.inf
@@ -79,11 +79,15 @@ def sindy_grid_search(x: np.ndarray, thresholds: tuple[float, ...] = (1e-2, 1e-3
 
     # Default time array if not provided
     t = np.arange(x.shape[0])
+    
+    # Use default degree and include_interaction if cfg not provided
+    degree = cfg.degree if cfg and hasattr(cfg, 'degree') else 2
+    include_interaction = cfg.include_interaction if cfg and hasattr(cfg, 'include_interaction') else False
 
     for th in tqdm(thresholds, desc="SINDy Grid Search"):
         logger.info("SINDy grid search trial start: threshold=%s", th)
         start = time.perf_counter()
-        poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
+        poly = ps.PolynomialLibrary(degree=degree, include_interaction=include_interaction)
 
         try:
             model = ps.SINDy(optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=poly)

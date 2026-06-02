@@ -7,7 +7,12 @@ from .trajectories import (
     plot_umap_trajectory_with_arrows,
 )
 from .phase_space import plot_phase_portrait
-from .heatmaps import plot_expression_heatmap, plot_hierarchical_clustermap
+from .heatmaps import (
+    plot_expression_heatmap,
+    plot_hierarchical_clustermap,
+    plot_hierarchical_clustermap_time_ordered,
+    plot_hierarchical_clustermap_sindy_annotated,
+)
 from .markers import (
     save_marker_plots,
     plot_marker_cluster_summary,
@@ -39,6 +44,8 @@ __all__ = [
     "plot_phase_portrait",
     "plot_expression_heatmap",
     "plot_hierarchical_clustermap",
+    "plot_hierarchical_clustermap_time_ordered",
+    "plot_hierarchical_clustermap_sindy_annotated",
     "save_marker_plots",
     "plot_marker_cluster_summary",
     "plot_marker_trajectory_comparison",

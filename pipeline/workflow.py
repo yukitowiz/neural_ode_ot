@@ -37,6 +37,9 @@ from pipeline.visualization import (
     plot_gene_rank_top20_barchart,
     plot_global_ranked_genes_by_variance,
     plot_kinematic_ablation_umap,
+    plot_hierarchical_clustermap,
+    plot_hierarchical_clustermap_time_ordered,
+    plot_hierarchical_clustermap_sindy_annotated,
     plot_marker_cluster_summary,
     plot_marker_trajectory_comparison,
     plot_pca_trajectory_with_arrows,
@@ -428,14 +431,33 @@ class NeuralODEPipeline:
 
         # Hierarchical Clustermap
         try:
-            from pipeline.visualization import plot_hierarchical_clustermap
-
             plot_hierarchical_clustermap(
                 pred_x_node, adata_train, kinematics_dir, n_genes_show=100
             )
             self.logger.info("Saved hierarchical_clustermap.png")
         except Exception as e:
             self.logger.warning(f"plot_hierarchical_clustermap failed: {e}")
+
+        try:
+            plot_hierarchical_clustermap_time_ordered(
+                pred_x_node, adata_train, kinematics_dir, n_genes_show=100
+            )
+            self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
+        except Exception as e:
+            self.logger.warning(f"plot_hierarchical_clustermap_time_ordered failed: {e}")
+
+        try:
+            plot_hierarchical_clustermap_sindy_annotated(
+                pred_x_node,
+                adata_train,
+                kinematics_dir,
+                cluster_labels=cluster_labels_dyn,
+                sindy_cluster_results=sindy_cluster_results,
+                n_genes_show=100,
+            )
+            self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
+        except Exception as e:
+            self.logger.warning(f"plot_hierarchical_clustermap_sindy_annotated failed: {e}")
 
         # Phase portrait
         try:
@@ -462,7 +484,7 @@ class NeuralODEPipeline:
             save_marker_plots(
                 available_markers, adata_train,
                 mean_pred_x, std_pred_x,
-                t_continuous.numpy(), cluster_labels,
+                t_continuous.numpy(), cluster_labels_dyn,
                 x_train, t_train, x_test, t_test,
                 markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
@@ -477,7 +499,7 @@ class NeuralODEPipeline:
             save_marker_plots(
                 novel_markers, adata_train,
                 mean_pred_x, std_pred_x,
-                t_continuous.numpy(), cluster_labels,
+                t_continuous.numpy(), cluster_labels_dyn,
                 x_train, t_train, x_test, t_test,
                 novel_markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
@@ -495,7 +517,7 @@ class NeuralODEPipeline:
                 plot_marker_cluster_summary(
                     available_markers,
                     adata_train,
-                    cluster_labels,
+                    cluster_labels_dyn,
                     gene_trajectories_norm,
                     kinematics_dir,
                 )
@@ -528,6 +550,7 @@ class NeuralODEPipeline:
                 selected_traj = mean_pred_x  # [T, genes]
                 sindy_model, sindy_meta = sindy_grid_search(
                     selected_traj,
+                    cfg=self.cfg.sindy,
                     thresholds=tuple(thresholds_grid),
                 )
                 sindy_diag = sindy_meta
@@ -636,5 +659,5 @@ class NeuralODEPipeline:
             "mean_pred_x": mean_pred_x,
             "std_pred_x": std_pred_x,
             "pred_x_node": pred_x_node,
-            "cluster_labels": cluster_labels,
+            "cluster_labels": cluster_labels_dyn,
         }
