@@ -29,6 +29,12 @@ from .clusters import (
     plot_cluster_top_trajectories_with_violin,
     plot_cluster_top_trajectories_with_boxplot,
     plot_cluster_top_trajectories_scatter_overlay,
+    plot_cluster_top_trajectories_with_violin_unified_yaxis,
+    plot_cluster_top_trajectories_with_boxplot_unified_yaxis,
+    plot_cluster_top_trajectories_scatter_unified_yaxis,
+    plot_cluster_markers_multi_gene_violin,
+    plot_cluster_markers_multi_gene_boxplot,
+    plot_cluster_markers_multi_gene_scatter,
 )
 from .networks import plot_causal_network
 from .gene_analysis import (
@@ -63,6 +69,12 @@ __all__ = [
     "plot_cluster_top_trajectories_with_violin",
     "plot_cluster_top_trajectories_with_boxplot",
     "plot_cluster_top_trajectories_scatter_overlay",
+    "plot_cluster_top_trajectories_with_violin_unified_yaxis",
+    "plot_cluster_top_trajectories_with_boxplot_unified_yaxis",
+    "plot_cluster_top_trajectories_scatter_unified_yaxis",
+    "plot_cluster_markers_multi_gene_violin",
+    "plot_cluster_markers_multi_gene_boxplot",
+    "plot_cluster_markers_multi_gene_scatter",
     "plot_causal_network",
     "plot_global_ranked_genes_by_variance",
     "plot_gene_rank_top20_barchart",

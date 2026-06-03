@@ -315,3 +315,409 @@ def plot_cluster_top_trajectories_scatter_overlay(
                 fontweight='bold', fontsize=14, y=0.995)
     fig.tight_layout()
     save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_with_scatter.png"))
+
+
+# ============================================================================
+# Unified Y-Axis Scale Versions (all genes share same scale for comparison)
+# ============================================================================
+
+def plot_cluster_top_trajectories_with_violin_unified_yaxis(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with violin overlays using unified y-axis scale.
+    Allows direct comparison across genes.
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    # Compute global y-limits from all genes
+    y_min = np.min(x_train_np[:, top_indices[:n_top]])
+    y_max = np.max(x_train_np[:, top_indices[:n_top]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    # Bin time points
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    n_genes = min(len(top_indices), n_top)
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        if len(parts) > 1:
+            ax.violinplot(parts, positions=positions, widths=0.7, 
+                         showmeans=False, showmedians=False, showextrema=False)
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted', zorder=10)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3)
+    
+    fig.suptitle(f"Cluster {c_label}: Unified Y-Axis Violin Plots (Top {n_genes})", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_violin_unified_yaxis.png"))
+
+
+def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with box plot overlays using unified y-axis scale.
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    y_min = np.min(x_train_np[:, top_indices[:n_top]])
+    y_max = np.max(x_train_np[:, top_indices[:n_top]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    n_genes = min(len(top_indices), n_top)
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        if len(parts) > 1:
+            ax.boxplot(parts, positions=positions, widths=0.6,
+                      patch_artist=True,
+                      boxprops=dict(facecolor='lightblue', alpha=0.7),
+                      medianprops=dict(color='blue', linewidth=2))
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted', zorder=10, marker='o', markersize=5)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3, axis='y')
+    
+    fig.suptitle(f"Cluster {c_label}: Unified Y-Axis Box Plots (Top {n_genes})", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_box_unified_yaxis.png"))
+
+
+def plot_cluster_top_trajectories_scatter_unified_yaxis(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_top: int = 3,
+) -> None:
+    """
+    Plot top gene trajectories with scatter overlays using unified y-axis scale.
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    y_min = np.min(x_train_np[:, top_indices[:n_top]])
+    y_max = np.max(x_train_np[:, top_indices[:n_top]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    n_genes = min(len(top_indices), n_top)
+    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    if n_genes == 1:
+        axes = [axes]
+    
+    for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        ax.scatter(t_train_np, gene_data, alpha=0.2, s=10, c='gray', label='Real data points')
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=3, label='Predicted', zorder=10, marker='o', markersize=5)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=12)
+        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_ylabel("Expression (scaled)", fontsize=10)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=9)
+        ax.grid(True, alpha=0.3)
+    
+    fig.suptitle(f"Cluster {c_label}: Unified Y-Axis Scatter Plots (Top {n_genes})", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top_trajectories_scatter_unified_yaxis.png"))
+
+
+# ============================================================================
+# Multi-Gene Single-Image Versions (5 genes per image, unified y-axis)
+# ============================================================================
+
+def plot_cluster_markers_multi_gene_violin(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_genes_per_image: int = 5,
+) -> None:
+    """
+    Plot multiple genes (e.g. top 5) on single image with unified y-axis (Violin).
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    n_genes = min(len(top_indices), n_genes_per_image)
+    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    # Create grid layout (2 rows x 3 cols typically for 5 genes)
+    n_cols = min(3, n_genes)
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
+    if n_genes == 1:
+        axes = [axes]
+    else:
+        axes = axes.flatten()
+    
+    for gene_pos, gene_idx in enumerate(top_indices[:n_genes]):
+        ax = axes[gene_pos]
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        if len(parts) > 1:
+            ax.violinplot(parts, positions=positions, widths=0.7, 
+                         showmeans=False, showmedians=False, showextrema=False)
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=2.5, label='Predicted', zorder=10)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=11)
+        ax.set_ylabel("Expression", fontsize=9)
+        ax.set_xlabel("Time", fontsize=9)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=8)
+        ax.grid(True, alpha=0.3)
+    
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis('off')
+    
+    fig.suptitle(f"Cluster {c_label}: Top {n_genes} Markers (Violin, Unified Y-Axis)", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top{n_genes}_markers_violin.png"))
+
+
+def plot_cluster_markers_multi_gene_boxplot(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_genes_per_image: int = 5,
+) -> None:
+    """
+    Plot multiple genes (e.g. top 5) on single image with unified y-axis (Box Plot).
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    n_genes = min(len(top_indices), n_genes_per_image)
+    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    n_bins = min(20, int(mean_pred_x.shape[0]))
+    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
+    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    
+    n_cols = min(3, n_genes)
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
+    if n_genes == 1:
+        axes = [axes]
+    else:
+        axes = axes.flatten()
+    
+    for gene_pos, gene_idx in enumerate(top_indices[:n_genes]):
+        ax = axes[gene_pos]
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        bin_indices = np.digitize(t_train_np, t_bins) - 1
+        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
+        
+        parts = []
+        positions = []
+        for b_idx in range(len(bin_centers)):
+            mask = bin_indices == b_idx
+            if np.sum(mask) > 0:
+                parts.append(gene_data[mask])
+                positions.append(bin_centers[b_idx])
+        
+        if len(parts) > 1:
+            ax.boxplot(parts, positions=positions, widths=0.6,
+                      patch_artist=True,
+                      boxprops=dict(facecolor='lightblue', alpha=0.7),
+                      medianprops=dict(color='blue', linewidth=2))
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=2.5, label='Predicted', zorder=10, marker='o', markersize=4)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=11)
+        ax.set_ylabel("Expression", fontsize=9)
+        ax.set_xlabel("Time", fontsize=9)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=8)
+        ax.grid(True, alpha=0.3, axis='y')
+    
+    for i in range(n_genes, len(axes)):
+        axes[i].axis('off')
+    
+    fig.suptitle(f"Cluster {c_label}: Top {n_genes} Markers (Box Plot, Unified Y-Axis)", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top{n_genes}_markers_boxplot.png"))
+
+
+def plot_cluster_markers_multi_gene_scatter(
+    c_label: int,
+    top_indices: list[int],
+    adata_train,
+    mean_pred_x: np.ndarray,
+    x_train: np.ndarray,
+    t_train: np.ndarray,
+    out_dir: str,
+    n_genes_per_image: int = 5,
+) -> None:
+    """
+    Plot multiple genes (e.g. top 5) on single image with unified y-axis (Scatter).
+    """
+    x_train_np = x_train.numpy() if hasattr(x_train, 'numpy') else x_train
+    t_train_np = t_train.numpy() if hasattr(t_train, 'numpy') else t_train
+    
+    n_genes = min(len(top_indices), n_genes_per_image)
+    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+    y_margin = (y_max - y_min) * 0.1
+    y_limits = (y_min - y_margin, y_max + y_margin)
+    
+    n_cols = min(3, n_genes)
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
+    if n_genes == 1:
+        axes = [axes]
+    else:
+        axes = axes.flatten()
+    
+    for gene_pos, gene_idx in enumerate(top_indices[:n_genes]):
+        ax = axes[gene_pos]
+        gene_name = adata_train.var_names[gene_idx]
+        trajectory = mean_pred_x[:, gene_idx]
+        
+        gene_data = x_train_np[:, gene_idx]
+        ax.scatter(t_train_np, gene_data, alpha=0.2, s=8, c='gray', label='Real data')
+        
+        t_pred = np.linspace(t_train_np.min(), t_train_np.max(), len(trajectory))
+        ax.plot(t_pred, trajectory, 'r-', linewidth=2.5, label='Predicted', zorder=10, marker='o', markersize=4)
+        
+        ax.set_title(f"{gene_name}", fontweight='bold', fontsize=11)
+        ax.set_ylabel("Expression", fontsize=9)
+        ax.set_xlabel("Time", fontsize=9)
+        ax.set_ylim(y_limits)
+        ax.legend(loc='upper left', fontsize=8)
+        ax.grid(True, alpha=0.3)
+    
+    for i in range(n_genes, len(axes)):
+        axes[i].axis('off')
+    
+    fig.suptitle(f"Cluster {c_label}: Top {n_genes} Markers (Scatter, Unified Y-Axis)", 
+                fontweight='bold', fontsize=14, y=0.995)
+    fig.tight_layout()
+    save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_top{n_genes}_markers_scatter.png"))

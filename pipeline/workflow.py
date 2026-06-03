@@ -36,6 +36,12 @@ from pipeline.visualization import (
     plot_cluster_top_trajectories_with_violin,
     plot_cluster_top_trajectories_with_boxplot,
     plot_cluster_top_trajectories_scatter_overlay,
+    plot_cluster_top_trajectories_with_violin_unified_yaxis,
+    plot_cluster_top_trajectories_with_boxplot_unified_yaxis,
+    plot_cluster_top_trajectories_scatter_unified_yaxis,
+    plot_cluster_markers_multi_gene_violin,
+    plot_cluster_markers_multi_gene_boxplot,
+    plot_cluster_markers_multi_gene_scatter,
     plot_expression_heatmap,
     plot_gene_rank_top20_barchart,
     plot_global_ranked_genes_by_variance,
@@ -286,6 +292,46 @@ class NeuralODEPipeline:
                         )
                     except Exception as e:
                         self.logger.debug(f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}")
+                    
+                    # Unified y-axis versions (for comparison)
+                    try:
+                        plot_cluster_top_trajectories_with_violin_unified_yaxis(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_top_trajectories_scatter_unified_yaxis(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}")
+                    
+                    # Multi-gene single image versions (top 5 genes per image)
+                    try:
+                        plot_cluster_markers_multi_gene_violin(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_markers_multi_gene_boxplot(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}")
+                    try:
+                        plot_cluster_markers_multi_gene_scatter(
+                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                        )
+                    except Exception as e:
+                        self.logger.debug(f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}")
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
@@ -514,20 +560,27 @@ class NeuralODEPipeline:
             )
             self.logger.info(f"Saved known marker plots for: {', '.join(available_markers)}")
 
-            # --- Novel Data-Driven Marker Plots ---
-            novel_markers_dir = os.path.join(plots_dir, "novel_markers")
-            Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
+            # --- Novel Data-Driven Marker Plots (genes with Z-score > 3) ---
+            # Identify novel markers as genes with high z-score in their trajectory variance
+            gene_rank_scores = np.var(mean_pred_x, axis=0)
+            gene_zscore = (gene_rank_scores - np.mean(gene_rank_scores)) / (np.std(gene_rank_scores) + 1e-8)
+            novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
+            novel_markers = [adata_train.var_names[i] for i in novel_marker_indices[:20]]  # Top 20
+            
+            if novel_markers:
+                novel_markers_dir = os.path.join(plots_dir, "novel_markers")
+                Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
 
-            save_marker_plots(
-                novel_markers, adata_train,
-                mean_pred_x, std_pred_x,
-                t_continuous.numpy(), cluster_labels_dyn,
-                x_train, t_train, x_test, t_test,
-                novel_markers_dir,
-                test_age_min=self.cfg.data.test_age_min,
-                test_age_max=self.cfg.data.test_age_max,
-            )
-            self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir}")
+                save_marker_plots(
+                    novel_markers, adata_train,
+                    mean_pred_x, std_pred_x,
+                    t_continuous.numpy(), cluster_labels_dyn,
+                    x_train, t_train, x_test, t_test,
+                    novel_markers_dir,
+                    test_age_min=self.cfg.data.test_age_min,
+                    test_age_max=self.cfg.data.test_age_max,
+                )
+                self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes")
 
             # Additional marker analysis plots
             try:
