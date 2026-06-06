@@ -67,8 +67,14 @@ def plot_hierarchical_clustermap(
     adata_train,
     out_dir: str,
     n_genes_show: int = 100,
+    novel_markers: list | None = None,
+    sindy_cluster_results: dict | None = None,
 ) -> None:
-    """[Tier 4-HC] Hierarchical clustering heatmap (Clustermap) of gene trajectories."""
+    """[Tier 4-HC] Hierarchical clustering heatmap (Clustermap) of gene trajectories.
+
+    Optionally accepts novel_markers (list of gene names) and sindy_cluster_results
+    to produce a secondary figure with custom y-tick labels highlighting those genes.
+    """
     if not _HAVE_SNS:
         return
 
@@ -97,14 +103,79 @@ def plot_hierarchical_clustermap(
         col_cluster=True,
         row_cluster=True,
         figsize=(14, 12),
-        cbar_kws={"label": "Expression (scaled)"},
+        cbar_kws={"label": "Row Z-score"},
     )
     g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})", 
                     fontsize=16, fontweight="bold", y=1.02)
     
-    # Save the figure object directly using save_plot helper
+    # Save the default figure
     p = os.path.join(out_dir, "hierarchical_clustermap.png")
     g.savefig(p, dpi=300, bbox_inches='tight')
+
+    # Create an additional version with custom y-tick labels highlighting novel/SINDy genes
+    try:
+        ordered_genes = list(g.data2d.index)
+        gene_to_idx = {gene: i for i, gene in enumerate(ordered_genes)}
+
+        # Collect important genes to highlight
+        highlight_genes = []
+        if novel_markers:
+            highlight_genes.extend([g for g in novel_markers if g in gene_to_idx])
+
+        # Try to extract representative genes from sindy_cluster_results
+        sindy_reps = []
+        if sindy_cluster_results:
+            for c, res in sindy_cluster_results.items():
+                if isinstance(res, dict):
+                    for key in ("representative_genes", "representative_gene", "top_genes", "genes"):
+                        v = res.get(key)
+                        if isinstance(v, (list, tuple)):
+                            sindy_reps.extend([gg for gg in v if isinstance(gg, str)])
+                        elif isinstance(v, str):
+                            sindy_reps.append(v)
+        if sindy_reps:
+            highlight_genes.extend([g for g in sindy_reps if g in gene_to_idx])
+
+        # Unique preserve order
+        seen = set()
+        highlight_genes = [x for x in highlight_genes if not (x in seen or seen.add(x))]
+
+        n_genes_visible = len(ordered_genes)
+        max_ticks = min(n_genes_visible, 20)
+
+        # Start with highlight positions
+        tick_positions = [gene_to_idx[g] for g in highlight_genes]
+
+        # Fill remaining ticks evenly
+        if len(tick_positions) < max_ticks:
+            candidates = list(np.linspace(0, n_genes_visible - 1, max_ticks, dtype=int))
+            for c in candidates:
+                if c not in tick_positions:
+                    tick_positions.append(c)
+                if len(tick_positions) >= max_ticks:
+                    break
+
+        tick_positions = sorted(set(tick_positions))
+        tick_labels = []
+        for pos in tick_positions:
+            gene = ordered_genes[pos]
+            label = gene
+            if novel_markers and gene in novel_markers:
+                label = f"{gene} (novel)"
+            elif gene in sindy_reps:
+                label = f"{gene} (SINDy)"
+            tick_labels.append(label)
+
+        # Apply ticks and save
+        g.ax_heatmap.set_yticks(tick_positions)
+        g.ax_heatmap.set_yticklabels(tick_labels, fontsize=6)
+        g.fig.subplots_adjust(right=0.80)
+        custom_path = os.path.join(out_dir, "hierarchical_clustermap_customticks.png")
+        g.savefig(custom_path, dpi=300, bbox_inches='tight')
+    except Exception:
+        # Don't let failure of custom ticks break the pipeline
+        pass
+
     plt.close(g.fig)
 
 

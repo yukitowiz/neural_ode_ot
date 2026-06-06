@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from train_timeseries_uncertainty_merged_tier4_viz import T
+
 try:
     import yaml  # type: ignore
 except ImportError as exc:
@@ -128,6 +130,20 @@ class OutputConfig:
 
 
 @dataclass
+class PlotConfig:
+    # Individual plot enable flags. Default True require explicit disabling in config.
+    hierarchical_clustermap: bool = True
+    hierarchical_clustermap_time_ordered: bool = True
+    hierarchical_clustermap_sindy_annotated: bool = True
+    top_trajectories_unified: bool = True
+    top5_markers: bool = True
+    kinematic_umap: bool = True
+    # Additional outputs
+    save_metrics_json: bool = True
+    save_git_info_json: bool = True
+
+
+@dataclass
 class CausalConfig:
     top_n_genes: int = 20
     maxlag: int = 2
@@ -156,6 +172,8 @@ class Config:
     outputs: OutputConfig = field(default_factory=OutputConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
+    outputs: OutputConfig = field(default_factory=OutputConfig)
+    plots: PlotConfig = field(default_factory=PlotConfig)
     output_dir: str = "./results_merged"
     device: str = "cpu"
     verbose: bool = True
@@ -188,18 +206,31 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
     if "preprocessing" in payload:
         p = payload.pop("preprocessing")
         d = payload.setdefault("data", {})
-        if "age_holdout_min" in p: d["test_age_min"] = p["age_holdout_min"]
-        if "age_holdout_max" in p: d["test_age_max"] = p["age_holdout_max"]
-        
+        if "age_holdout_min" in p:
+            d["test_age_min"] = p["age_holdout_min"]
+        if "age_holdout_max" in p:
+            d["test_age_max"] = p["age_holdout_max"]
+
         # Move other preproc keys to data root for now to match DataConfig
-        for k in ["age_column", "standardize_on_train_only", "min_genes_per_sample", 
-                  "min_samples_per_gene", "drop_all_nan_genes", "drop_all_nan_samples"]:
-            if k in p: d[k] = p[k]
-            
+        for k in [
+            "age_column",
+            "standardize_on_train_only",
+            "min_genes_per_sample",
+            "min_samples_per_gene",
+            "drop_all_nan_genes",
+            "drop_all_nan_samples",
+        ]:
+            if k in p:
+                d[k] = p[k]
+
         if "filter_low_variance" in p:
-            d.setdefault("filtering", {})["filter_low_variance"] = p["filter_low_variance"]
+            d.setdefault("filtering", {})["filter_low_variance"] = p[
+                "filter_low_variance"
+            ]
         if "variance_percentile" in p:
-            d.setdefault("filtering", {})["variance_percentile"] = p["variance_percentile"]
+            d.setdefault("filtering", {})["variance_percentile"] = p[
+                "variance_percentile"
+            ]
 
     # 3. training block mappings
     if "training" in payload:
@@ -207,27 +238,40 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
         ae = payload.setdefault("ae", {})
         node = payload.setdefault("node", {})
         ot = payload.setdefault("ot", {})
-        
-        if "ae_pretrain_epochs" in t: ae["ae_pretrain_epochs"] = t["ae_pretrain_epochs"]
-        if "ae_finetune_epochs" in t: ae["ae_finetune_epochs"] = t["ae_finetune_epochs"]
-        if "autoencoder_pretrain_epochs" in t: ae["ae_pretrain_epochs"] = t["autoencoder_pretrain_epochs"]
-        if "autoencoder_finetune_epochs" in t: ae["ae_finetune_epochs"] = t["autoencoder_finetune_epochs"]
-        
-        if "node_train_epochs" in t: node["epochs"] = t["node_train_epochs"]
-        if "node_training_steps" in t: node["epochs"] = t["node_training_steps"]
-        if "t_continuous_steps" in t: node["t_continuous_steps"] = t["t_continuous_steps"]
-        if "forward_check_steps" in t: node["forward_check_steps"] = t["forward_check_steps"]
-        if "forward_blowup_threshold" in t: node["forward_blowup_threshold"] = t["forward_blowup_threshold"]
-        
-        if "mc_samples" in t: payload["mc_samples"] = t["mc_samples"]
-        if "mc_dropout_samples" in t: payload["mc_samples"] = t["mc_dropout_samples"]
-        
-        if "ot_num_bins" in t: ot["num_bins"] = t["ot_num_bins"]
+
+        if "ae_pretrain_epochs" in t:
+            ae["ae_pretrain_epochs"] = t["ae_pretrain_epochs"]
+        if "ae_finetune_epochs" in t:
+            ae["ae_finetune_epochs"] = t["ae_finetune_epochs"]
+        if "autoencoder_pretrain_epochs" in t:
+            ae["ae_pretrain_epochs"] = t["autoencoder_pretrain_epochs"]
+        if "autoencoder_finetune_epochs" in t:
+            ae["ae_finetune_epochs"] = t["autoencoder_finetune_epochs"]
+
+        if "node_train_epochs" in t:
+            node["epochs"] = t["node_train_epochs"]
+        if "node_training_steps" in t:
+            node["epochs"] = t["node_training_steps"]
+        if "t_continuous_steps" in t:
+            node["t_continuous_steps"] = t["t_continuous_steps"]
+        if "forward_check_steps" in t:
+            node["forward_check_steps"] = t["forward_check_steps"]
+        if "forward_blowup_threshold" in t:
+            node["forward_blowup_threshold"] = t["forward_blowup_threshold"]
+
+        if "mc_samples" in t:
+            payload["mc_samples"] = t["mc_samples"]
+        if "mc_dropout_samples" in t:
+            payload["mc_samples"] = t["mc_dropout_samples"]
+
+        if "ot_num_bins" in t:
+            ot["num_bins"] = t["ot_num_bins"]
 
     # 4. node sub-block internal mappings
     if "node" in payload:
         n = payload["node"]
-        if "swd_num_projections" in n: n["swd_projections"] = n.pop("swd_num_projections")
+        if "swd_num_projections" in n:
+            n["swd_projections"] = n.pop("swd_num_projections")
 
     return payload
 

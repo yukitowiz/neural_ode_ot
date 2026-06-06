@@ -4,6 +4,7 @@ import json
 import os
 import pickle
 from pathlib import Path
+import subprocess
 
 import numpy as np
 import torch
@@ -194,6 +195,14 @@ class NeuralODEPipeline:
             f"Smoothness: {metrics['smoothness']:.6f} | "
             f"Continuity: {metrics['local_continuity']:.6e}"
         )
+        # Optionally save metrics.json for downstream inspection
+        try:
+            if getattr(self.cfg.plots, 'save_metrics_json', False) or self.cfg.outputs.save_metrics:
+                with open(os.path.join(out_dir, 'metrics.json'), 'w', encoding='utf-8') as fh:
+                    json.dump(metrics, fh, indent=2, default=str)
+                self.logger.info("Saved metrics.json")
+        except Exception as e:
+            self.logger.debug(f"Saving metrics.json failed: {e}")
 
         # ------------------------------------------------------------------
         # 7. Gene Ranking & Ranking Summary (from legacy modules)
@@ -215,6 +224,15 @@ class NeuralODEPipeline:
             self.logger.info("Saved top20_gene_ranks.txt")
         except Exception as e:
             self.logger.warning(f"Gene ranking export failed: {e}")
+
+        # Identify novel markers early so hierarchical clustermap can use them
+        gene_zscore = (gene_rank_scores - np.mean(gene_rank_scores)) / (
+            np.std(gene_rank_scores) + 1e-8
+        )
+        novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
+        novel_markers = [adata_train.var_names[i] for i in novel_marker_indices[:20]]  # Top 20
+        if novel_markers:
+            self.logger.info(f"Identified {len(novel_markers)} novel markers (|Z|>3)")
 
         # ------------------------------------------------------------------
         # 8. Kinematic Analysis & Clustering
@@ -380,20 +398,26 @@ class NeuralODEPipeline:
 
             # UMAP (Auto-estimated clusters)
             try:
-                plot_umap_gene_trajectories(
-                    pred_x_node, adata_train, kinematics_dir
-                )
-                self.logger.info("Saved umap_gene_clusters_auto.png")
+                if getattr(self.cfg.plots, 'kinematic_umap', False):
+                    plot_umap_gene_trajectories(
+                        pred_x_node, adata_train, kinematics_dir
+                    )
+                    self.logger.info("Saved umap_gene_clusters_auto.png")
+                else:
+                    self.logger.debug("umap_gene_trajectories disabled in cfg.plots")
             except Exception as e:
                 self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
 
             # UMAP (Kinematic clusters from Section 8)
             try:
-                from pipeline.visualization import plot_umap_kinematic_clusters
-                plot_umap_kinematic_clusters(
-                    pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
-                )
-                self.logger.info("Saved umap_gene_clusters_kinematic.png")
+                if getattr(self.cfg.plots, 'kinematic_umap', False):
+                    from pipeline.visualization import plot_umap_kinematic_clusters
+                    plot_umap_kinematic_clusters(
+                        pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
+                    )
+                    self.logger.info("Saved umap_gene_clusters_kinematic.png")
+                else:
+                    self.logger.debug("umap_kinematic_clusters disabled in cfg.plots")
             except Exception as e:
                 self.logger.warning(f"plot_umap_kinematic_clusters failed: {e}")
 
@@ -499,31 +523,42 @@ class NeuralODEPipeline:
 
         # Hierarchical Clustermap
         try:
-            plot_hierarchical_clustermap(
-                pred_x_node, adata_train, kinematics_dir, n_genes_show=100
-            )
-            self.logger.info("Saved hierarchical_clustermap.png")
+            if self.cfg.plots.hierarchical_clustermap:
+                plot_hierarchical_clustermap(
+                    pred_x_node, adata_train, kinematics_dir, n_genes_show=100,
+                    novel_markers=novel_markers if 'novel_markers' in locals() else None,
+                    sindy_cluster_results=sindy_cluster_results if 'sindy_cluster_results' in locals() else None,
+                )
+                self.logger.info("Saved hierarchical_clustermap.png and custom-ticks variant")
+            else:
+                self.logger.debug("hierarchical_clustermap disabled in cfg.plots")
         except Exception as e:
             self.logger.warning(f"plot_hierarchical_clustermap failed: {e}")
 
         try:
-            plot_hierarchical_clustermap_time_ordered(
-                pred_x_node, adata_train, kinematics_dir, n_genes_show=100
-            )
-            self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
+            if self.cfg.plots.hierarchical_clustermap_time_ordered:
+                plot_hierarchical_clustermap_time_ordered(
+                    pred_x_node, adata_train, kinematics_dir, n_genes_show=100
+                )
+                self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
+            else:
+                self.logger.debug("hierarchical_clustermap_time_ordered disabled in cfg.plots")
         except Exception as e:
             self.logger.warning(f"plot_hierarchical_clustermap_time_ordered failed: {e}")
 
         try:
-            plot_hierarchical_clustermap_sindy_annotated(
-                pred_x_node,
-                adata_train,
-                kinematics_dir,
-                cluster_labels=cluster_labels_dyn,
-                sindy_cluster_results=sindy_cluster_results,
-                n_genes_show=100,
-            )
-            self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
+            if self.cfg.plots.hierarchical_clustermap_sindy_annotated:
+                plot_hierarchical_clustermap_sindy_annotated(
+                    pred_x_node,
+                    adata_train,
+                    kinematics_dir,
+                    cluster_labels=cluster_labels_dyn,
+                    sindy_cluster_results=sindy_cluster_results,
+                    n_genes_show=100,
+                )
+                self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
+            else:
+                self.logger.debug("hierarchical_clustermap_sindy_annotated disabled in cfg.plots")
         except Exception as e:
             self.logger.warning(f"plot_hierarchical_clustermap_sindy_annotated failed: {e}")
 
@@ -561,26 +596,22 @@ class NeuralODEPipeline:
             self.logger.info(f"Saved known marker plots for: {', '.join(available_markers)}")
 
             # --- Novel Data-Driven Marker Plots (genes with Z-score > 3) ---
-            # Identify novel markers as genes with high z-score in their trajectory variance
-            gene_rank_scores = np.var(mean_pred_x, axis=0)
-            gene_zscore = (gene_rank_scores - np.mean(gene_rank_scores)) / (np.std(gene_rank_scores) + 1e-8)
-            novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
-            novel_markers = [adata_train.var_names[i] for i in novel_marker_indices[:20]]  # Top 20
-            
             if novel_markers:
-                novel_markers_dir = os.path.join(plots_dir, "novel_markers")
-                Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
-
-                save_marker_plots(
-                    novel_markers, adata_train,
-                    mean_pred_x, std_pred_x,
-                    t_continuous.numpy(), cluster_labels_dyn,
-                    x_train, t_train, x_test, t_test,
-                    novel_markers_dir,
-                    test_age_min=self.cfg.data.test_age_min,
-                    test_age_max=self.cfg.data.test_age_max,
-                )
-                self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes")
+                try:
+                    novel_markers_dir = os.path.join(plots_dir, "novel_markers")
+                    Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
+                    save_marker_plots(
+                        novel_markers, adata_train,
+                        mean_pred_x, std_pred_x,
+                        t_continuous.numpy(), cluster_labels_dyn,
+                        x_train, t_train, x_test, t_test,
+                        novel_markers_dir,
+                        test_age_min=self.cfg.data.test_age_min,
+                        test_age_max=self.cfg.data.test_age_max,
+                    )
+                    self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes")
+                except Exception as e:
+                    self.logger.debug(f"Saving novel markers failed: {e}")
 
             # Additional marker analysis plots
             try:
@@ -686,6 +717,25 @@ class NeuralODEPipeline:
             summary_lines = summary_header_lines()
         except Exception:
             summary_lines = []
+
+        # Optionally save git_info.json for reproducibility
+        try:
+            if getattr(self.cfg.plots, 'save_git_info_json', False) or self.cfg.outputs.keep_code_snapshot:
+                git_info = {}
+                try:
+                    git_info['commit'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=os.getcwd()).decode().strip()
+                    git_info['branch'] = subprocess.check_output(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], cwd=os.getcwd()).decode().strip()
+                    git_info['remote'] = subprocess.check_output(['git', 'remote', 'get-url', 'origin'], cwd=os.getcwd()).decode().strip()
+                except Exception as e:
+                    git_info['error'] = str(e)
+                try:
+                    with open(os.path.join(out_dir, 'git_info.json'), 'w', encoding='utf-8') as fh:
+                        json.dump(git_info, fh, indent=2)
+                    self.logger.info('Saved git_info.json')
+                except Exception as e:
+                    self.logger.debug(f"Saving git_info.json failed: {e}")
+        except Exception:
+            pass
 
         summary_lines += [
             f"EMD (Neural ODE): {metrics['emd']:.6f}",
