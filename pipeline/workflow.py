@@ -20,6 +20,12 @@ from pipeline.analysis import (
 )
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.sindy import sindy_grid_search
+from pipeline.analysis.grn import (
+    run_full_grn_inference,
+    run_go_enrichment,
+    run_decoupler_ulm,
+    load_tf_names,
+)
 from pipeline.config import Config
 from pipeline.core import (
     build_ot_trajectory_highres,
@@ -646,7 +652,80 @@ class NeuralODEPipeline:
             self.logger.warning(f"save_marker_plots failed: {e}")
 
         # ------------------------------------------------------------------
-        # 11. SINDy Global Grid Search
+        # 11. GRN & Functional Enrichment (optional, heavy)
+        # ------------------------------------------------------------------
+        if getattr(self.cfg, 'grn', None) and self.cfg.grn.enabled:
+            self.logger.info("Running GRN inference and enrichment (this may be slow)")
+            try:
+                grn_out_dir = os.path.join(out_dir, "grn")
+                Path(grn_out_dir).mkdir(parents=True, exist_ok=True)
+
+                # Subset by target cell type if requested
+                grn_adata = adata_train
+                if self.cfg.grn.target_cell_type and 'cell_type' in getattr(adata_train, 'obs', {}):
+                    try:
+                        mask = adata_train.obs.get('cell_type') == self.cfg.grn.target_cell_type
+                        grn_adata = adata_train[mask].copy()
+                        self.logger.info(f"GRN: subset to cell_type={self.cfg.grn.target_cell_type}, n_cells={grn_adata.n_obs}")
+                    except Exception:
+                        self.logger.debug("GRN: failed to subset by cell_type; running on full dataset")
+
+                # Run full single-cell GRN inference (Arboreto + Dask)
+                grn_res = run_full_grn_inference(
+                    grn_adata,
+                    tf_list_path=self.cfg.grn.tf_list_path,
+                    out_dir=grn_out_dir,
+                    seed=self.cfg.grn.arboreto_seed,
+                    client_kwargs=self.cfg.grn.dask_kwargs,
+                )
+
+                # Run GSEA / Enrichr on available gene lists. Prefer DEGs if present, else novel_markers, else top variance genes
+                if self.cfg.grn.run_gsea:
+                    genes_for_enrich = None
+                    try:
+                        # Prefer novel_markers computed earlier
+                        if 'novel_markers' in locals() and novel_markers:
+                            genes_for_enrich = novel_markers
+                        else:
+                            # Fallback: top 200 by variance
+                            genes_for_enrich = gene_ranked_names[:200]
+                    except Exception:
+                        genes_for_enrich = None
+
+                    if genes_for_enrich:
+                        try:
+                            go_res = run_go_enrichment(genes_for_enrich, grn_out_dir)
+                            if go_res is not None:
+                                self.logger.info("Saved GO enrichment results to grn/ (enrichr)")
+                        except Exception as e:
+                            self.logger.warning(f"GO enrichment failed: {e}")
+
+                # Optionally run decoupler pathway activity
+                if self.cfg.grn.run_decoupler:
+                    try:
+                        run_decoupler_ulm(grn_adata, grn_out_dir)
+                        self.logger.info("Saved decoupler ULM results to grn/")
+                    except Exception as e:
+                        self.logger.warning(f"decoupler analysis failed: {e}")
+
+                if grn_res is not None:
+                    # Save summary to JSON/text
+                    try:
+                        hubs = grn_res.get('top_hubs') if isinstance(grn_res, dict) else None
+                        if hubs:
+                            hub_path = os.path.join(grn_out_dir, 'grn_top_hubs.txt')
+                            with open(hub_path, 'w', encoding='utf-8') as fh:
+                                for tf, val in hubs:
+                                    fh.write(f"{tf}\t{val}\n")
+                            self.logger.info('Saved GRN top hubs')
+                    except Exception:
+                        pass
+
+            except Exception as e:
+                self.logger.warning(f"GRN inference pipeline failed: {e}")
+
+        # ------------------------------------------------------------------
+        # 12. SINDy Global Grid Search
         # ------------------------------------------------------------------
         sindy_diag: dict | None = None
         thresholds_grid = self.cfg.sindy.thresholds_grid

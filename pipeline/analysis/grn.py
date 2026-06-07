@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import os
+import warnings
+from typing import List
+
+import numpy as np
+import pandas as pd
+
+try:
+    import scanpy as sc
+except Exception:
+    sc = None
+
+try:
+    import gseapy as gp
+except Exception:
+    gp = None
+
+try:
+    import decoupler as dc
+except Exception:
+    dc = None
+
+try:
+    from dask.distributed import Client, LocalCluster
+    from arboreto.algo import grnboost2
+    from arboreto.utils import load_tf_names as arboreto_load_tf_names
+except Exception:
+    Client = None
+    LocalCluster = None
+    grnboost2 = None
+    arboreto_load_tf_names = None
+
+import networkx as nx
+
+
+def _ensure_dir(path: str) -> None:
+    os.makedirs(path, exist_ok=True)
+
+
+def load_tf_names(path: str) -> List[str]:
+    """Load TF list from plain text file (one TF symbol per line)."""
+    if arboreto_load_tf_names is not None:
+        try:
+            return arboreto_load_tf_names(path)
+        except Exception:
+            pass
+    # Fallback
+    names = []
+    with open(path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s:
+                continue
+            names.append(s.split()[0])
+    return names
+
+
+def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dict | None:
+    """Run Enrichr ORA on gene_list using gseapy. Saves results CSV and returns DataFrame-like dict.
+
+    gene_sets: list or str for gseapy; default None will use 'GO_Biological_Process_2021' if available.
+    """
+    _ensure_dir(out_dir)
+    if gp is None:
+        warnings.warn("gseapy not available; skipping GO enrichment")
+        return None
+    if gene_sets is None:
+        gene_sets = "GO_Biological_Process_2021"
+    try:
+        enr = gp.enrichr(gene_list=gene_list, gene_sets=gene_sets, organism="Human", outdir=None)
+        res = enr.res2d
+        res.to_csv(os.path.join(out_dir, "go_enrichr_results.csv"), index=False)
+        # Attempt making a dotplot if possible
+        try:
+            gp.dotplot(res, figsize=(6, 6), title="Enrichr ORA", cmap=plt.cm.coolwarm, size=5)
+        except Exception:
+            pass
+        return res
+    except Exception as e:
+        warnings.warn(f"gseapy enrichr failed: {e}")
+        return None
+
+
+def run_decoupler_ulm(adata, out_dir: str, net_source: str = "progeny", top: int = 500) -> None:
+    """Run decoupler ULM pathway activity inference and save results (if decoupler available).
+
+    adata: AnnData object with .X expression (cells x genes)
+    net_source: network source name for dc.get_* helpers
+    """
+    _ensure_dir(out_dir)
+    if dc is None or sc is None:
+        warnings.warn("decoupler or scanpy not available; skipping decoupler analysis")
+        return
+    try:
+        # Fetch network
+        if net_source == "progeny":
+            net = dc.get_progeny(organism="human", top=top)
+        else:
+            net = dc.get_signature(net_source)
+        # Run ULM
+        res = dc.run_ulm(mat=adata, net=net, source="source", target="target", weight="weight", verbose=False)
+        # res is an AnnData-like or DataFrame depending on implementation; try to save
+        if hasattr(res, "to_csv"):
+            res.to_csv(os.path.join(out_dir, "decoupler_ulm_results.csv"))
+        else:
+            pd.DataFrame(res).to_csv(os.path.join(out_dir, "decoupler_ulm_results.csv"))
+    except Exception as e:
+        warnings.warn(f"decoupler analysis failed: {e}")
+
+
+def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42, client_kwargs: dict | None = None) -> dict | None:
+    """Run Arboreto GRNBoost2 on full single-cell data using Dask LocalCluster.
+
+    adata: AnnData object (cells x genes)
+    tf_list_path: path to TF list file
+    out_dir: directory to save outputs
+    Returns dict with keys: network_df, high_conf_network, G_grn, top_hubs
+    """
+    _ensure_dir(out_dir)
+    if Client is None or grnboost2 is None:
+        warnings.warn("Dask/Arboreto not available; skipping GRN inference")
+        return None
+
+    # Prepare expression DataFrame (cells x genes)
+    try:
+        expr = adata.X
+        if hasattr(expr, "toarray"):
+            expr = expr.toarray()
+        expr_df = pd.DataFrame(expr, index=adata.obs_names, columns=adata.var_names)
+    except Exception as e:
+        warnings.warn(f"Failed to construct expression DataFrame: {e}")
+        return None
+
+    # Load TFs
+    tfs = load_tf_names(tf_list_path)
+    valid_tfs = [tf for tf in tfs if tf in expr_df.columns]
+
+    if not valid_tfs:
+        warnings.warn("No TFs from provided list found in expression matrix; skipping GRN inference")
+        return None
+
+    # Start local Dask cluster
+    client = None
+    cluster = None
+    try:
+        cluster = LocalCluster(**(client_kwargs or {}))
+        client = Client(cluster)
+    except Exception as e:
+        warnings.warn(f"Failed to start Dask LocalCluster: {e}")
+        return None
+
+    try:
+        network = grnboost2(expression_data=expr_df, tf_names=valid_tfs, client_or_address=client, seed=seed)
+        network_df = pd.DataFrame(network)
+        network_csv = os.path.join(out_dir, "grn_network_raw.csv")
+        network_df.to_csv(network_csv, index=False)
+
+        # Filter high-confidence edges by importance quantile (top 1% by default)
+        try:
+            threshold = network_df["importance"].quantile(0.99)
+            high_conf = network_df[network_df["importance"] > threshold]
+        except Exception:
+            high_conf = network_df
+
+        high_conf_csv = os.path.join(out_dir, "grn_network_high_conf.csv")
+        high_conf.to_csv(high_conf_csv, index=False)
+
+        # Build NetworkX DiGraph
+        G_grn = nx.from_pandas_edgelist(high_conf, source="TF", target="target", edge_attr=["importance"], create_using=nx.DiGraph())
+
+        # Compute out-degree centrality
+        out_degree = nx.out_degree_centrality(G_grn)
+        top_hubs = sorted(out_degree.items(), key=lambda x: x[1], reverse=True)[:20]
+
+        # Save hubs
+        hubs_path = os.path.join(out_dir, "grn_top_hubs.txt")
+        with open(hubs_path, "w", encoding="utf-8") as fh:
+            for tf, c in top_hubs:
+                fh.write(f"{tf}\t{c}\n")
+
+        # Save graph (pickle)
+        try:
+            nx.write_gpickle(G_grn, os.path.join(out_dir, "grn_graph.gpickle"))
+        except Exception:
+            pass
+
+        # Optionally draw small network (top hubs subgraph)
+        try:
+            top_nodes = [n for n, _ in top_hubs]
+            sub_nodes = set(top_nodes)
+            for n in top_nodes:
+                sub_nodes.update(list(G_grn.successors(n)))
+            G_sub = G_grn.subgraph(list(sub_nodes)).copy()
+            import matplotlib.pyplot as plt
+            plt.figure(figsize=(8, 8))
+            pos = nx.spring_layout(G_sub, k=0.5, seed=seed)
+            node_colors = ["red" if n in top_nodes else "skyblue" for n in G_sub.nodes()]
+            nx.draw_networkx_nodes(G_sub, pos, node_color=node_colors, node_size=80)
+            nx.draw_networkx_edges(G_sub, pos, alpha=0.5)
+            nx.draw_networkx_labels(G_sub, pos, font_size=6)
+            plt.title("Top Hub Subnetwork (GRN)")
+            plt.axis('off')
+            plt.tight_layout()
+            plt.savefig(os.path.join(out_dir, "grn_top_hub_subnetwork.png"), dpi=300)
+            plt.close()
+        except Exception:
+            pass
+
+        return {
+            "network_df": network_df,
+            "high_conf_network": high_conf,
+            "G_grn": G_grn,
+            "top_hubs": top_hubs,
+        }
+    finally:
+        try:
+            if client is not None:
+                client.close()
+            if cluster is not None:
+                cluster.close()
+        except Exception:
+            pass

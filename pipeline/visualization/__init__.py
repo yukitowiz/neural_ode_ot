@@ -42,6 +42,11 @@ from .gene_analysis import (
     plot_gene_rank_top20_barchart,
     plot_uncertainty_bands_top_genes,
 )
+from .grn_viz import (
+    plot_grn_top_hubs_table,
+    plot_grn_top_hub_subnetwork,
+    plot_enrichment_map,
+)
 
 __all__ = [
     "save_plot",
@@ -79,4 +84,7 @@ __all__ = [
     "plot_global_ranked_genes_by_variance",
     "plot_gene_rank_top20_barchart",
     "plot_uncertainty_bands_top_genes",
+    "plot_grn_top_hubs_table",
+    "plot_grn_top_hub_subnetwork",
+    "plot_enrichment_map",
 ]

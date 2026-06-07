@@ -106,6 +106,21 @@ class SINDyConfig:
 
 
 @dataclass
+class GRNConfig:
+    enabled: bool = False
+    mode: str = "singlecell"  # 'singlecell' or 'pseudobulk'
+    target_cell_type: str | None = None  # e.g., 'Excitatory_L2_L3'
+    tf_list_path: str = "data/DatabaseExtract_v_1.01.txt"
+    arboreto_seed: int = 42
+    dask_kwargs: dict = field(default_factory=lambda: {"n_workers": 4, "threads_per_worker": 1})
+    importance_quantile: float = 0.99
+    save_network_graph: bool = True
+    top_hubs_n: int = 20
+    run_decoupler: bool = False
+    run_gsea: bool = True
+
+
+@dataclass
 class ClusteringConfig:
     n_clusters: int = 8
     umap_n_neighbors: int = 15
@@ -170,10 +185,10 @@ class Config:
     sindy: SINDyConfig = field(default_factory=SINDyConfig)
     clustering: ClusteringConfig = field(default_factory=ClusteringConfig)
     outputs: OutputConfig = field(default_factory=OutputConfig)
+    plots: PlotConfig = field(default_factory=PlotConfig)
+    grn: GRNConfig = field(default_factory=GRNConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
-    outputs: OutputConfig = field(default_factory=OutputConfig)
-    plots: PlotConfig = field(default_factory=PlotConfig)
     output_dir: str = "./results_merged"
     device: str = "cpu"
     verbose: bool = True

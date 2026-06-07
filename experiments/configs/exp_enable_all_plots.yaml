@@ -1,0 +1,34 @@
+# Example config enabling all visualizations and GRN (heavy)
+outputs:
+  save_plots: true
+  save_metrics: true
+  save_diagnostics: true
+  keep_code_snapshot: true
+  dpi: 300
+plots:
+  hierarchical_clustermap: true
+  hierarchical_clustermap_time_ordered: true
+  hierarchical_clustermap_sindy_annotated: true
+  top_trajectories_unified: true
+  top5_markers: true
+  kinematic_umap: true
+  save_metrics_json: true
+  save_git_info_json: true
+grn:
+  enabled: true
+  mode: singlecell
+  target_cell_type: "Excitatory_L2_L3"
+  tf_list_path: "data/DatabaseExtract_v_1.01.txt"
+  arboreto_seed: 42
+  dask_kwargs:
+    n_workers: 4
+    threads_per_worker: 1
+  importance_quantile: 0.99
+  save_network_graph: true
+  top_hubs_n: 20
+  run_decoupler: false
+  run_gsea: true
+outputs:
+  enable_tier3_viz: true
+  enable_tier4_viz: true
+# other top-level settings may be left as defaults
