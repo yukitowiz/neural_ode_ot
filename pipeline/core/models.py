@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -120,6 +121,34 @@ class DiffusionNet(nn.Module):
         return self.net(z if z is not None else t_or_z)
 
 
+class HillActivation(nn.Module):
+    def __init__(self, n=2.0, k=1.0):
+        super().__init__()
+        self.n = n
+        self.k = k
+
+    def forward(self, x):
+        # Hill equation: x^n / (k^n + x^n)
+        # Using abs() or ReLU to avoid negative bases for power
+        x_pos = F.relu(x)
+        return (x_pos ** self.n) / (self.k ** self.n + x_pos ** self.n + 1e-8)
+
+
+class PHOENIX_ODEFunc(nn.Module):
+    def __init__(self, num_genes: int, hill_n: float = 2.0, hill_k: float = 1.0):
+        super().__init__()
+        # Dynamic GRN weights
+        self.fc = nn.Linear(num_genes, num_genes, bias=False)
+        self.hill = HillActivation(n=hill_n, k=hill_k)
+        # Degradation rate
+        self.decay = nn.Parameter(torch.ones(num_genes) * 0.1)
+
+    def forward(self, t, x):
+        production = self.hill(self.fc(x))
+        degradation = self.decay * x
+        return production - degradation
+
+
 def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None):
 
     input_dim = x_train.shape[1]
@@ -181,9 +210,23 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
 
 def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu"):
 
-    node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
+    if cfg.model_type == "phoenix":
+        node_vf = PHOENIX_ODEFunc(num_genes=z0.shape[1], hill_n=cfg.hill_n, hill_k=cfg.hill_k).to(device)
+    else:
+        node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
+    
     params = list(node_vf.parameters())
     
+    # Load prior mask for PHOENIX soft constraints
+    prior_mask = None
+    if cfg.model_type == "phoenix" and cfg.prior_network_mask_path:
+        try:
+            import pandas as pd
+            mask_df = pd.read_csv(cfg.prior_network_mask_path, index_col=0)
+            prior_mask = torch.tensor(mask_df.values, dtype=torch.float32).to(device)
+        except Exception as e:
+            warnings.warn(f"Failed to load prior network mask from {cfg.prior_network_mask_path}: {e}")
+
     diffusion_net = None
     if cfg.model_type == "sde":
         diffusion_net = DiffusionNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
@@ -218,5 +261,12 @@ def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cf
         if cfg.model_type == "sde" and diffusion_net is not None:
             loss = loss + cfg.sde_diffusion_weight * diffusion_net(pred_z).mean()
             
+        if cfg.model_type == "phoenix" and prior_mask is not None:
+            # Soft constraint: penalty for edges NOT in the prior mask
+            # prior_mask is 1 for existing edges, 0 for non-existing
+            # We penalize weights where prior_mask is 0
+            penalty = torch.norm(node_vf.fc.weight * (1.0 - prior_mask), p=1)
+            loss = loss + cfg.prior_penalty_weight * penalty
+
         loss.backward(); opt.step()
     return node_vf

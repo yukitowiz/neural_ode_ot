@@ -56,7 +56,7 @@ class AutoencoderConfig:
 
 @dataclass
 class NodeConfig:
-    model_type: str = "node"  # node, sde
+    model_type: str = "node"  # node, sde, phoenix
     dropout_p: float = 0.1
     epochs: int = 150
     lr: float = 1e-3
@@ -79,6 +79,28 @@ class NodeConfig:
     t_continuous_steps: int = 50
     forward_check_steps: int = 100
     forward_blowup_threshold: float = 1000.0
+    # PHOENIX specific
+    hill_n: float = 2.0
+    hill_k: float = 1.0
+    prior_network_mask_path: str | None = None
+    prior_penalty_weight: float = 0.1
+
+
+@dataclass
+class TCAConfig:
+    enabled: bool = False
+    w_prop_path: str | None = None
+    target_cell_type: str | None = None
+
+
+@dataclass
+class BINNConfig:
+    enabled: bool = False
+    pathway_mask_path: str | None = None
+    target_column: str = "age_numerical"
+    learning_rate: float = 1e-3
+    epochs: int = 100
+    batch_size: int = 32
 
 
 @dataclass
@@ -190,6 +212,8 @@ class Config:
     outputs: OutputConfig = field(default_factory=OutputConfig)
     plots: PlotConfig = field(default_factory=PlotConfig)
     grn: GRNConfig = field(default_factory=GRNConfig)
+    tca: TCAConfig = field(default_factory=TCAConfig)
+    binn: BINNConfig = field(default_factory=BINNConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
     output_dir: str = "./results_merged"

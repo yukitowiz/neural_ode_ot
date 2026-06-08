@@ -6,8 +6,12 @@ import pickle
 import subprocess
 from pathlib import Path
 
+import anndata as ad
 import numpy as np
+import pandas as pd
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 from sklearn.preprocessing import StandardScaler
 from torchdiffeq import odeint
 from tqdm.auto import tqdm
@@ -26,6 +30,7 @@ from pipeline.analysis.grn import (
     run_go_enrichment,
 )
 from pipeline.analysis.sindy import sindy_grid_search
+from pipeline.analysis.tca import run_tca_analysis
 from pipeline.config import Config
 from pipeline.core import (
     build_ot_trajectory_highres,
@@ -34,6 +39,7 @@ from pipeline.core import (
     train_node,
 )
 from pipeline.export import save_top_gene_ranks_text
+from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
 from pipeline.utils import Logger
 from pipeline.visualization import (
     plot_cluster_markers_multi_gene_boxplot,
@@ -132,6 +138,35 @@ class NeuralODEPipeline:
         adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
             self.cfg.data
         )
+
+        # ------------------------------------------------------------------
+        # 1.5 TCA Integration (Optional Phase 1)
+        # ------------------------------------------------------------------
+        if self.cfg.tca.enabled:
+            self.logger.info("Running TCA (Tensor Composition Analysis)")
+            if not self.cfg.tca.w_prop_path:
+                self.logger.warning("TCA enabled but w_prop_path not provided. Skipping TCA.")
+            else:
+                try:
+                    # TCA expects Genes x Samples
+                    X_data = adata_train.X
+                    if hasattr(X_data, "toarray"):
+                        X_data = X_data.toarray()
+                    X_bulk = pd.DataFrame(X_data.T, index=adata_train.var_names, columns=adata_train.obs_names)
+                    W_prop = pd.read_csv(self.cfg.tca.w_prop_path, index_col=0)
+                    
+                    z_ct_df = run_tca_analysis(X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type)
+                    
+                    if isinstance(z_ct_df, pd.DataFrame):
+                        # Update training data with cell-type specific profile
+                        # Need to transpose back to Samples x Genes
+                        new_x = torch.tensor(z_ct_df.values.T, dtype=torch.float32)
+                        x_train = new_x
+                        # Also update adata for var_names consistency
+                        adata_train = ad.AnnData(X=new_x.numpy(), obs=adata_train.obs, var=adata_train.var)
+                        self.logger.info(f"Updated training data with TCA results (Target: {self.cfg.tca.target_cell_type})")
+                except Exception as e:
+                    self.logger.warning(f"TCA integration failed: {e}")
 
         # ------------------------------------------------------------------
         # 2. Autoencoder
@@ -972,6 +1007,63 @@ class NeuralODEPipeline:
             self.logger.warning(f"Granger causality failed: {e}")
 
         # ------------------------------------------------------------------
+        # 12.5 BINN Downstream Prediction (Phase 3)
+        # ------------------------------------------------------------------
+        binn_results = None
+        if self.cfg.binn.enabled:
+            self.logger.info("Running BINN (Biologically Informed Neural Network) downstream analysis")
+            try:
+                if not self.cfg.binn.pathway_mask_path:
+                    self.logger.warning("BINN enabled but pathway_mask_path not provided. Skipping.")
+                else:
+                    # Load pathway mask
+                    mask_df = pd.read_csv(self.cfg.binn.pathway_mask_path, index_col=0)
+                    mask_tensor = torch.tensor(mask_df.values, dtype=torch.float32).to(self.cfg.device)
+                    
+                    # Initialize BINN layer (Genes -> Pathways)
+                    # Note: We use x_train columns for gene matching if needed, 
+                    # but here we assume mask_df columns match x_train genes.
+                    binn_layer1 = MaskedLinear(
+                        in_features=mask_df.shape[1], 
+                        out_features=mask_df.shape[0], 
+                        mask=mask_tensor
+                    )
+                    
+                    # For simplicity, Genes -> Pathways -> 1 Output (Age)
+                    binn_layer2 = nn.Linear(mask_df.shape[0], 1)
+                    
+                    class SimpleBINN(nn.Module):
+                        def __init__(self, m_layer, o_layer):
+                            super().__init__()
+                            self.m = m_layer
+                            self.o = o_layer
+                        def forward(self, x):
+                            return self.o(torch.tanh(self.m(x)))
+                    
+                    binn_model = SimpleBINN(binn_layer1, binn_layer2).to(self.cfg.device)
+                    
+                    # Get targets
+                    y_train = torch.tensor(adata_train.obs[self.cfg.binn.target_column].values, dtype=torch.float32).to(self.cfg.device)
+                    
+                    # Train
+                    binn_model.train()
+                    optimizer = torch.optim.Adam(binn_model.parameters(), lr=self.cfg.binn.learning_rate)
+                    for epoch in range(self.cfg.binn.epochs):
+                        optimizer.zero_grad()
+                        pred = binn_model(x_train.to(self.cfg.device))
+                        loss = F.mse_loss(pred.squeeze(), y_train)
+                        loss.backward()
+                        optimizer.step()
+                    
+                    self.logger.info(f"BINN training complete. Final loss: {loss.item():.4f}")
+                    binn_results = {"model": binn_model, "final_loss": loss.item()}
+                    
+                    # Save BINN model
+                    torch.save(binn_model.state_dict(), os.path.join(out_dir, "binn_model.pth"))
+            except Exception as e:
+                self.logger.warning(f"BINN analysis failed: {e}")
+
+        # ------------------------------------------------------------------
         # 13. summary.txt
         # ------------------------------------------------------------------
         try:
@@ -1070,4 +1162,5 @@ class NeuralODEPipeline:
             "std_pred_x": std_pred_x,
             "pred_x_node": pred_x_node,
             "cluster_labels": cluster_labels_dyn,
+            "binn_results": binn_results,
         }
