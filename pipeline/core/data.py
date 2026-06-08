@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import anndata as ad
 from dataclasses import dataclass
 from pathlib import Path
+
+import anndata as ad
+import numpy as np
 import torch
 from sklearn.preprocessing import StandardScaler
 
 from pipeline.config import DataConfig
-
-
-import numpy as np
 
 
 def filter_low_variance_genes(x: torch.Tensor, percentile: float = 30.0):
@@ -25,18 +24,27 @@ def load_data(cfg: DataConfig):
     all_path = Path(cfg.gtex_all_h5ad)
     brain_path = Path(cfg.gtex_brain_h5ad)
     if not all_path.exists() or not brain_path.exists():
-        raise FileNotFoundError(f"Required H5AD files not found: {all_path}, {brain_path}")
+        raise FileNotFoundError(
+            f"Required H5AD files not found: {all_path}, {brain_path}"
+        )
 
     adata_all = ad.read_h5ad(str(all_path))
     adata_brain = ad.read_h5ad(str(brain_path))
     adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
 
-    test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (adata_brain.obs["age_numerical"] <= cfg.test_age_max)
-    adata_train = adata_brain[~test_mask].copy()
+    test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (
+        adata_brain.obs["age_numerical"] <= cfg.test_age_max
+    )
+    if cfg.are_all_data_used_for_train:
+        adata_train = adata_brain.copy()
+    else:
+        adata_train = adata_brain[~test_mask].copy()
     adata_test = adata_brain[test_mask].copy()
 
     # Scaling and Filtering
-    x_tr_raw = adata_train.X.toarray() if hasattr(adata_train.X, 'toarray') else adata_train.X
+    x_tr_raw = (
+        adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
+    )
 
     # If requested, filter low-variance genes BEFORE fitting the scaler so transform shapes match
     if cfg.filtering.filter_low_variance:
@@ -48,12 +56,14 @@ def load_data(cfg: DataConfig):
     scaler = StandardScaler()
     x_tr_sc = scaler.fit_transform(x_tr_raw)
 
-    x_te_raw = adata_test.X.toarray() if hasattr(adata_test.X, 'toarray') else adata_test.X
+    x_te_raw = (
+        adata_test.X.toarray() if hasattr(adata_test.X, "toarray") else adata_test.X
+    )
     x_te_sc = scaler.transform(x_te_raw)
 
     t_train = torch.tensor(adata_train.obs["age_numerical"].values, dtype=torch.float32)
     t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)
     x_train = torch.tensor(x_tr_sc, dtype=torch.float32)
     x_test = torch.tensor(x_te_sc, dtype=torch.float32)
-    
+
     return adata_train, adata_test, x_train, t_train, x_test, t_test

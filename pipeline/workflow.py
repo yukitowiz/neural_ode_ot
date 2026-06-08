@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import os
 import pickle
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -19,13 +19,13 @@ from pipeline.analysis import (
     run_cluster_sindy_analysis,
 )
 from pipeline.analysis.causal import granger_causality_matrix
-from pipeline.analysis.sindy import sindy_grid_search
 from pipeline.analysis.grn import (
+    load_tf_names,
+    run_decoupler_ulm,
     run_full_grn_inference,
     run_go_enrichment,
-    run_decoupler_ulm,
-    load_tf_names,
 )
+from pipeline.analysis.sindy import sindy_grid_search
 from pipeline.config import Config
 from pipeline.core import (
     build_ot_trajectory_highres,
@@ -36,26 +36,26 @@ from pipeline.core import (
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.utils import Logger
 from pipeline.visualization import (
+    plot_cluster_markers_multi_gene_boxplot,
+    plot_cluster_markers_multi_gene_scatter,
+    plot_cluster_markers_multi_gene_violin,
     plot_cluster_ranked_genes_table,
     plot_cluster_representative_trajectories,
     plot_cluster_summary_panel,
     plot_cluster_top_trajectories,
-    plot_cluster_top_trajectories_with_violin,
-    plot_cluster_top_trajectories_with_boxplot,
     plot_cluster_top_trajectories_scatter_overlay,
-    plot_cluster_top_trajectories_with_violin_unified_yaxis,
-    plot_cluster_top_trajectories_with_boxplot_unified_yaxis,
     plot_cluster_top_trajectories_scatter_unified_yaxis,
-    plot_cluster_markers_multi_gene_violin,
-    plot_cluster_markers_multi_gene_boxplot,
-    plot_cluster_markers_multi_gene_scatter,
+    plot_cluster_top_trajectories_with_boxplot,
+    plot_cluster_top_trajectories_with_boxplot_unified_yaxis,
+    plot_cluster_top_trajectories_with_violin,
+    plot_cluster_top_trajectories_with_violin_unified_yaxis,
     plot_expression_heatmap,
     plot_gene_rank_top20_barchart,
     plot_global_ranked_genes_by_variance,
-    plot_kinematic_ablation_umap,
     plot_hierarchical_clustermap,
-    plot_hierarchical_clustermap_time_ordered,
     plot_hierarchical_clustermap_sindy_annotated,
+    plot_hierarchical_clustermap_time_ordered,
+    plot_kinematic_ablation_umap,
     plot_marker_cluster_summary,
     plot_marker_trajectory_comparison,
     plot_pca_trajectory_with_arrows,
@@ -68,6 +68,11 @@ from pipeline.visualization import (
     plot_umap_trajectory_with_arrows,
     plot_uncertainty_bands_top_genes,
     save_marker_plots,
+)
+from pipeline.visualization.grn_viz import (
+    plot_enrichment_map,
+    plot_grn_top_hub_subnetwork,
+    plot_grn_top_hubs_table,
 )
 from target_gene_sets import (
     flatten_target_genes,
@@ -203,8 +208,13 @@ class NeuralODEPipeline:
         )
         # Optionally save metrics.json for downstream inspection
         try:
-            if getattr(self.cfg.plots, 'save_metrics_json', False) or self.cfg.outputs.save_metrics:
-                with open(os.path.join(out_dir, 'metrics.json'), 'w', encoding='utf-8') as fh:
+            if (
+                getattr(self.cfg.plots, "save_metrics_json", False)
+                or self.cfg.outputs.save_metrics
+            ):
+                with open(
+                    os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8"
+                ) as fh:
                     json.dump(metrics, fh, indent=2, default=str)
                 self.logger.info("Saved metrics.json")
         except Exception as e:
@@ -236,7 +246,9 @@ class NeuralODEPipeline:
             np.std(gene_rank_scores) + 1e-8
         )
         novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
-        novel_markers = [adata_train.var_names[i] for i in novel_marker_indices[:20]]  # Top 20
+        novel_markers = [
+            adata_train.var_names[i] for i in novel_marker_indices[:20]
+        ]  # Top 20
         if novel_markers:
             self.logger.info(f"Identified {len(novel_markers)} novel markers (|Z|>3)")
 
@@ -300,62 +312,143 @@ class NeuralODEPipeline:
                     # New: trajectories with data distribution overlays
                     try:
                         plot_cluster_top_trajectories_with_violin(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_top_trajectories_with_boxplot(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_top_trajectories_scatter_overlay(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}")
-                    
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}"
+                        )
+
                     # Unified y-axis versions (for comparison)
                     try:
                         plot_cluster_top_trajectories_with_violin_unified_yaxis(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_top_trajectories_scatter_unified_yaxis(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_top=3
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_top=3,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}")
-                    
+                        self.logger.debug(
+                            f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}"
+                        )
+
                     # Multi-gene single image versions (top 5 genes per image)
                     try:
                         plot_cluster_markers_multi_gene_violin(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_genes_per_image=5,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_markers_multi_gene_boxplot(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_genes_per_image=5,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}"
+                        )
                     try:
                         plot_cluster_markers_multi_gene_scatter(
-                            i, top_indices, adata_train, mean_pred_x, x_train, t_train, clusters_dir, n_genes_per_image=5
+                            i,
+                            top_indices,
+                            adata_train,
+                            mean_pred_x,
+                            x_train,
+                            t_train,
+                            clusters_dir,
+                            n_genes_per_image=5,
                         )
                     except Exception as e:
-                        self.logger.debug(f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}")
+                        self.logger.debug(
+                            f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}"
+                        )
                 except Exception as e:
                     self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
@@ -404,7 +497,7 @@ class NeuralODEPipeline:
 
             # UMAP (Auto-estimated clusters)
             try:
-                if getattr(self.cfg.plots, 'kinematic_umap', False):
+                if getattr(self.cfg.plots, "kinematic_umap", False):
                     plot_umap_gene_trajectories(
                         pred_x_node, adata_train, kinematics_dir
                     )
@@ -416,8 +509,9 @@ class NeuralODEPipeline:
 
             # UMAP (Kinematic clusters from Section 8)
             try:
-                if getattr(self.cfg.plots, 'kinematic_umap', False):
+                if getattr(self.cfg.plots, "kinematic_umap", False):
                     from pipeline.visualization import plot_umap_kinematic_clusters
+
                     plot_umap_kinematic_clusters(
                         pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
                     )
@@ -531,11 +625,20 @@ class NeuralODEPipeline:
         try:
             if self.cfg.plots.hierarchical_clustermap:
                 plot_hierarchical_clustermap(
-                    pred_x_node, adata_train, kinematics_dir, n_genes_show=100,
-                    novel_markers=novel_markers if 'novel_markers' in locals() else None,
-                    sindy_cluster_results=sindy_cluster_results if 'sindy_cluster_results' in locals() else None,
+                    pred_x_node,
+                    adata_train,
+                    kinematics_dir,
+                    n_genes_show=100,
+                    novel_markers=novel_markers
+                    if "novel_markers" in locals()
+                    else None,
+                    sindy_cluster_results=sindy_cluster_results
+                    if "sindy_cluster_results" in locals()
+                    else None,
                 )
-                self.logger.info("Saved hierarchical_clustermap.png and custom-ticks variant")
+                self.logger.info(
+                    "Saved hierarchical_clustermap.png and custom-ticks variant"
+                )
             else:
                 self.logger.debug("hierarchical_clustermap disabled in cfg.plots")
         except Exception as e:
@@ -548,9 +651,13 @@ class NeuralODEPipeline:
                 )
                 self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
             else:
-                self.logger.debug("hierarchical_clustermap_time_ordered disabled in cfg.plots")
+                self.logger.debug(
+                    "hierarchical_clustermap_time_ordered disabled in cfg.plots"
+                )
         except Exception as e:
-            self.logger.warning(f"plot_hierarchical_clustermap_time_ordered failed: {e}")
+            self.logger.warning(
+                f"plot_hierarchical_clustermap_time_ordered failed: {e}"
+            )
 
         try:
             if self.cfg.plots.hierarchical_clustermap_sindy_annotated:
@@ -564,9 +671,13 @@ class NeuralODEPipeline:
                 )
                 self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
             else:
-                self.logger.debug("hierarchical_clustermap_sindy_annotated disabled in cfg.plots")
+                self.logger.debug(
+                    "hierarchical_clustermap_sindy_annotated disabled in cfg.plots"
+                )
         except Exception as e:
-            self.logger.warning(f"plot_hierarchical_clustermap_sindy_annotated failed: {e}")
+            self.logger.warning(
+                f"plot_hierarchical_clustermap_sindy_annotated failed: {e}"
+            )
 
         # Phase portrait
         try:
@@ -584,22 +695,33 @@ class NeuralODEPipeline:
 
         # Marker plots (Known Positive Controls)
         try:
-            available_markers = [gene for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)]
+            available_markers = [
+                gene
+                for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)
+            ]
             if not available_markers:
                 available_markers = flatten_target_genes()
             if not available_markers:
                 available_markers = list(adata_train.var_names[:3])
 
             save_marker_plots(
-                available_markers, adata_train,
-                mean_pred_x, std_pred_x,
-                t_continuous.numpy(), cluster_labels_dyn,
-                x_train, t_train, x_test, t_test,
+                available_markers,
+                adata_train,
+                mean_pred_x,
+                std_pred_x,
+                t_continuous.numpy(),
+                cluster_labels_dyn,
+                x_train,
+                t_train,
+                x_test,
+                t_test,
                 markers_dir,
                 test_age_min=self.cfg.data.test_age_min,
                 test_age_max=self.cfg.data.test_age_max,
             )
-            self.logger.info(f"Saved known marker plots for: {', '.join(available_markers)}")
+            self.logger.info(
+                f"Saved known marker plots for: {', '.join(available_markers)}"
+            )
 
             # --- Novel Data-Driven Marker Plots (genes with Z-score > 3) ---
             if novel_markers:
@@ -607,21 +729,28 @@ class NeuralODEPipeline:
                     novel_markers_dir = os.path.join(plots_dir, "novel_markers")
                     Path(novel_markers_dir).mkdir(parents=True, exist_ok=True)
                     save_marker_plots(
-                        novel_markers, adata_train,
-                        mean_pred_x, std_pred_x,
-                        t_continuous.numpy(), cluster_labels_dyn,
-                        x_train, t_train, x_test, t_test,
+                        novel_markers,
+                        adata_train,
+                        mean_pred_x,
+                        std_pred_x,
+                        t_continuous.numpy(),
+                        cluster_labels_dyn,
+                        x_train,
+                        t_train,
+                        x_test,
+                        t_test,
                         novel_markers_dir,
                         test_age_min=self.cfg.data.test_age_min,
                         test_age_max=self.cfg.data.test_age_max,
                     )
-                    self.logger.info(f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes")
+                    self.logger.info(
+                        f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes"
+                    )
                 except Exception as e:
                     self.logger.debug(f"Saving novel markers failed: {e}")
 
             # Additional marker analysis plots
             try:
-
                 gene_trajectories = mean_pred_x.T  # [genes, T]
                 scaler_g = StandardScaler()
                 gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
@@ -654,7 +783,7 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 11. GRN & Functional Enrichment (optional, heavy)
         # ------------------------------------------------------------------
-        if getattr(self.cfg, 'grn', None) and self.cfg.grn.enabled:
+        if getattr(self.cfg, "grn", None) and self.cfg.grn.enabled:
             self.logger.info("Running GRN inference and enrichment (this may be slow)")
             try:
                 grn_out_dir = os.path.join(out_dir, "grn")
@@ -662,20 +791,30 @@ class NeuralODEPipeline:
 
                 # Subset by target cell type if requested
                 grn_adata = adata_train
-                if self.cfg.grn.target_cell_type and 'cell_type' in getattr(adata_train, 'obs', {}):
+                if self.cfg.grn.target_cell_type and "cell_type" in getattr(
+                    adata_train, "obs", {}
+                ):
                     try:
-                        mask = adata_train.obs.get('cell_type') == self.cfg.grn.target_cell_type
+                        mask = (
+                            adata_train.obs.get("cell_type")
+                            == self.cfg.grn.target_cell_type
+                        )
                         grn_adata = adata_train[mask].copy()
-                        self.logger.info(f"GRN: subset to cell_type={self.cfg.grn.target_cell_type}, n_cells={grn_adata.n_obs}")
+                        self.logger.info(
+                            f"GRN: subset to cell_type={self.cfg.grn.target_cell_type}, n_cells={grn_adata.n_obs}"
+                        )
                     except Exception:
-                        self.logger.debug("GRN: failed to subset by cell_type; running on full dataset")
+                        self.logger.debug(
+                            "GRN: failed to subset by cell_type; running on full dataset"
+                        )
 
-                # Run full single-cell GRN inference (Arboreto + Dask)
+                # Run full GRN inference (Arboreto + Dask)
                 grn_res = run_full_grn_inference(
                     grn_adata,
                     tf_list_path=self.cfg.grn.tf_list_path,
                     out_dir=grn_out_dir,
                     seed=self.cfg.grn.arboreto_seed,
+                    importance_quantile=self.cfg.grn.importance_quantile,
                     client_kwargs=self.cfg.grn.dask_kwargs,
                 )
 
@@ -684,7 +823,7 @@ class NeuralODEPipeline:
                     genes_for_enrich = None
                     try:
                         # Prefer novel_markers computed earlier
-                        if 'novel_markers' in locals() and novel_markers:
+                        if "novel_markers" in locals() and novel_markers:
                             genes_for_enrich = novel_markers
                         else:
                             # Fallback: top 200 by variance
@@ -696,30 +835,63 @@ class NeuralODEPipeline:
                         try:
                             go_res = run_go_enrichment(genes_for_enrich, grn_out_dir)
                             if go_res is not None:
-                                self.logger.info("Saved GO enrichment results to grn/ (enrichr)")
+                                self.logger.info(
+                                    "Saved GO enrichment results to grn/ (enrichr)"
+                                )
                         except Exception as e:
                             self.logger.warning(f"GO enrichment failed: {e}")
 
-                # Optionally run decoupler pathway activity
+                # Optionally run decoupler TF/pathway activity
                 if self.cfg.grn.run_decoupler:
                     try:
-                        run_decoupler_ulm(grn_adata, grn_out_dir)
-                        self.logger.info("Saved decoupler ULM results to grn/")
+                        # 1. TF activity via CollecTRI (as requested for bulk support)
+                        self.logger.info(
+                            "Running decoupler TF activity inference (CollecTRI)"
+                        )
+                        run_decoupler_ulm(
+                            grn_adata, grn_out_dir, net_source="collectri"
+                        )
+
+                        # 2. Pathway activity via PROGENy
+                        self.logger.info(
+                            "Running decoupler pathway activity inference (PROGENy)"
+                        )
+                        run_decoupler_ulm(grn_adata, grn_out_dir, net_source="progeny")
+
+                        self.logger.info("Saved decoupler results to grn/")
                     except Exception as e:
                         self.logger.warning(f"decoupler analysis failed: {e}")
 
                 if grn_res is not None:
-                    # Save summary to JSON/text
+                    # Enrich with specialized GRN visualizations
                     try:
-                        hubs = grn_res.get('top_hubs') if isinstance(grn_res, dict) else None
+                        hubs = grn_res.get("top_hubs")
                         if hubs:
-                            hub_path = os.path.join(grn_out_dir, 'grn_top_hubs.txt')
-                            with open(hub_path, 'w', encoding='utf-8') as fh:
-                                for tf, val in hubs:
-                                    fh.write(f"{tf}\t{val}\n")
-                            self.logger.info('Saved GRN top hubs')
-                    except Exception:
-                        pass
+                            plot_grn_top_hubs_table(hubs, grn_out_dir)
+                            self.logger.info("Saved GRN top hubs visualization")
+
+                        network_df = grn_res.get("network_df")
+                        if network_df is not None:
+                            # Plot subnetwork of top hubs
+                            plot_grn_top_hub_subnetwork(
+                                None, network_df, grn_out_dir, top_n=15
+                            )
+                            self.logger.info("Saved GRN subnetwork visualization")
+
+                    except Exception as e:
+                        self.logger.debug(f"GRN visualization failed: {e}")
+
+                # Enrichment map if GO enrichment was successful
+                if (
+                    self.cfg.grn.run_gsea
+                    and "go_res" in locals()
+                    and go_res is not None
+                ):
+                    try:
+                        plot_enrichment_map(go_res, grn_out_dir)
+                        self.logger.info("Saved GO enrichment map")
+                    except Exception as e:
+                        self.logger.debug(f"Enrichment map visualization failed: {e}")
 
             except Exception as e:
                 self.logger.warning(f"GRN inference pipeline failed: {e}")
@@ -757,35 +929,39 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 12. Causal analysis
         # ------------------------------------------------------------------
-        self.logger.info(f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)")
+        self.logger.info(
+            f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)"
+        )
         try:
             from pipeline.analysis.causal import granger_causality_matrix
             from pipeline.visualization import plot_causal_network
-            
+
             # Use top N genes by variance for network analysis
             gene_count = min(self.cfg.causal.top_n_genes, mean_pred_x.shape[1])
             top_v_idx = np.argsort(np.var(mean_pred_x, axis=0))[::-1][:gene_count]
-            
+
             selected_data = mean_pred_x[:, top_v_idx]
             selected_names = [adata_train.var_names[i] for i in top_v_idx]
-            
-            g_mat = granger_causality_matrix(selected_data, maxlag=self.cfg.causal.maxlag)
-            
+
+            g_mat = granger_causality_matrix(
+                selected_data, maxlag=self.cfg.causal.maxlag
+            )
+
             # Save matrix
             np.savetxt(
                 os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=","
             )
             self.logger.info("Saved granger_pvalue_matrix.csv")
-            
+
             # Save network visualization
             plot_causal_network(
-                g_mat, 
-                selected_names, 
-                p_threshold=self.cfg.causal.p_value_threshold, 
-                out_dir=out_dir
+                g_mat,
+                selected_names,
+                p_threshold=self.cfg.causal.p_value_threshold,
+                out_dir=out_dir,
             )
             self.logger.info("Saved causal_network.png")
-            
+
         except Exception as e:
             self.logger.warning(f"Granger causality failed: {e}")
 
@@ -799,18 +975,42 @@ class NeuralODEPipeline:
 
         # Optionally save git_info.json for reproducibility
         try:
-            if getattr(self.cfg.plots, 'save_git_info_json', False) or self.cfg.outputs.keep_code_snapshot:
+            if (
+                getattr(self.cfg.plots, "save_git_info_json", False)
+                or self.cfg.outputs.keep_code_snapshot
+            ):
                 git_info = {}
                 try:
-                    git_info['commit'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=os.getcwd()).decode().strip()
-                    git_info['branch'] = subprocess.check_output(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], cwd=os.getcwd()).decode().strip()
-                    git_info['remote'] = subprocess.check_output(['git', 'remote', 'get-url', 'origin'], cwd=os.getcwd()).decode().strip()
+                    git_info["commit"] = (
+                        subprocess.check_output(
+                            ["git", "rev-parse", "HEAD"], cwd=os.getcwd()
+                        )
+                        .decode()
+                        .strip()
+                    )
+                    git_info["branch"] = (
+                        subprocess.check_output(
+                            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                            cwd=os.getcwd(),
+                        )
+                        .decode()
+                        .strip()
+                    )
+                    git_info["remote"] = (
+                        subprocess.check_output(
+                            ["git", "remote", "get-url", "origin"], cwd=os.getcwd()
+                        )
+                        .decode()
+                        .strip()
+                    )
                 except Exception as e:
-                    git_info['error'] = str(e)
+                    git_info["error"] = str(e)
                 try:
-                    with open(os.path.join(out_dir, 'git_info.json'), 'w', encoding='utf-8') as fh:
+                    with open(
+                        os.path.join(out_dir, "git_info.json"), "w", encoding="utf-8"
+                    ) as fh:
                         json.dump(git_info, fh, indent=2)
-                    self.logger.info('Saved git_info.json')
+                    self.logger.info("Saved git_info.json")
                 except Exception as e:
                     self.logger.debug(f"Saving git_info.json failed: {e}")
         except Exception:

@@ -37,8 +37,10 @@ def plot_grn_top_hubs_table(top_hubs: list[tuple[str, float]], out_dir: str, fna
         warnings.warn(f"Failed to draw top hubs barplot: {e}")
 
 
+import pickle
+
 def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[pd.DataFrame], out_dir: str, top_n: int = 10) -> None:
-    """Plot subnetwork around top hubs. Accepts either a gpickle graph_path or a filtered network_df.
+    """Plot subnetwork around top hubs. Accepts either a pkl graph_path or a filtered network_df.
 
     network_df expected columns: ['TF','target','importance']
     """
@@ -46,7 +48,8 @@ def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[
     G = None
     try:
         if graph_path and os.path.exists(graph_path):
-            G = nx.read_gpickle(graph_path)
+            with open(graph_path, "rb") as f:
+                G = pickle.load(f)
         elif network_df is not None:
             G = nx.from_pandas_edgelist(network_df, source='TF', target='target', edge_attr=['importance'], create_using=nx.DiGraph())
     except Exception as e:

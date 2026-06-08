@@ -23,24 +23,21 @@ Features:
 from __future__ import annotations
 
 import argparse
-import json
-import os
-import sys
-import glob
 import csv
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Set
-from dataclasses import dataclass, asdict
-from collections import defaultdict
-import re
+import glob
+import json
 import logging
+import os
+import re
+import sys
+from collections import defaultdict
+from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 # Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(levelname)-8s: %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(levelname)-8s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -50,20 +47,30 @@ logger = logging.getLogger(__name__)
 
 KNOWN_MARKERS: Dict[str, List[str]] = {
     "plasticity": [
-        "BDNF", "NTRK2", "ARC", "EGR1", "FOS", "JUN", "NPAS4", "CAMK2A", "CAMK2B"
+        "BDNF",
+        "NTRK2",
+        "ARC",
+        "EGR1",
+        "FOS",
+        "JUN",
+        "NPAS4",
+        "CAMK2A",
+        "CAMK2B",
     ],
     "synapse": [
-        "SYN1", "SYN2", "SYP", "DLG4", "HOMER1", "SHANK3", "GRIN1", "GRIA1", "GRIA2"
+        "SYN1",
+        "SYN2",
+        "SYP",
+        "DLG4",
+        "HOMER1",
+        "SHANK3",
+        "GRIN1",
+        "GRIA1",
+        "GRIA2",
     ],
-    "development": [
-        "DCX", "NEUROD1", "SOX2", "RBFOX3", "MAP2", "STMN2", "TUBB3"
-    ],
-    "aging_stress": [
-        "REST", "SIRT1", "FOXO3", "TP53", "HSPA1A", "DNAJB1", "TERT"
-    ],
-    "glia_inflammation": [
-        "GFAP", "AIF1", "CX3CR1", "TREM2", "APOE", "CLU"
-    ]
+    "development": ["DCX", "NEUROD1", "SOX2", "RBFOX3", "MAP2", "STMN2", "TUBB3"],
+    "aging_stress": ["REST", "SIRT1", "FOXO3", "TP53", "HSPA1A", "DNAJB1", "TERT"],
+    "glia_inflammation": ["GFAP", "AIF1", "CX3CR1", "TREM2", "APOE", "CLU"],
 }
 
 ALL_KNOWN_MARKERS: Set[str] = set()
@@ -77,9 +84,11 @@ TOTAL_GENES_GENOME = 50000  # Approximate total genes for percentile calculation
 # Data Quality Assessment
 # ============================================================================
 
+
 @dataclass
 class DataQualityReport:
     """Data quality assessment for an experiment."""
+
     experiment_name: str
     summary_file_exists: bool = False
     file_size_bytes: int = 0
@@ -106,19 +115,21 @@ class DataValidator:
 
     MIN_FILE_SIZE = 500  # bytes
     MIN_KNOWN_MARKERS = 10  # At least 10/37 known markers
-    MIN_TOTAL_GENES = 100   # At least 100 genes found
+    MIN_TOTAL_GENES = 100  # At least 100 genes found
 
     def __init__(self):
         self.quality_reports: Dict[str, DataQualityReport] = {}
 
-    def validate_experiment(self, run_dir: str) -> Tuple[DataQualityReport, Optional[Dict[str, int]]]:
+    def validate_experiment(
+        self, run_dir: str
+    ) -> Tuple[DataQualityReport, Optional[Dict[str, int]]]:
         """
         Validate a single experiment and attempt to parse ranks.
 
         Returns:
             (DataQualityReport, ranks_dict or None)
         """
-        exp_name = os.path.basename(run_dir.rstrip('/'))
+        exp_name = os.path.basename(run_dir.rstrip("/"))
         report = DataQualityReport(experiment_name=exp_name)
         ranks = None
 
@@ -184,19 +195,18 @@ class DataValidator:
                 report.issues.append(f"Invalid rank found: {min_rank} (must be >= 1)")
 
             if max_rank > TOTAL_GENES_GENOME + 10000:
-                report.warnings.append(
-                    f"Unusually high max rank: {max_rank}"
-                )
+                report.warnings.append(f"Unusually high max rank: {max_rank}")
 
-            report.rank_range_valid = (min_rank >= 1 and
-                                      max_rank <= TOTAL_GENES_GENOME + 10000)
+            report.rank_range_valid = (
+                min_rank >= 1 and max_rank <= TOTAL_GENES_GENOME + 10000
+            )
 
         # Final usability determination
         report.is_usable = (
-            report.summary_file_exists and
-            report.rank_format_valid and
-            report.known_markers_found >= self.MIN_KNOWN_MARKERS and
-            len(report.issues) == 0
+            report.summary_file_exists
+            and report.rank_format_valid
+            and report.known_markers_found >= self.MIN_KNOWN_MARKERS
+            and len(report.issues) == 0
         )
 
         self.quality_reports[exp_name] = report
@@ -206,7 +216,7 @@ class DataValidator:
         """Parse summary.txt and extract gene ranks."""
         ranks = {}
 
-        with open(summary_path, 'r') as f:
+        with open(summary_path, "r") as f:
             lines = f.readlines()
 
         # Look for "Target gene ranks" section
@@ -227,7 +237,7 @@ class DataValidator:
                 break
 
             # Match pattern: "  - GENE: #12345"
-            match = re.match(r'\s*-\s+(\w+):\s+#(\d+)', line)
+            match = re.match(r"\s*-\s+(\w+):\s+#(\d+)", line)
             if match:
                 gene = match.group(1)
                 try:
@@ -246,8 +256,10 @@ class DataValidator:
         report_data = {
             "timestamp": datetime.now().isoformat(),
             "total_experiments": len(self.quality_reports),
-            "usable_experiments": sum(1 for r in self.quality_reports.values() if r.is_usable),
-            "experiments": {}
+            "usable_experiments": sum(
+                1 for r in self.quality_reports.values() if r.is_usable
+            ),
+            "experiments": {},
         }
 
         for exp_name, report in self.quality_reports.items():
@@ -263,7 +275,7 @@ class DataValidator:
             }
 
         output_path = os.path.join(output_dir, "data_quality_report.json")
-        with open(output_path, 'w') as f:
+        with open(output_path, "w") as f:
             json.dump(report_data, f, indent=2)
 
         return output_path
@@ -273,9 +285,11 @@ class DataValidator:
 # Marker Validation
 # ============================================================================
 
+
 @dataclass
 class MarkerValidationResult:
     """Validation result for a single marker."""
+
     gene_name: str
     category: str
     baseline_rank: Optional[int] = None
@@ -293,8 +307,9 @@ def compute_percentile_rank(rank: int, total_genes: int = TOTAL_GENES_GENOME) ->
     return 100.0 * (1.0 - (rank - 1) / total_genes)
 
 
-def compute_marker_rank_improvement(baseline_rank: Optional[int],
-                                     best_rank: Optional[int]) -> Optional[float]:
+def compute_marker_rank_improvement(
+    baseline_rank: Optional[int], best_rank: Optional[int]
+) -> Optional[float]:
     """
     Compute rank improvement percentage.
     Returns None if data unavailable.
@@ -309,7 +324,7 @@ def compute_marker_rank_improvement(baseline_rank: Optional[int],
 def validate_known_markers(
     run_dirs: List[str],
     baseline_dir: Optional[str] = None,
-    validator: Optional[DataValidator] = None
+    validator: Optional[DataValidator] = None,
 ) -> Dict[str, MarkerValidationResult]:
     """Validate known markers across experiments."""
 
@@ -332,12 +347,11 @@ def validate_known_markers(
 
         if not report.is_usable:
             logger.debug(
-                f"Skipping {report.experiment_name}: "
-                f"{', '.join(report.issues[:1])}"
+                f"Skipping {report.experiment_name}: {', '.join(report.issues[:1])}"
             )
             continue
 
-        exp_name = os.path.basename(run_dir.rstrip('/'))
+        exp_name = os.path.basename(run_dir.rstrip("/"))
         experiment_ranks[exp_name] = ranks
 
     logger.info(f"Using {len(experiment_ranks)} valid experiments for analysis")
@@ -376,13 +390,15 @@ def validate_known_markers(
             best_rank=best_rank,
             best_percentile=best_pct,
             best_experiment=best_experiment,
-            rank_improvement_pct=improvement
+            rank_improvement_pct=improvement,
         )
 
     return results
 
 
-def compute_category_statistics(results: Dict[str, MarkerValidationResult]) -> Dict[str, Dict]:
+def compute_category_statistics(
+    results: Dict[str, MarkerValidationResult],
+) -> Dict[str, Dict]:
     """Compute statistics for each marker category."""
     stats = {}
 
@@ -390,19 +406,28 @@ def compute_category_statistics(results: Dict[str, MarkerValidationResult]) -> D
         markers_in_cat = [m for m in results.values() if m.category == category]
 
         # Compute statistics
-        improvements = [r.rank_improvement_pct for r in markers_in_cat
-                       if r.rank_improvement_pct is not None]
-        best_percentiles = [r.best_percentile for r in markers_in_cat
-                           if r.best_percentile is not None]
+        improvements = [
+            r.rank_improvement_pct
+            for r in markers_in_cat
+            if r.rank_improvement_pct is not None
+        ]
+        best_percentiles = [
+            r.best_percentile for r in markers_in_cat if r.best_percentile is not None
+        ]
 
         stats[category] = {
             "n_markers": len(markers_in_cat),
-            "mean_improvement_pct": (sum(improvements) / len(improvements)
-                                    if improvements else None),
-            "median_improvement_pct": (sorted(improvements)[len(improvements)//2]
-                                      if improvements else None),
-            "mean_best_percentile": (sum(best_percentiles) / len(best_percentiles)
-                                    if best_percentiles else None),
+            "mean_improvement_pct": (
+                sum(improvements) / len(improvements) if improvements else None
+            ),
+            "median_improvement_pct": (
+                sorted(improvements)[len(improvements) // 2] if improvements else None
+            ),
+            "mean_best_percentile": (
+                sum(best_percentiles) / len(best_percentiles)
+                if best_percentiles
+                else None
+            ),
             "n_improved": sum(1 for i in improvements if i > 0),
             "n_degraded": sum(1 for i in improvements if i < 0),
             "n_unchanged": sum(1 for i in improvements if i == 0),
@@ -415,40 +440,51 @@ def compute_category_statistics(results: Dict[str, MarkerValidationResult]) -> D
 # Output Functions
 # ============================================================================
 
+
 def write_summary_csv(results: Dict[str, MarkerValidationResult], output_path: str):
     """Write validation results to CSV."""
-    with open(output_path, 'w', newline='') as f:
+    with open(output_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow([
-            'Gene', 'Category',
-            'Baseline_Rank', 'Baseline_Percentile',
-            'Best_Rank', 'Best_Percentile', 'Best_Experiment',
-            'Rank_Improvement_Pct'
-        ])
+        writer.writerow(
+            [
+                "Gene",
+                "Category",
+                "Baseline_Rank",
+                "Baseline_Percentile",
+                "Best_Rank",
+                "Best_Percentile",
+                "Best_Experiment",
+                "Rank_Improvement_Pct",
+            ]
+        )
 
         sorted_results = sorted(
             results.values(),
             key=lambda r: (r.category, r.rank_improvement_pct or -999),
-            reverse=True
+            reverse=True,
         )
 
         for r in sorted_results:
-            writer.writerow([
-                r.gene_name,
-                r.category,
-                r.baseline_rank or '',
-                f"{r.baseline_percentile:.2f}" if r.baseline_percentile else '',
-                r.best_rank or '',
-                f"{r.best_percentile:.2f}" if r.best_percentile else '',
-                r.best_experiment or '',
-                f"{r.rank_improvement_pct:.2f}" if r.rank_improvement_pct else ''
-            ])
+            writer.writerow(
+                [
+                    r.gene_name,
+                    r.category,
+                    r.baseline_rank or "",
+                    f"{r.baseline_percentile:.2f}" if r.baseline_percentile else "",
+                    r.best_rank or "",
+                    f"{r.best_percentile:.2f}" if r.best_percentile else "",
+                    r.best_experiment or "",
+                    f"{r.rank_improvement_pct:.2f}" if r.rank_improvement_pct else "",
+                ]
+            )
 
 
-def write_json_results(results: Dict[str, MarkerValidationResult],
-                      stats: Dict[str, Dict],
-                      quality_reports: Dict[str, DataQualityReport],
-                      output_path: str):
+def write_json_results(
+    results: Dict[str, MarkerValidationResult],
+    stats: Dict[str, Dict],
+    quality_reports: Dict[str, DataQualityReport],
+    output_path: str,
+):
     """Write detailed results to JSON."""
     output = {
         "timestamp": datetime.now().isoformat(),
@@ -469,49 +505,65 @@ def write_json_results(results: Dict[str, MarkerValidationResult],
         "statistics_by_category": stats,
         "data_quality_summary": {
             "total_experiments_evaluated": len(quality_reports),
-            "usable_experiments": sum(1 for r in quality_reports.values() if r.is_usable),
-            "excluded_experiments": sum(1 for r in quality_reports.values() if not r.is_usable),
-        }
+            "usable_experiments": sum(
+                1 for r in quality_reports.values() if r.is_usable
+            ),
+            "excluded_experiments": sum(
+                1 for r in quality_reports.values() if not r.is_usable
+            ),
+        },
     }
 
-    with open(output_path, 'w') as f:
+    with open(output_path, "w") as f:
         json.dump(output, f, indent=2)
 
 
 def write_category_csv(stats: Dict[str, Dict], output_path: str):
     """Write category-level summary."""
-    with open(output_path, 'w', newline='') as f:
+    with open(output_path, "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow([
-            'Category',
-            'N_Markers',
-            'Mean_Improvement_Pct',
-            'Median_Improvement_Pct',
-            'Mean_Best_Percentile',
-            'N_Improved',
-            'N_Degraded',
-            'N_Unchanged'
-        ])
+        writer.writerow(
+            [
+                "Category",
+                "N_Markers",
+                "Mean_Improvement_Pct",
+                "Median_Improvement_Pct",
+                "Mean_Best_Percentile",
+                "N_Improved",
+                "N_Degraded",
+                "N_Unchanged",
+            ]
+        )
 
         for category in sorted(stats.keys()):
             s = stats[category]
-            writer.writerow([
-                category,
-                s['n_markers'],
-                f"{s['mean_improvement_pct']:.2f}" if s['mean_improvement_pct'] is not None else 'N/A',
-                f"{s['median_improvement_pct']:.2f}" if s['median_improvement_pct'] is not None else 'N/A',
-                f"{s['mean_best_percentile']:.2f}" if s['mean_best_percentile'] is not None else 'N/A',
-                s['n_improved'],
-                s['n_degraded'],
-                s['n_unchanged'],
-            ])
+            writer.writerow(
+                [
+                    category,
+                    s["n_markers"],
+                    f"{s['mean_improvement_pct']:.2f}"
+                    if s["mean_improvement_pct"] is not None
+                    else "N/A",
+                    f"{s['median_improvement_pct']:.2f}"
+                    if s["median_improvement_pct"] is not None
+                    else "N/A",
+                    f"{s['mean_best_percentile']:.2f}"
+                    if s["mean_best_percentile"] is not None
+                    else "N/A",
+                    s["n_improved"],
+                    s["n_degraded"],
+                    s["n_unchanged"],
+                ]
+            )
 
 
-def print_summary_table(results: Dict[str, MarkerValidationResult], stats: Dict[str, Dict]):
+def print_summary_table(
+    results: Dict[str, MarkerValidationResult], stats: Dict[str, Dict]
+):
     """Print summary table to stdout."""
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
     print("KNOWN MARKER VALIDATION SUMMARY")
-    print("="*80)
+    print("=" * 80)
 
     for category in sorted(stats.keys()):
         s = stats[category]
@@ -519,24 +571,27 @@ def print_summary_table(results: Dict[str, MarkerValidationResult], stats: Dict[
         print("-" * 40)
         print(f"  Markers: {s['n_markers']}")
 
-        if s['mean_improvement_pct'] is not None:
+        if s["mean_improvement_pct"] is not None:
             print(f"  Mean improvement: {s['mean_improvement_pct']:.1f}%")
         else:
             print(f"  Mean improvement: N/A")
 
-        print(f"  Improved / Degraded / Unchanged: {s['n_improved']} / {s['n_degraded']} / {s['n_unchanged']}")
+        print(
+            f"  Improved / Degraded / Unchanged: {s['n_improved']} / {s['n_degraded']} / {s['n_unchanged']}"
+        )
 
-        if s['mean_best_percentile'] is not None:
+        if s["mean_best_percentile"] is not None:
             print(f"  Mean best percentile: {s['mean_best_percentile']:.2f}%")
         else:
             print(f"  Mean best percentile: N/A")
 
-    print("\n" + "="*80)
+    print("\n" + "=" * 80)
 
 
 # ============================================================================
 # Main
 # ============================================================================
+
 
 def find_run_dirs(patterns: List[str]) -> List[str]:
     """Expand glob patterns and return sorted list of experiment directories."""
@@ -559,25 +614,18 @@ def main(argv: Optional[List[str]] = None):
         "--runs",
         nargs="+",
         required=True,
-        help="Experiment run directories (glob patterns supported)"
+        help="Experiment run directories (glob patterns supported)",
     )
     parser.add_argument(
         "--baseline-name",
         type=str,
         default="exp_001_baseline",
-        help="Baseline experiment name pattern to identify"
+        help="Baseline experiment name pattern to identify",
     )
     parser.add_argument(
-        "--output-dir",
-        type=str,
-        required=True,
-        help="Output directory for results"
+        "--output-dir", type=str, required=True, help="Output directory for results"
     )
-    parser.add_argument(
-        "--verbose",
-        action="store_true",
-        help="Print verbose output"
-    )
+    parser.add_argument("--verbose", action="store_true", help="Print verbose output")
 
     args = parser.parse_args(argv)
 
@@ -633,13 +681,19 @@ def main(argv: Optional[List[str]] = None):
                     break
                 else:
                     if args.verbose:
-                        logger.warning(f"Baseline candidate {os.path.basename(baseline_candidate)} is not usable")
+                        logger.warning(
+                            f"Baseline candidate {os.path.basename(baseline_candidate)} is not usable"
+                        )
 
     if not baseline_dir:
         if baseline_matches:
-            logger.warning("No usable baseline found - using first usable experiment from analysis set")
+            logger.warning(
+                "No usable baseline found - using first usable experiment from analysis set"
+            )
         else:
-            logger.warning("Baseline experiment not found - using first usable experiment from analysis set")
+            logger.warning(
+                "Baseline experiment not found - using first usable experiment from analysis set"
+            )
         if usable_runs:
             baseline_dir = usable_runs[0]
 

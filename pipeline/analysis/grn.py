@@ -83,39 +83,57 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
         return None
 
 
-def run_decoupler_ulm(adata, out_dir: str, net_source: str = "progeny", top: int = 500) -> None:
-    """Run decoupler ULM pathway activity inference and save results (if decoupler available).
+def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organism: str = "human", top: int = 500) -> pd.DataFrame | None:
+    """Run decoupler ULM pathway/TF activity inference and save results.
 
-    adata: AnnData object with .X expression (cells x genes)
-    net_source: network source name for dc.get_* helpers
+    adata: AnnData object with .X expression
+    net_source: 'progeny', 'collectri', or other signature sources
+    Returns the activities DataFrame or None.
     """
     _ensure_dir(out_dir)
-    if dc is None or sc is None:
-        warnings.warn("decoupler or scanpy not available; skipping decoupler analysis")
-        return
+    if dc is None:
+        warnings.warn("decoupler not available; skipping decoupler analysis")
+        return None
     try:
         # Fetch network
         if net_source == "progeny":
-            net = dc.get_progeny(organism="human", top=top)
+            net = dc.get_progeny(organism=organism, top=top)
+        elif net_source == "collectri":
+            net = dc.get_collectri(organism=organism)
         else:
             net = dc.get_signature(net_source)
+        
         # Run ULM
-        res = dc.run_ulm(mat=adata, net=net, source="source", target="target", weight="weight", verbose=False)
-        # res is an AnnData-like or DataFrame depending on implementation; try to save
-        if hasattr(res, "to_csv"):
-            res.to_csv(os.path.join(out_dir, "decoupler_ulm_results.csv"))
+        # mat can be AnnData or DataFrame
+        res = dc.run_ulm(mat=adata, net=net, verbose=False)
+        
+        # res is typically a tuple (acts, pvals) or an AnnData if mat was AnnData and return_format='adata'
+        # dc.run_ulm usually returns (acts, pvals) as DataFrames by default if mat is AnnData
+        if isinstance(res, tuple):
+            tf_acts, tf_pvals = res
         else:
-            pd.DataFrame(res).to_csv(os.path.join(out_dir, "decoupler_ulm_results.csv"))
+            tf_acts = res
+
+        # Save results
+        acts_df = pd.DataFrame(tf_acts)
+        acts_df.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
+        
+        return acts_df
     except Exception as e:
-        warnings.warn(f"decoupler analysis failed: {e}")
+        warnings.warn(f"decoupler analysis ({net_source}) failed: {e}")
+        return None
 
 
-def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42, client_kwargs: dict | None = None) -> dict | None:
-    """Run Arboreto GRNBoost2 on full single-cell data using Dask LocalCluster.
+import pickle
+
+def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42, 
+                           importance_quantile: float = 0.95, client_kwargs: dict | None = None) -> dict | None:
+    """Run Arboreto GRNBoost2 on full single-cell or bulk data using Dask LocalCluster.
 
     adata: AnnData object (cells x genes)
     tf_list_path: path to TF list file
     out_dir: directory to save outputs
+    importance_quantile: quantile to filter high-confidence edges (e.g. 0.95 for top 5%)
     Returns dict with keys: network_df, high_conf_network, G_grn, top_hubs
     """
     _ensure_dir(out_dir)
@@ -157,9 +175,9 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
         network_csv = os.path.join(out_dir, "grn_network_raw.csv")
         network_df.to_csv(network_csv, index=False)
 
-        # Filter high-confidence edges by importance quantile (top 1% by default)
+        # Filter high-confidence edges by importance quantile
         try:
-            threshold = network_df["importance"].quantile(0.99)
+            threshold = network_df["importance"].quantile(importance_quantile)
             high_conf = network_df[network_df["importance"] > threshold]
         except Exception:
             high_conf = network_df
@@ -182,9 +200,10 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
 
         # Save graph (pickle)
         try:
-            nx.write_gpickle(G_grn, os.path.join(out_dir, "grn_graph.gpickle"))
-        except Exception:
-            pass
+            with open(os.path.join(out_dir, "grn_graph.pkl"), "wb") as f:
+                pickle.dump(G_grn, f)
+        except Exception as e:
+            warnings.warn(f"Failed to save GRN graph: {e}")
 
         # Optionally draw small network (top hubs subgraph)
         try:

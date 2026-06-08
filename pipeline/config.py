@@ -25,6 +25,7 @@ class GeneFilteringConfig:
 class DataConfig:
     gtex_all_h5ad: str = "./data/gtex.h5ad"
     gtex_brain_h5ad: str = "./data/gtex_brain.h5ad"
+    are_all_data_used_for_train: bool = True
     test_age_min: float = 30.0
     test_age_max: float = 40.0
     seed: int = 42
@@ -107,12 +108,14 @@ class SINDyConfig:
 
 @dataclass
 class GRNConfig:
-    enabled: bool = False
+    enabled: bool = True
     mode: str = "singlecell"  # 'singlecell' or 'pseudobulk'
     target_cell_type: str | None = None  # e.g., 'Excitatory_L2_L3'
     tf_list_path: str = "data/DatabaseExtract_v_1.01.txt"
     arboreto_seed: int = 42
-    dask_kwargs: dict = field(default_factory=lambda: {"n_workers": 4, "threads_per_worker": 1})
+    dask_kwargs: dict = field(
+        default_factory=lambda: {"n_workers": 4, "threads_per_worker": 1}
+    )
     importance_quantile: float = 0.99
     save_network_graph: bool = True
     top_hubs_n: int = 20

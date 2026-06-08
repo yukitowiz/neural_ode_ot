@@ -2,22 +2,23 @@ from __future__ import annotations
 
 import os
 import warnings
-import numpy as np
-import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
-from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_score
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import davies_bouldin_score
-import umap.umap_ as umap
 
-from .base import save_plot
+import matplotlib.pyplot as plt
+import numpy as np
+import umap.umap_ as umap
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+from sklearn.metrics import davies_bouldin_score, silhouette_score
+from sklearn.preprocessing import StandardScaler
+
 from target_gene_sets import genes_in_data
 
+from .base import save_plot
 
 # ---------------------------------------------------------------------------
 # Internal helpers (ported from train_timeseries_uncertainty_merged_tier4_viz)
 # ---------------------------------------------------------------------------
+
 
 def _filter_low_variance_genes(
     features: np.ndarray,
@@ -98,6 +99,7 @@ def _optimize_umap_parameters(features: np.ndarray):
 # Public plotting functions
 # ---------------------------------------------------------------------------
 
+
 def plot_umap_gene_trajectories(
     pred_x_node: np.ndarray,
     adata_train,
@@ -124,26 +126,43 @@ def plot_umap_gene_trajectories(
 
     fig, ax = plt.subplots(figsize=(10, 8))
     sc = ax.scatter(
-        best_emb[:, 0], best_emb[:, 1],
-        c=labels_filtered, cmap="tab10", s=20, alpha=0.7,
-        edgecolors="gray", linewidth=0.5,
+        best_emb[:, 0],
+        best_emb[:, 1],
+        c=labels_filtered,
+        cmap="tab10",
+        s=20,
+        alpha=0.7,
+        edgecolors="gray",
+        linewidth=0.5,
     )
 
     marker_groups = genes_in_data(adata_train.var_names)
     marker_idx_full = [
-        i for i, g in enumerate(adata_train.var_names)
+        i
+        for i, g in enumerate(adata_train.var_names)
         if any(g in genes for genes in marker_groups.values())
     ]
     for idx_full in marker_idx_full:
         hits = np.where(selected_idx == idx_full)[0]
         if len(hits):
             i_f = hits[0]
-            ax.scatter(best_emb[i_f, 0], best_emb[i_f, 1],
-                       color="red", s=150, edgecolors="black", linewidth=1.5, zorder=5, marker="*")
+            ax.scatter(
+                best_emb[i_f, 0],
+                best_emb[i_f, 1],
+                color="red",
+                s=150,
+                edgecolors="black",
+                linewidth=1.5,
+                zorder=5,
+                marker="-",
+            )
             ax.annotate(
                 str(adata_train.var_names[idx_full]),
                 (best_emb[i_f, 0], best_emb[i_f, 1]),
-                textcoords="offset points", xytext=(5, 5), fontsize=9, fontweight="bold",
+                textcoords="offset points",
+                xytext=(5, 5),
+                fontsize=9,
+                fontweight="bold",
                 bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
             )
 
@@ -151,7 +170,8 @@ def plot_umap_gene_trajectories(
         f"UMAP of Gene Trajectories (Optimized)\n"
         f"n_clusters={optimal_k}, "
         f"UMAP(n_neighbors={best_params['n_neighbors']}, min_dist={best_params['min_dist']})",
-        fontsize=12, fontweight="bold",
+        fontsize=12,
+        fontweight="bold",
     )
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
@@ -183,34 +203,52 @@ def plot_umap_kinematic_clusters(
 
     fig, ax = plt.subplots(figsize=(10, 8))
     sc = ax.scatter(
-        best_emb[:, 0], best_emb[:, 1],
-        c=labels_selected, cmap="tab10", s=20, alpha=0.7,
-        edgecolors="gray", linewidth=0.5,
+        best_emb[:, 0],
+        best_emb[:, 1],
+        c=labels_selected,
+        cmap="tab10",
+        s=20,
+        alpha=0.7,
+        edgecolors="gray",
+        linewidth=0.5,
     )
 
     # Re-draw markers
     marker_groups = genes_in_data(adata_train.var_names)
     marker_idx_full = [
-        i for i, g in enumerate(adata_train.var_names)
+        i
+        for i, g in enumerate(adata_train.var_names)
         if any(g in genes for genes in marker_groups.values())
     ]
     for idx_full in marker_idx_full:
         hits = np.where(selected_idx == idx_full)[0]
         if len(hits):
             i_f = hits[0]
-            ax.scatter(best_emb[i_f, 0], best_emb[i_f, 1],
-                       color="red", s=150, edgecolors="black", linewidth=1.5, zorder=5, marker="*")
+            ax.scatter(
+                best_emb[i_f, 0],
+                best_emb[i_f, 1],
+                color="red",
+                s=150,
+                edgecolors="black",
+                linewidth=1.5,
+                zorder=5,
+                marker="-",
+            )
             ax.annotate(
                 str(adata_train.var_names[idx_full]),
                 (best_emb[i_f, 0], best_emb[i_f, 1]),
-                textcoords="offset points", xytext=(5, 5), fontsize=9, fontweight="bold",
+                textcoords="offset points",
+                xytext=(5, 5),
+                fontsize=9,
+                fontweight="bold",
                 bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
             )
 
     ax.set_title(
         f"UMAP of Kinematic Clusters\nn_clusters={n_clusters}, "
         f"UMAP(n_neighbors={best_params['n_neighbors']}, min_dist={best_params['min_dist']})",
-        fontsize=12, fontweight="bold",
+        fontsize=12,
+        fontweight="bold",
     )
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
@@ -258,11 +296,25 @@ def plot_umap_gene_trajectories_tier3_stratified(
         sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="tab10", s=30, alpha=0.7)
         for i, g in enumerate(group_names):
             if any(g in genes for genes in marker_groups.values()):
-                ax.scatter(emb[i, 0], emb[i, 1], color="red", s=150,
-                           edgecolors="black", linewidth=1.5, zorder=5, marker="*")
-                ax.annotate(str(g), (emb[i, 0], emb[i, 1]),
-                            textcoords="offset points", xytext=(5, 5), fontsize=8, fontweight="bold",
-                            bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5))
+                ax.scatter(
+                    emb[i, 0],
+                    emb[i, 1],
+                    color="red",
+                    s=150,
+                    edgecolors="black",
+                    linewidth=1.5,
+                    zorder=5,
+                    marker="-",
+                )
+                ax.annotate(
+                    str(g),
+                    (emb[i, 0], emb[i, 1]),
+                    textcoords="offset points",
+                    xytext=(5, 5),
+                    fontsize=8,
+                    fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
+                )
         ax.set_title(f"{name}\n({n} genes)", fontsize=11, fontweight="bold")
         ax.set_xlabel("UMAP 1")
         ax.set_ylabel("UMAP 2")
@@ -280,15 +332,34 @@ def plot_pca_trajectory_with_arrows(pred_x_node: np.ndarray, out_dir: str) -> No
     emb = pca.fit_transform(gene_norm)
 
     fig, ax = plt.subplots(figsize=(10, 8))
-    sc = ax.scatter(emb[:, 0], emb[:, 1], c=range(len(emb)), cmap="viridis",
-                    s=50, edgecolors="black", linewidth=0.5, zorder=3)
+    sc = ax.scatter(
+        emb[:, 0],
+        emb[:, 1],
+        c=range(len(emb)),
+        cmap="viridis",
+        s=50,
+        edgecolors="black",
+        linewidth=0.5,
+        zorder=3,
+    )
     for i in range(len(emb) - 1):
         dx, dy = emb[i + 1, 0] - emb[i, 0], emb[i + 1, 1] - emb[i, 1]
-        ax.arrow(emb[i, 0], emb[i, 1], dx, dy,
-                 head_width=0.2, head_length=0.15, fc="black", ec="black", alpha=0.3, zorder=2)
+        ax.arrow(
+            emb[i, 0],
+            emb[i, 1],
+            dx,
+            dy,
+            head_width=0.2,
+            head_length=0.15,
+            fc="black",
+            ec="black",
+            alpha=0.3,
+            zorder=2,
+        )
     ax.set_title(
         f"PCA Trajectory with Arrows\nExplained Variance: {pca.explained_variance_ratio_.sum():.3f}",
-        fontsize=12, fontweight="bold",
+        fontsize=12,
+        fontweight="bold",
     )
     ax.set_xlabel(f"PC1 ({pca.explained_variance_ratio_[0]:.1%})")
     ax.set_ylabel(f"PC2 ({pca.explained_variance_ratio_[1]:.1%})")
@@ -302,15 +373,35 @@ def plot_umap_trajectory_with_arrows(pred_x_node: np.ndarray, out_dir: str) -> N
     gene_trajs = pred_x_node.mean(axis=1).T
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)
-    emb = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42).fit_transform(gene_norm)
+    emb = umap.UMAP(
+        n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42
+    ).fit_transform(gene_norm)
 
     fig, ax = plt.subplots(figsize=(10, 8))
-    sc = ax.scatter(emb[:, 0], emb[:, 1], c=range(len(emb)), cmap="viridis",
-                    s=50, edgecolors="black", linewidth=0.5, zorder=3)
+    sc = ax.scatter(
+        emb[:, 0],
+        emb[:, 1],
+        c=range(len(emb)),
+        cmap="viridis",
+        s=50,
+        edgecolors="black",
+        linewidth=0.5,
+        zorder=3,
+    )
     for i in range(len(emb) - 1):
         dx, dy = emb[i + 1, 0] - emb[i, 0], emb[i + 1, 1] - emb[i, 1]
-        ax.arrow(emb[i, 0], emb[i, 1], dx, dy,
-                 head_width=0.2, head_length=0.15, fc="black", ec="black", alpha=0.3, zorder=2)
+        ax.arrow(
+            emb[i, 0],
+            emb[i, 1],
+            dx,
+            dy,
+            head_width=0.2,
+            head_length=0.15,
+            fc="black",
+            ec="black",
+            alpha=0.3,
+            zorder=2,
+        )
     ax.set_title("UMAP Trajectory with Arrows", fontsize=12, fontweight="bold")
     ax.set_xlabel("UMAP 1")
     ax.set_ylabel("UMAP 2")
