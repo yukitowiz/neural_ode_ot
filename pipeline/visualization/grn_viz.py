@@ -6,6 +6,7 @@ from typing import Optional
 
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 import pandas as pd
 
 
@@ -68,48 +69,68 @@ def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[
 
         sub_nodes = set(top_nodes)
         for n in top_nodes:
-            sub_nodes.update(list(G.successors(n)))
+            # Only take top targets to avoid "blacking out" the plot
+            successors = list(G.successors(n))
+            if len(successors) > 20:
+                # Sort by importance if available
+                successors = sorted(successors, key=lambda x: G[n][x].get('importance', 0), reverse=True)[:20]
+            sub_nodes.update(successors)
+        
         G_sub = G.subgraph(list(sub_nodes)).copy()
 
-        plt.figure(figsize=(8, 8))
-        pos = nx.spring_layout(G_sub, k=0.5, seed=0)
+        plt.figure(figsize=(12, 12))
+        pos = nx.spring_layout(G_sub, k=0.8, iterations=50, seed=0)
+        
         node_colors = ["red" if n in top_nodes else "skyblue" for n in G_sub.nodes()]
-        nx.draw_networkx_nodes(G_sub, pos, node_color=node_colors, node_size=120)
-        nx.draw_networkx_edges(G_sub, pos, alpha=0.6)
-        nx.draw_networkx_labels(G_sub, pos, font_size=7)
+        node_sizes = [300 if n in top_nodes else 100 for n in G_sub.nodes()]
+        
+        nx.draw_networkx_nodes(G_sub, pos, node_color=node_colors, node_size=node_sizes, alpha=0.8)
+        nx.draw_networkx_edges(G_sub, pos, alpha=0.2, edge_color="gray", arrows=True)
+        nx.draw_networkx_labels(G_sub, pos, font_size=5, font_family="sans-serif")
+        
         plt.title("Top Hub Subnetwork (GRN)")
         plt.axis('off')
         png_path = os.path.join(out_dir, "grn_top_hub_subnetwork.png")
         plt.tight_layout()
-        plt.savefig(png_path, dpi=300)
+        plt.savefig(png_path, dpi=300, bbox_inches='tight')
         plt.close()
     except Exception as e:
         warnings.warn(f"Failed to draw GRN subnetwork: {e}")
 
 
-def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "gsea_enrichment_map.png") -> None:
-    """Create a crude enrichment map from gseapy prerank/enrichr results DataFrame.
+def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "gsea_enrichment_map.png", top_n: int = 25) -> None:
+    """Create an improved enrichment map from gseapy results.
 
-    This function builds a graph of terms linked by Jaccard overlap of genes in the "genes" column if available.
+    Filters for top_n terms by Adjusted P-value to avoid 'blacked out' dense networks.
     """
     os.makedirs(out_dir, exist_ok=True)
     if enrich_res_df is None or enrich_res_df.empty:
         warnings.warn("Empty enrichment results; skipping enrichment map")
         return
 
-    # Expect a column with gene lists (common names: 'Genes', 'genes', 'term_genes')
-    possible_cols = [c for c in enrich_res_df.columns if c.lower() in ("genes", "gene_set", "geneset")]
+    # Filter for top significant terms
+    df = enrich_res_df.copy()
+    p_col = "Adjusted P-value" if "Adjusted P-value" in df.columns else "P-value"
+    if p_col in df.columns:
+        df = df.sort_values(p_col).head(top_n)
+
+    # Expect a column with gene lists
+    possible_cols = [c for c in df.columns if c.lower() in ("genes", "gene_set", "geneset")]
     genes_col = possible_cols[0] if possible_cols else None
 
-    # If gene list column not present, try to parse from 'Term' or 'Description' (not ideal)
     if genes_col is None:
         warnings.warn("Enrichment result does not contain gene lists; skipping enrichment map")
         return
 
     # Build sets
     term_sets = {}
-    for idx, row in enrich_res_df.iterrows():
+    term_pvals = {}
+    for idx, row in df.iterrows():
         term = str(row.get('Term', row.get('term', idx)))
+        # Shorten very long terms
+        if len(term) > 50:
+            term = term[:47] + "..."
+        
         raw = row.get(genes_col)
         if isinstance(raw, str):
             s = set([g.strip() for g in raw.split(',') if g.strip()])
@@ -119,11 +140,16 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
             s = set()
         if s:
             term_sets[term] = s
+            term_pvals[term] = row.get(p_col, 0.05)
 
     # Build graph by Jaccard overlap
     G = nx.Graph()
     for t in term_sets:
-        G.add_node(t, size=len(term_sets[t]))
+        # Use -log10(p) for color if possible
+        p = term_pvals[t]
+        logp = -np.log10(p + 1e-12)
+        G.add_node(t, size=len(term_sets[t]), logp=logp)
+
     terms = list(term_sets.keys())
     for i in range(len(terms)):
         for j in range(i + 1, len(terms)):
@@ -142,18 +168,52 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
         return
 
     try:
-        plt.figure(figsize=(10, 10))
-        pos = nx.spring_layout(G, k=0.3)
-        sizes = [G.nodes[n].get('size', 10) * 10 for n in G.nodes()]
-        weights = [d.get('weight', 0.1) * 5 for _, _, d in G.edges(data=True)]
-        nx.draw_networkx_nodes(G, pos, node_size=sizes, node_color=list(range(len(G.nodes()))), cmap=plt.cm.tab20)
-        nx.draw_networkx_edges(G, pos, width=weights, alpha=0.6)
-        nx.draw_networkx_labels(G, pos, font_size=7)
-        plt.title('Enrichment Map')
+        plt.figure(figsize=(12, 12))
+        # Use a more spaced out layout
+        pos = nx.spring_layout(G, k=0.5, iterations=50, seed=42)
+        
+        node_sizes = [G.nodes[n].get('size', 10) * 20 for n in G.nodes()]
+        node_colors = [G.nodes[n].get('logp', 0) for n in G.nodes()]
+        
+        edges = G.edges(data=True)
+        weights = [d.get('weight', 0.1) * 3 for _, _, d in edges]
+        
+        nodes = nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors, 
+                                       cmap=plt.cm.YlOrRd, alpha=0.8)
+        nx.draw_networkx_edges(G, pos, width=weights, alpha=0.3, edge_color="gray")
+        
+        # Draw labels with small font and semi-transparent background to improve readability
+        labels = nx.draw_networkx_labels(G, pos, font_size=6, font_family="sans-serif")
+        
+        plt.colorbar(nodes, label="-log10(Adjusted P-value)")
+        plt.title(f'Enrichment Map (Top {top_n} Terms)')
         plt.axis('off')
         plt.tight_layout()
         png_path = os.path.join(out_dir, fname)
-        plt.savefig(png_path, dpi=300)
+        plt.savefig(png_path, dpi=300, bbox_inches='tight')
         plt.close()
     except Exception as e:
         warnings.warn(f"Failed to draw enrichment map: {e}")
+
+
+def plot_go_summary_barplot(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "go_enrichment_summary.png", top_n: int = 20) -> None:
+    """Simple bar plot of top enrichment terms."""
+    os.makedirs(out_dir, exist_ok=True)
+    if enrich_res_df is None or enrich_res_df.empty:
+        return
+
+    try:
+        df = enrich_res_df.copy()
+        p_col = "Adjusted P-value" if "Adjusted P-value" in df.columns else "P-value"
+        df['-log10p'] = -np.log10(df[p_col] + 1e-12)
+        df = df.sort_values('-log10p', ascending=True).tail(top_n)
+
+        plt.figure(figsize=(10, 8))
+        plt.barh(df['Term'], df['-log10p'], color='skyblue')
+        plt.xlabel("-log10(Adjusted P-value)")
+        plt.title(f"Top {top_n} Enriched Terms")
+        plt.tight_layout()
+        plt.savefig(os.path.join(out_dir, fname), dpi=300, bbox_inches='tight')
+        plt.close()
+    except Exception as e:
+        warnings.warn(f"Failed to draw GO summary barplot: {e}")

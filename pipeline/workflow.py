@@ -71,6 +71,7 @@ from pipeline.visualization import (
 )
 from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
+    plot_go_summary_barplot,
     plot_grn_top_hub_subnetwork,
     plot_grn_top_hubs_table,
 )
@@ -838,6 +839,11 @@ class NeuralODEPipeline:
                                 self.logger.info(
                                     "Saved GO enrichment results to grn/ (enrichr)"
                                 )
+                                try:
+                                    plot_go_summary_barplot(go_res, grn_out_dir)
+                                    self.logger.info("Saved GO summary barplot")
+                                except Exception as e:
+                                    self.logger.debug(f"GO summary barplot failed: {e}")
                         except Exception as e:
                             self.logger.warning(f"GO enrichment failed: {e}")
 

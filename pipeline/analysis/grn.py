@@ -72,11 +72,15 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
         enr = gp.enrichr(gene_list=gene_list, gene_sets=gene_sets, organism="Human", outdir=None)
         res = enr.res2d
         res.to_csv(os.path.join(out_dir, "go_enrichr_results.csv"), index=False)
-        # Attempt making a dotplot if possible
+        # Attempt making a dotplot and barplot if possible
         try:
-            gp.dotplot(res, figsize=(6, 6), title="Enrichr ORA", cmap=plt.cm.coolwarm, size=5)
-        except Exception:
-            pass
+            dot_path = os.path.join(out_dir, "go_enrichr_dotplot.png")
+            gp.dotplot(res, figsize=(8, 10), title="Enrichr Dotplot", cmap="viridis", ofname=dot_path)
+            
+            bar_path = os.path.join(out_dir, "go_enrichr_barplot.png")
+            gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path)
+        except Exception as e:
+            warnings.warn(f"gseapy plotting failed: {e}")
         return res
     except Exception as e:
         warnings.warn(f"gseapy enrichr failed: {e}")
