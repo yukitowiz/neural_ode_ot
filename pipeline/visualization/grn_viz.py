@@ -101,99 +101,104 @@ def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[
 def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "gsea_enrichment_map.png", top_n: int = 25) -> None:
     """Create an improved enrichment map from gseapy results.
 
-    Filters for top_n terms by Adjusted P-value to avoid 'blacked out' dense networks.
+    Filters for top_n terms by Adjusted P-value to avoid 'blacked out' dense networks,
+    but also saves a full version for completeness.
     """
     os.makedirs(out_dir, exist_ok=True)
     if enrich_res_df is None or enrich_res_df.empty:
         warnings.warn("Empty enrichment results; skipping enrichment map")
         return
 
-    # Filter for top significant terms
-    df = enrich_res_df.copy()
-    p_col = "Adjusted P-value" if "Adjusted P-value" in df.columns else "P-value"
-    if p_col in df.columns:
-        df = df.sort_values(p_col).head(top_n)
-
     # Expect a column with gene lists
-    possible_cols = [c for c in df.columns if c.lower() in ("genes", "gene_set", "geneset")]
+    possible_cols = [c for c in enrich_res_df.columns if c.lower() in ("genes", "gene_set", "geneset")]
     genes_col = possible_cols[0] if possible_cols else None
 
     if genes_col is None:
         warnings.warn("Enrichment result does not contain gene lists; skipping enrichment map")
         return
 
-    # Build sets
-    term_sets = {}
-    term_pvals = {}
-    for idx, row in df.iterrows():
-        term = str(row.get('Term', row.get('term', idx)))
-        # Shorten very long terms
-        if len(term) > 50:
-            term = term[:47] + "..."
+    def _plot_map(df: pd.DataFrame, suffix: str, is_filtered: bool):
+        term_sets = {}
+        term_pvals = {}
+        p_col = "Adjusted P-value" if "Adjusted P-value" in df.columns else "P-value"
         
-        raw = row.get(genes_col)
-        if isinstance(raw, str):
-            s = set([g.strip() for g in raw.split(',') if g.strip()])
-        elif isinstance(raw, (list, tuple, set)):
-            s = set(raw)
-        else:
-            s = set()
-        if s:
-            term_sets[term] = s
-            term_pvals[term] = row.get(p_col, 0.05)
+        for idx, row in df.iterrows():
+            term = str(row.get('Term', row.get('term', idx)))
+            # Shorten very long terms for the filtered version
+            if is_filtered and len(term) > 50:
+                term = term[:47] + "..."
+            
+            raw = row.get(genes_col)
+            if isinstance(raw, str):
+                s = set([g.strip() for g in raw.split(',') if g.strip()])
+            elif isinstance(raw, (list, tuple, set)):
+                s = set(raw)
+            else:
+                s = set()
+            if s:
+                term_sets[term] = s
+                term_pvals[term] = row.get(p_col, 0.05)
 
-    # Build graph by Jaccard overlap
-    G = nx.Graph()
-    for t in term_sets:
-        # Use -log10(p) for color if possible
-        p = term_pvals[t]
-        logp = -np.log10(p + 1e-12)
-        G.add_node(t, size=len(term_sets[t]), logp=logp)
+        G = nx.Graph()
+        for t in term_sets:
+            p = term_pvals[t]
+            logp = -np.log10(p + 1e-12)
+            G.add_node(t, size=len(term_sets[t]), logp=logp)
 
-    terms = list(term_sets.keys())
-    for i in range(len(terms)):
-        for j in range(i + 1, len(terms)):
-            a = term_sets[terms[i]]
-            b = term_sets[terms[j]]
-            inter = len(a & b)
-            union = len(a | b)
-            if union == 0:
-                continue
-            jacc = inter / union
-            if jacc > 0.1:  # threshold for an edge
-                G.add_edge(terms[i], terms[j], weight=jacc)
+        terms = list(term_sets.keys())
+        for i in range(len(terms)):
+            for j in range(i + 1, len(terms)):
+                a = term_sets[terms[i]]
+                b = term_sets[terms[j]]
+                inter = len(a & b)
+                union = len(a | b)
+                if union == 0:
+                    continue
+                jacc = inter / union
+                if jacc > 0.1:  # threshold for an edge
+                    G.add_edge(terms[i], terms[j], weight=jacc)
 
-    if G.number_of_nodes() == 0:
-        warnings.warn("No enrichment terms with gene sets; skipping enrichment map")
-        return
+        if G.number_of_nodes() == 0:
+            return
 
-    try:
-        plt.figure(figsize=(12, 12))
-        # Use a more spaced out layout
-        pos = nx.spring_layout(G, k=0.5, iterations=50, seed=42)
-        
-        node_sizes = [G.nodes[n].get('size', 10) * 20 for n in G.nodes()]
-        node_colors = [G.nodes[n].get('logp', 0) for n in G.nodes()]
-        
-        edges = G.edges(data=True)
-        weights = [d.get('weight', 0.1) * 3 for _, _, d in edges]
-        
-        nodes = nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors, 
-                                       cmap=plt.cm.YlOrRd, alpha=0.8)
-        nx.draw_networkx_edges(G, pos, width=weights, alpha=0.3, edge_color="gray")
-        
-        # Draw labels with small font and semi-transparent background to improve readability
-        labels = nx.draw_networkx_labels(G, pos, font_size=6, font_family="sans-serif")
-        
-        plt.colorbar(nodes, label="-log10(Adjusted P-value)")
-        plt.title(f'Enrichment Map (Top {top_n} Terms)')
-        plt.axis('off')
-        plt.tight_layout()
-        png_path = os.path.join(out_dir, fname)
-        plt.savefig(png_path, dpi=300, bbox_inches='tight')
-        plt.close()
-    except Exception as e:
-        warnings.warn(f"Failed to draw enrichment map: {e}")
+        try:
+            plt.figure(figsize=(12, 12) if is_filtered else (16, 16))
+            pos = nx.spring_layout(G, k=0.5 if is_filtered else 0.3, iterations=50 if is_filtered else 100, seed=42)
+            
+            node_sizes = [G.nodes[n].get('size', 10) * (20 if is_filtered else 10) for n in G.nodes()]
+            node_colors = [G.nodes[n].get('logp', 0) for n in G.nodes()]
+            
+            edges = G.edges(data=True)
+            weights = [d.get('weight', 0.1) * (3 if is_filtered else 5) for _, _, d in edges]
+            
+            nodes = nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors, 
+                                           cmap=plt.cm.YlOrRd if is_filtered else plt.cm.tab20, alpha=0.8)
+            nx.draw_networkx_edges(G, pos, width=weights, alpha=0.3 if is_filtered else 0.6, edge_color="gray")
+            
+            labels = nx.draw_networkx_labels(G, pos, font_size=6 if is_filtered else 4, font_family="sans-serif")
+            
+            if is_filtered:
+                plt.colorbar(nodes, label="-log10(Adjusted P-value)")
+            plt.title(f'Enrichment Map {"(Top Terms)" if is_filtered else "(Full)"}')
+            plt.axis('off')
+            plt.tight_layout()
+            
+            out_fname = fname.replace('.png', f'_{suffix}.png')
+            png_path = os.path.join(out_dir, out_fname)
+            plt.savefig(png_path, dpi=300, bbox_inches='tight')
+            plt.close()
+        except Exception as e:
+            warnings.warn(f"Failed to draw enrichment map ({suffix}): {e}")
+
+    # Plot Full
+    _plot_map(enrich_res_df, "full", is_filtered=False)
+    
+    # Plot Filtered
+    df_filtered = enrich_res_df.copy()
+    p_col = "Adjusted P-value" if "Adjusted P-value" in df_filtered.columns else "P-value"
+    if p_col in df_filtered.columns:
+        df_filtered = df_filtered.sort_values(p_col).head(top_n)
+    _plot_map(df_filtered, "filtered", is_filtered=True)
 
 
 def plot_go_summary_barplot(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "go_enrichment_summary.png", top_n: int = 20) -> None:

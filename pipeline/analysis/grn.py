@@ -107,22 +107,34 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
         else:
             net = dc.get_signature(net_source)
         
-        # Run ULM
-        # mat can be AnnData or DataFrame
-        res = dc.run_ulm(mat=adata, net=net, verbose=False)
+        # Run ULM. Force return of activities matrix.
+        if hasattr(adata, "X"):
+            # It's an AnnData. Decoupler expects 'mat' to be AnnData and returns a tuple (acts, pvals) if return_format is not specified in older versions, or updates inplace.
+            # We explicitly pass the DataFrame to avoid inplace updates and ensure we get a DF back.
+            try:
+                expr_df = pd.DataFrame(adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X, index=adata.obs_names, columns=adata.var_names)
+            except Exception:
+                expr_df = adata # Fallback
+        else:
+            expr_df = adata
+
+        # Run decoupler with DataFrame
+        res = dc.run_ulm(mat=expr_df, net=net, verbose=False)
         
-        # res is typically a tuple (acts, pvals) or an AnnData if mat was AnnData and return_format='adata'
-        # dc.run_ulm usually returns (acts, pvals) as DataFrames by default if mat is AnnData
-        if isinstance(res, tuple):
-            tf_acts, tf_pvals = res
+        # dc.run_ulm usually returns (estimate, pvals) as DataFrames by default if mat is a DataFrame
+        if isinstance(res, tuple) and len(res) == 2:
+            tf_acts = res[0]
         else:
             tf_acts = res
 
         # Save results
-        acts_df = pd.DataFrame(tf_acts)
-        acts_df.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
-        
-        return acts_df
+        if hasattr(tf_acts, "to_csv"):
+            tf_acts.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
+            return tf_acts
+        else:
+            acts_df = pd.DataFrame(tf_acts)
+            acts_df.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
+            return acts_df
     except Exception as e:
         warnings.warn(f"decoupler analysis ({net_source}) failed: {e}")
         return None
