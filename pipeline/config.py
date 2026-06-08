@@ -119,7 +119,7 @@ class GRNConfig:
     importance_quantile: float = 0.99
     save_network_graph: bool = True
     top_hubs_n: int = 20
-    run_decoupler: bool = False
+    run_decoupler: bool = True
     run_gsea: bool = True
 
 

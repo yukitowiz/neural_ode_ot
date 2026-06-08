@@ -5,7 +5,7 @@
 #$ -N neural_ode_ot
 #$ -o /dev/null
 #$ -e /dev/null
-#$ -t 1-40
+#$ -t 1-60
 #$ -tc 10
 
 export OMP_NUM_THREADS=20 MKL_NUM_THREADS=20 OPENBLAS_NUM_THREADS=20

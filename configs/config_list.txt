@@ -1,5 +1,9 @@
 # List of YAML configs — one per line. Lines starting with # or empty lines are ignored.
 experiments/configs/exp_001_baseline.yaml
+experiments/configs/exp_enable_all_plots.yaml
+experiments/configs/exp_001_baseline.yaml
+experiments/configs/exp_030_node_sde_strong.yaml
+experiments/configs/exp_031_streamlined_optimal.yaml
 experiments/configs/exp_002_sindy_smoothed_diff.yaml
 experiments/configs/exp_003_thresh_0.02.yaml
 experiments/configs/exp_003_thresh_0.05.yaml
@@ -31,7 +35,6 @@ experiments/configs/exp_026_unbalanced_ot_eps_0_05_regm_2.yaml
 experiments/configs/exp_027_trapping_sindy_degree1.yaml
 experiments/configs/exp_028_trapping_sindy_degree2.yaml
 experiments/configs/exp_029_node_sde.yaml
-experiments/configs/exp_030_node_sde_strong.yaml
 experiments/configs/exp_thresh_0.01.yaml
 experiments/configs/exp_thresh_0.02.yaml
 experiments/configs/exp_thresh_0.05.yaml
