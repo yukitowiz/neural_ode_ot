@@ -36,7 +36,7 @@ cudf = { version = ">=26.6.1,<27", channel = "rapidsai" }
 cuml = { version = ">=26.6.0,<27", channel = "rapidsai" }
 dask-cuda = { version = ">=26.6.0,<27", channel = "rapidsai" }
 threadpoolctl = ">=3.6.0,<4"
-scikit-learn = ">=1.9.0,<2"
+scikit-learn = ">=1.7.2,<1.8.0"
 tslearn = ">=0.8.1,<0.9"
 cuda-python = ">=12.9.7,<13"
 cuda-bindings = ">=12.9.7,<13"
