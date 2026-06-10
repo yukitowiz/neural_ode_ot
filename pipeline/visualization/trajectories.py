@@ -154,7 +154,6 @@ def plot_umap_gene_trajectories(
                 edgecolors="black",
                 linewidth=1.5,
                 zorder=5,
-                marker="-",
             )
             ax.annotate(
                 str(adata_train.var_names[idx_full]),
@@ -232,7 +231,6 @@ def plot_umap_kinematic_clusters(
                 edgecolors="black",
                 linewidth=1.5,
                 zorder=5,
-                marker="-",
             )
             ax.annotate(
                 str(adata_train.var_names[idx_full]),
@@ -304,7 +302,6 @@ def plot_umap_gene_trajectories_tier3_stratified(
                     edgecolors="black",
                     linewidth=1.5,
                     zorder=5,
-                    marker="-",
                 )
                 ax.annotate(
                     str(g),
