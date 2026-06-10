@@ -80,7 +80,7 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
         try:
             dot_path = os.path.join(out_dir, "go_enrichr_dotplot.png")
             gp.dotplot(res, figsize=(8, 10), title="Enrichr Dotplot", cmap="viridis", ofname=dot_path)
-            
+
             bar_path = os.path.join(out_dir, "go_enrichr_barplot.png")
             gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path)
         except Exception as e:
@@ -105,12 +105,12 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
     try:
         # Fetch network
         if net_source == "progeny":
-            net = dc.get_progeny(organism=organism, top=top)
+            net = dc.op.progeny(organism=organism, top=top)
         elif net_source == "collectri":
-            net = dc.get_collectri(organism=organism)
+            net = dc.op.collectri(organism=organism)
         else:
-            net = dc.get_signature(net_source)
-        
+            net = dc.op.resource(net_source)
+
         # Run ULM. Force return of activities matrix.
         if hasattr(adata, "X"):
             # It's an AnnData. Decoupler expects 'mat' to be AnnData and returns a tuple (acts, pvals) if return_format is not specified in older versions, or updates inplace.
@@ -124,7 +124,7 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
 
         # Run decoupler with DataFrame
         res = dc.run_ulm(mat=expr_df, net=net, verbose=False)
-        
+
         # dc.run_ulm usually returns (estimate, pvals) as DataFrames by default if mat is a DataFrame
         if isinstance(res, tuple) and len(res) == 2:
             tf_acts = res[0]
@@ -146,7 +146,7 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
 
 import pickle
 
-def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42, 
+def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42,
                            importance_quantile: float = 0.95, client_kwargs: dict | None = None) -> dict | None:
     """Run Arboreto GRNBoost2 on full single-cell or bulk data using Dask LocalCluster.
 
