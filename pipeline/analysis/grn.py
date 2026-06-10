@@ -73,7 +73,7 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
     if gene_sets is None:
         gene_sets = "GO_Biological_Process_2021"
     try:
-        enr = gp.enrichr(gene_list=gene_list, gene_sets=gene_sets, organism="Human", outdir=None)
+        enr = gp.enrichr(gene_list=gene_list, gene_sets=gene_sets, organism="human", outdir=None)
         res = enr.res2d
         res.to_csv(os.path.join(out_dir, "go_enrichr_results.csv"), index=False)
         # Attempt making a dotplot and barplot if possible
