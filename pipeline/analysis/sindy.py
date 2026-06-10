@@ -48,7 +48,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
             module_traj_std = module_traj
 
         try:
-            model = ps.SINDy(optimizer=optimizer, feature_library=poly, differentiation_method=diff_method)
+            model = ps.SINDy(optimizer=optimizer, feature_library=poly, differentiation_method=diff_method, feature_names=feat_names)
             model.fit(module_traj_std, t=t_cont)
 
             r2 = float(model.score(module_traj_std, t=t_cont))
@@ -58,11 +58,19 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
             nonzero = int(np.sum(np.abs(coeffs) > 1e-8))
             max_coeff = float(np.max(np.abs(coeffs))) if coeffs.size > 0 else 0.0
 
+            # model.equations() sometimes fails internally with "too many values to unpack" in certain pysindy versions if precision formatting is weird.
+            # Catch it specifically so we don't lose the whole cluster result.
+            try:
+                eqs = str(model.equations(precision=3))
+            except ValueError:
+                # Fallback if internal pysindy unpack fails
+                eqs = "Equations formatting failed internally."
+
             results[c] = {
                 "r2": r2,
                 "nonzero": nonzero,
                 "max_coeff": max_coeff,
-                "equations": str(model.equations(precision=3)),
+                "equations": eqs,
                 **stability
             }
         except Exception as e:
