@@ -4,7 +4,8 @@ import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import StandardScaler
-import umap.umap_ as umap
+# import umap.umap_ as umap
+import cuml.manifold.umap as umap
 
 from pipeline.utils.constants import DEFAULT_UMAP_METRIC, DEFAULT_UMAP_MIN_DIST, DEFAULT_UMAP_N_NEIGHBORS
 
@@ -46,7 +47,6 @@ def perform_kinematic_clustering(
         metric=umap_metric,
         random_state=random_state,
         verbose=True,
-        tqdm_kwds={'desc': 'UMAP embedding', 'disable': False}
     )
     embedding = reducer.fit_transform(dynamic_features)
     return kmeans, labels, embedding
@@ -59,6 +59,7 @@ def optimize_umap_clustering(features: np.ndarray, n_clusters: int | None = None
         min_dist=DEFAULT_UMAP_MIN_DIST,
         metric=DEFAULT_UMAP_METRIC,
         random_state=42,
+        verbose=True,
     )
     embedding = reducer.fit_transform(features)
     if n_clusters is None:

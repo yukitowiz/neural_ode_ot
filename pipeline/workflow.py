@@ -6,6 +6,9 @@ import pickle
 import subprocess
 from pathlib import Path
 
+import cuml.accel
+cuml.accel.install()
+
 import anndata as ad
 import numpy as np
 import pandas as pd
@@ -154,9 +157,9 @@ class NeuralODEPipeline:
                         X_data = X_data.toarray()
                     X_bulk = pd.DataFrame(X_data.T, index=adata_train.var_names, columns=adata_train.obs_names)
                     W_prop = pd.read_csv(self.cfg.tca.w_prop_path, index_col=0)
-                    
+
                     z_ct_df = run_tca_analysis(X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type)
-                    
+
                     if isinstance(z_ct_df, pd.DataFrame):
                         # Update training data with cell-type specific profile
                         # Need to transpose back to Samples x Genes
@@ -1019,19 +1022,19 @@ class NeuralODEPipeline:
                     # Load pathway mask
                     mask_df = pd.read_csv(self.cfg.binn.pathway_mask_path, index_col=0)
                     mask_tensor = torch.tensor(mask_df.values, dtype=torch.float32).to(self.cfg.device)
-                    
+
                     # Initialize BINN layer (Genes -> Pathways)
-                    # Note: We use x_train columns for gene matching if needed, 
+                    # Note: We use x_train columns for gene matching if needed,
                     # but here we assume mask_df columns match x_train genes.
                     binn_layer1 = MaskedLinear(
-                        in_features=mask_df.shape[1], 
-                        out_features=mask_df.shape[0], 
+                        in_features=mask_df.shape[1],
+                        out_features=mask_df.shape[0],
                         mask=mask_tensor
                     )
-                    
+
                     # For simplicity, Genes -> Pathways -> 1 Output (Age)
                     binn_layer2 = nn.Linear(mask_df.shape[0], 1)
-                    
+
                     class SimpleBINN(nn.Module):
                         def __init__(self, m_layer, o_layer):
                             super().__init__()
@@ -1039,12 +1042,12 @@ class NeuralODEPipeline:
                             self.o = o_layer
                         def forward(self, x):
                             return self.o(torch.tanh(self.m(x)))
-                    
+
                     binn_model = SimpleBINN(binn_layer1, binn_layer2).to(self.cfg.device)
-                    
+
                     # Get targets
                     y_train = torch.tensor(adata_train.obs[self.cfg.binn.target_column].values, dtype=torch.float32).to(self.cfg.device)
-                    
+
                     # Train
                     binn_model.train()
                     optimizer = torch.optim.Adam(binn_model.parameters(), lr=self.cfg.binn.learning_rate)
@@ -1054,10 +1057,10 @@ class NeuralODEPipeline:
                         loss = F.mse_loss(pred.squeeze(), y_train)
                         loss.backward()
                         optimizer.step()
-                    
+
                     self.logger.info(f"BINN training complete. Final loss: {loss.item():.4f}")
                     binn_results = {"model": binn_model, "final_loss": loss.item()}
-                    
+
                     # Save BINN model
                     torch.save(binn_model.state_dict(), os.path.join(out_dir, "binn_model.pth"))
             except Exception as e:
