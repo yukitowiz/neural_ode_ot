@@ -8,7 +8,8 @@ import matplotlib.pyplot as plt
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import StandardScaler
-import umap.umap_ as umap
+# import umap.umap_ as umap
+import cuml.manifold.umap as umap
 
 from .base import save_plot
 from target_gene_sets import genes_in_data

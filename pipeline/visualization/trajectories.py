@@ -5,7 +5,8 @@ import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
-import umap.umap_ as umap
+# import umap.umap_ as umap
+import cuml.manifold.umap as umap
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import davies_bouldin_score, silhouette_score
