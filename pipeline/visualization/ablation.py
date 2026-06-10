@@ -45,7 +45,7 @@ def plot_kinematic_ablation_umap(
 
     summary_rows = []
     for mode_name, features, title_suffix, filename in mode_specs:
-        emb = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42).fit_transform(features)
+        emb = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42, verbose=True).fit_transform(features)
         k = max(2, min(8, features.shape[0] // 5))
         labels = KMeans(n_clusters=k, random_state=42, n_init=5).fit_predict(features)
         sil = float("nan")

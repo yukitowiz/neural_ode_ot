@@ -81,6 +81,7 @@ def _optimize_umap_parameters(features: np.ndarray):
                 min_dist=params["min_dist"],
                 metric=params["metric"],
                 random_state=42,
+                verbose=True,
             ).fit_transform(features)
             k = min(8, max(2, features.shape[0] // 50))
             labels = KMeans(n_clusters=k, random_state=42, n_init=3).fit_predict(emb)
@@ -92,7 +93,7 @@ def _optimize_umap_parameters(features: np.ndarray):
         except Exception as exc:
             warnings.warn(f"UMAP parameter search failed for params={params!r}: {exc}")
     if best_embedding is None:
-        best_embedding = umap.UMAP(random_state=42).fit_transform(features)
+        best_embedding = umap.UMAP(random_state=42, verbose=True).fit_transform(features)
     return best_params, best_embedding
 
 
@@ -288,7 +289,7 @@ def plot_umap_gene_trajectories_tier3_stratified(
         n = mask.sum()
         nn = min(3, n - 1) if n < 5 else (5 if n < 20 else 15)
         md = 0.1 if n < 5 else (0.05 if n < 20 else 0.01)
-        reducer = umap.UMAP(n_neighbors=nn, min_dist=md, random_state=42)
+        reducer = umap.UMAP(n_neighbors=nn, min_dist=md, random_state=42, verbose=True)
         emb = reducer.fit_transform(group_data)
         k = max(2, min(5, n // 5))
         labels = KMeans(n_clusters=k, random_state=42, n_init=5).fit_predict(group_data)
@@ -372,7 +373,7 @@ def plot_umap_trajectory_with_arrows(pred_x_node: np.ndarray, out_dir: str) -> N
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)
     emb = umap.UMAP(
-        n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42
+        n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42, verbose=True,
     ).fit_transform(gene_norm)
 
     fig, ax = plt.subplots(figsize=(10, 8))

@@ -51,13 +51,13 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
         step = "initialization"
         try:
             model = ps.SINDy(optimizer=optimizer, feature_library=poly, differentiation_method=diff_method, feature_names=feat_names)
-            
+
             step = "model_fit"
             model.fit(module_traj_std, t=t_cont)
 
             step = "model_score"
             r2 = float(model.score(module_traj_std, t=t_cont))
-            
+
             step = "evaluate_stability"
             stability = evaluate_forward_stability(model, module_traj_std, t_cont)
 
@@ -72,6 +72,9 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
             except Exception as eq_e:
                 eqs = f"Formatting failed: {eq_e}"
 
+            logger.info("Cluster %s: R2=%.4f nonzero=%d max_coeff=%.4e stability=%s", c, r2, nonzero, max_coeff, stability)
+            logger.info("Cluster %s equations:\n%s", c, eqs)
+
             results[c] = {
                 "r2": r2,
                 "nonzero": nonzero,
@@ -83,7 +86,7 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
             tb = traceback.format_exc()
             logger.error(f"SINDy analysis for cluster {c} failed at step '{step}':\n{tb}")
             results[c] = {
-                "error": str(e), 
+                "error": str(e),
                 "failed_step": step,
                 "traceback": tb
             }
@@ -99,7 +102,7 @@ def sindy_grid_search(x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (
 
     # Default time array if not provided
     t = np.arange(x.shape[0])
-    
+
     # Use default degree and include_interaction if cfg not provided
     degree = cfg.degree if cfg and hasattr(cfg, 'degree') else 2
     include_interaction = cfg.include_interaction if cfg and hasattr(cfg, 'include_interaction') else False
