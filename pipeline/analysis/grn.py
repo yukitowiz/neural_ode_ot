@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import logging
 import os
+import traceback
 import warnings
 from typing import List
 
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 try:
     import scanpy as sc
@@ -64,7 +68,7 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
     """
     _ensure_dir(out_dir)
     if gp is None:
-        warnings.warn("gseapy not available; skipping GO enrichment")
+        logger.warning("gseapy not available; skipping GO enrichment")
         return None
     if gene_sets is None:
         gene_sets = "GO_Biological_Process_2021"
@@ -80,10 +84,10 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
             bar_path = os.path.join(out_dir, "go_enrichr_barplot.png")
             gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path)
         except Exception as e:
-            warnings.warn(f"gseapy plotting failed: {e}")
+            logger.error(f"gseapy plotting failed:\n{traceback.format_exc()}")
         return res
     except Exception as e:
-        warnings.warn(f"gseapy enrichr failed: {e}")
+        logger.error(f"gseapy enrichr failed:\n{traceback.format_exc()}")
         return None
 
 
@@ -96,7 +100,7 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
     """
     _ensure_dir(out_dir)
     if dc is None:
-        warnings.warn("decoupler not available; skipping decoupler analysis")
+        logger.warning("decoupler not available; skipping decoupler analysis")
         return None
     try:
         # Fetch network
@@ -136,7 +140,7 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
             acts_df.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
             return acts_df
     except Exception as e:
-        warnings.warn(f"decoupler analysis ({net_source}) failed: {e}")
+        logger.error(f"decoupler analysis ({net_source}) failed:\n{traceback.format_exc()}")
         return None
 
 
@@ -164,7 +168,7 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             expr = expr.toarray()
         expr_df = pd.DataFrame(expr, index=adata.obs_names, columns=adata.var_names)
     except Exception as e:
-        warnings.warn(f"Failed to construct expression DataFrame: {e}")
+        logger.error(f"Failed to construct expression DataFrame:\n{traceback.format_exc()}")
         return None
 
     # Load TFs
@@ -172,7 +176,7 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
     valid_tfs = [tf for tf in tfs if tf in expr_df.columns]
 
     if not valid_tfs:
-        warnings.warn("No TFs from provided list found in expression matrix; skipping GRN inference")
+        logger.warning("No TFs from provided list found in expression matrix; skipping GRN inference")
         return None
 
     # Start local Dask cluster
@@ -182,7 +186,7 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
         cluster = LocalCluster(**(client_kwargs or {}))
         client = Client(cluster)
     except Exception as e:
-        warnings.warn(f"Failed to start Dask LocalCluster: {e}")
+        logger.error(f"Failed to start Dask LocalCluster:\n{traceback.format_exc()}")
         return None
 
     try:
@@ -219,7 +223,7 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             with open(os.path.join(out_dir, "grn_graph.pkl"), "wb") as f:
                 pickle.dump(G_grn, f)
         except Exception as e:
-            warnings.warn(f"Failed to save GRN graph: {e}")
+            logger.error(f"Failed to save GRN graph:\n{traceback.format_exc()}")
 
         # Optionally draw small network (top hubs subgraph)
         try:

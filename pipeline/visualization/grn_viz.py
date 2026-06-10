@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import os
 import warnings
+import traceback
+import logging
 from typing import Optional
 
 import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 
 def plot_grn_top_hubs_table(top_hubs: list[tuple[str, float]], out_dir: str, fname: str = "grn_top_hubs.txt") -> None:
@@ -188,7 +192,7 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
             plt.savefig(png_path, dpi=300, bbox_inches='tight')
             plt.close()
         except Exception as e:
-            warnings.warn(f"Failed to draw enrichment map ({suffix}): {e}")
+            logger.error(f"Failed to draw enrichment map ({suffix}):\n{traceback.format_exc()}")
 
     # Plot Full
     _plot_map(enrich_res_df, "full", is_filtered=False)

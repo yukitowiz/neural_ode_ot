@@ -4,6 +4,7 @@ import json
 import os
 import pickle
 import subprocess
+import traceback
 from pathlib import Path
 
 import cuml.accel
@@ -883,7 +884,7 @@ class NeuralODEPipeline:
                                 except Exception as e:
                                     self.logger.debug(f"GO summary barplot failed: {e}")
                         except Exception as e:
-                            self.logger.warning(f"GO enrichment failed: {e}")
+                            self.logger.error(f"GO enrichment failed:\n{traceback.format_exc()}")
 
                 # Optionally run decoupler TF/pathway activity
                 if self.cfg.grn.run_decoupler:
@@ -904,7 +905,7 @@ class NeuralODEPipeline:
 
                         self.logger.info("Saved decoupler results to grn/")
                     except Exception as e:
-                        self.logger.warning(f"decoupler analysis failed: {e}")
+                        self.logger.error(f"decoupler analysis failed:\n{traceback.format_exc()}")
 
                 if grn_res is not None:
                     # Enrich with specialized GRN visualizations
@@ -923,7 +924,7 @@ class NeuralODEPipeline:
                             self.logger.info("Saved GRN subnetwork visualization")
 
                     except Exception as e:
-                        self.logger.debug(f"GRN visualization failed: {e}")
+                        self.logger.error(f"GRN visualization failed:\n{traceback.format_exc()}")
 
                 # Enrichment map if GO enrichment was successful
                 if (
@@ -935,10 +936,10 @@ class NeuralODEPipeline:
                         plot_enrichment_map(go_res, grn_out_dir)
                         self.logger.info("Saved GO enrichment map")
                     except Exception as e:
-                        self.logger.debug(f"Enrichment map visualization failed: {e}")
+                        self.logger.error(f"Enrichment map visualization failed:\n{traceback.format_exc()}")
 
             except Exception as e:
-                self.logger.warning(f"GRN inference pipeline failed: {e}")
+                self.logger.error(f"GRN inference pipeline failed:\n{traceback.format_exc()}")
 
         # ------------------------------------------------------------------
         # 12. SINDy Global Grid Search
