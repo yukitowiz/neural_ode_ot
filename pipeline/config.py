@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from train_timeseries_uncertainty_merged_tier4_viz import T
-
 try:
     import yaml  # type: ignore
 except ImportError as exc:
