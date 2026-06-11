@@ -145,7 +145,7 @@ def plot_cluster_top_trajectories(
     adata_train,
     mean_pred_x: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
 ) -> None:
     """
     Plot top N gene trajectories for a cluster with emphasis and styling.
@@ -200,7 +200,7 @@ def plot_cluster_top_trajectories_with_violin(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
 ) -> None:
     """
     Plot top gene trajectories with real data distribution overlaid (violin plots).
@@ -289,7 +289,7 @@ def plot_cluster_top_trajectories_with_boxplot(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
 ) -> None:
     """
     Plot top gene trajectories with real data distribution overlaid (box plots).
@@ -378,7 +378,7 @@ def plot_cluster_top_trajectories_scatter_overlay(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
 ) -> None:
     """
     Plot top gene trajectories with real data points scattered (all data, semi-transparent).
@@ -450,7 +450,8 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
+    y_limits_method="std",
 ) -> None:
     """
     Plot top gene trajectories with violin overlays using unified y-axis scale.
@@ -460,10 +461,14 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     # Compute global y-limits from all genes
-    y_min = np.min(x_train_np[:, top_indices[:n_top]])
-    y_max = np.max(x_train_np[:, top_indices[:n_top]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_top]]) - np.std(x_train_np[:, top_indices[:n_top]]),
+                    np.mean(x_train_np[:, top_indices[:n_top]]) + np.std(x_train_np[:, top_indices[:n_top]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_top]])
+        y_max = np.max(x_train_np[:, top_indices[:n_top]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     # Bin time points
     n_bins = min(20, int(mean_pred_x.shape[0]))
@@ -534,7 +539,8 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
+    y_limits_method: str = "std",
 ) -> None:
     """
     Plot top gene trajectories with box plot overlays using unified y-axis scale.
@@ -542,10 +548,14 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
     x_train_np = x_train.numpy() if hasattr(x_train, "numpy") else x_train
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
-    y_min = np.min(x_train_np[:, top_indices[:n_top]])
-    y_max = np.max(x_train_np[:, top_indices[:n_top]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_top]]) - np.std(x_train_np[:, top_indices[:n_top]]),
+                    np.mean(x_train_np[:, top_indices[:n_top]]) + np.std(x_train_np[:, top_indices[:n_top]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_top]])
+        y_max = np.max(x_train_np[:, top_indices[:n_top]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_bins = min(20, int(mean_pred_x.shape[0]))
     t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
@@ -624,7 +634,8 @@ def plot_cluster_top_trajectories_scatter_unified_yaxis(
     x_train: np.ndarray,
     t_train: np.ndarray,
     out_dir: str,
-    n_top: int = 3,
+    n_top: int = 5,
+    y_limits_method: str = "std",
 ) -> None:
     """
     Plot top gene trajectories with scatter overlays using unified y-axis scale.
@@ -632,10 +643,14 @@ def plot_cluster_top_trajectories_scatter_unified_yaxis(
     x_train_np = x_train.numpy() if hasattr(x_train, "numpy") else x_train
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
-    y_min = np.min(x_train_np[:, top_indices[:n_top]])
-    y_max = np.max(x_train_np[:, top_indices[:n_top]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_top]]) - np.std(x_train_np[:, top_indices[:n_top]]),
+                    np.mean(x_train_np[:, top_indices[:n_top]]) + np.std(x_train_np[:, top_indices[:n_top]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_top]])
+        y_max = np.max(x_train_np[:, top_indices[:n_top]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_genes = min(len(top_indices), n_top)
     fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
@@ -699,6 +714,7 @@ def plot_cluster_markers_multi_gene_violin(
     t_train: np.ndarray,
     out_dir: str,
     n_genes_per_image: int = 5,
+    y_limits_method: str = "std",
 ) -> None:
     """
     Plot multiple genes (e.g. top 5) on single image with unified y-axis (Violin).
@@ -707,10 +723,14 @@ def plot_cluster_markers_multi_gene_violin(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     n_genes = min(len(top_indices), n_genes_per_image)
-    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
-    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_genes]]) - np.std(x_train_np[:, top_indices[:n_genes]]),
+                    np.mean(x_train_np[:, top_indices[:n_genes]]) + np.std(x_train_np[:, top_indices[:n_genes]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+        y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_bins = min(20, int(mean_pred_x.shape[0]))
     t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
@@ -788,6 +808,7 @@ def plot_cluster_markers_multi_gene_boxplot(
     t_train: np.ndarray,
     out_dir: str,
     n_genes_per_image: int = 5,
+    y_limits_method: str = "std",
 ) -> None:
     """
     Plot multiple genes (e.g. top 5) on single image with unified y-axis (Box Plot).
@@ -796,10 +817,14 @@ def plot_cluster_markers_multi_gene_boxplot(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     n_genes = min(len(top_indices), n_genes_per_image)
-    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
-    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_genes]]) - np.std(x_train_np[:, top_indices[:n_genes]]),
+                    np.mean(x_train_np[:, top_indices[:n_genes]]) + np.std(x_train_np[:, top_indices[:n_genes]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+        y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_bins = min(20, int(mean_pred_x.shape[0]))
     t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
@@ -885,6 +910,7 @@ def plot_cluster_markers_multi_gene_scatter(
     t_train: np.ndarray,
     out_dir: str,
     n_genes_per_image: int = 5,
+    y_limits_method="std",
 ) -> None:
     """
     Plot multiple genes (e.g. top 5) on single image with unified y-axis (Scatter).
@@ -893,10 +919,14 @@ def plot_cluster_markers_multi_gene_scatter(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     n_genes = min(len(top_indices), n_genes_per_image)
-    y_min = np.min(x_train_np[:, top_indices[:n_genes]])
-    y_max = np.max(x_train_np[:, top_indices[:n_genes]])
-    y_margin = (y_max - y_min) * 0.1
-    y_limits = (y_min - y_margin, y_max + y_margin)
+    if y_limits_method == "std":
+        y_limits = (np.mean(x_train_np[:, top_indices[:n_genes]]) - np.std(x_train_np[:, top_indices[:n_genes]]),
+                    np.mean(x_train_np[:, top_indices[:n_genes]]) + np.std(x_train_np[:, top_indices[:n_genes]]))
+    else:
+        y_min = np.min(x_train_np[:, top_indices[:n_genes]])
+        y_max = np.max(x_train_np[:, top_indices[:n_genes]])
+        y_margin = (y_max - y_min) * 0.1
+        y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_cols = min(3, n_genes)
     n_rows = (n_genes + n_cols - 1) // n_cols

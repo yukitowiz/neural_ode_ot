@@ -20,7 +20,7 @@ from .markers import (
     plot_target_gene_rank_table,
     plot_similar_genes_correlation_heatmap,
 )
-from .ablation import plot_kinematic_ablation_umap, plot_selected_genes_lineplot
+from .ablation import plot_kinematic_ablation_umap, plot_selected_genes_lineplot, plot_umap
 from .clusters import (
     plot_cluster_summary_panel,
     plot_cluster_ranked_genes_table,

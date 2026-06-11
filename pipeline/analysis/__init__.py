@@ -3,6 +3,7 @@ from .clustering import (
     optimize_umap_clustering,
     compute_dynamic_features,
     perform_kinematic_clustering,
+    KinematicTrajectoryAnalyzer,
 )
 from .metrics import compute_all_metrics, compute_emd, compute_smoothness, compute_local_continuity
 from .sindy import sindy_grid_search, run_cluster_sindy_analysis, evaluate_forward_stability

@@ -25,6 +25,7 @@ from pipeline.analysis import (
     compute_dynamic_features,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
+    KinematicTrajectoryAnalyzer,
 )
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
@@ -65,6 +66,7 @@ from pipeline.visualization import (
     plot_hierarchical_clustermap,
     plot_hierarchical_clustermap_sindy_annotated,
     plot_hierarchical_clustermap_time_ordered,
+    plot_umap,
     plot_kinematic_ablation_umap,
     plot_marker_cluster_summary,
     plot_marker_trajectory_comparison,
@@ -307,6 +309,38 @@ class NeuralODEPipeline:
             umap_metric=self.cfg.clustering.umap_metric,
             random_state=self.cfg.clustering.random_state,
         )
+        num_clusters = self.cfg.clustering.n_clusters
+
+        # 解析クラスの初期化
+        analyzer = KinematicTrajectoryAnalyzer(random_state=42)
+        # 距離行列の計算 (Wasserstein距離)
+        # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
+        gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
+        dist_matrix = analyzer.compute_wasserstein_distance_matrix(gene_trajs, reg=0.1, method="batched")
+
+        # Leidenアルゴリズムの実行 (クラスタリング)
+        # kを指定せず、データ構造から自動的にクラスタ数とラベルを抽出します。
+        # UMAPと同じ n_neighbors (例: 15) を指定することで結果の整合性を高めます。
+        leiden_labels, leiden_num_clusters = analyzer.auto_cluster_leiden(n_neighbors=self.cfg.clustering.umap_n_neighbors, resolution=1.0)
+
+        # UMAP埋め込み空間の生成 (可視化用)
+        # 事前計算したKNN情報を用いて cuML UMAP を実行します。
+        umap_coords = analyzer.generate_umap_embedding(n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
+
+        cluster_labels_dyn = leiden_labels
+        num_clusters = leiden_num_clusters
+
+        # 結果のプロット (キネマティックUMAPの出力)
+        plot_umap(adata_train, umap_coords, leiden_labels, f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})", "kinematic_umap_leiden.png", out_dir)
+        plot_umap(adata_train, umap_coords, leiden_labels, f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})", "kinematic_umap_leiden_overlay.png", out_dir, overlay_genes=True)
+        print(f"UMAP plot saved to {out_dir}/kinematic_umap_leiden.png and {out_dir}/kinematic_umap_leiden_overlay.png")
+        # plt.figure(figsize=(10, 8))
+        # scatter = plt.scatter(umap_coords[:, 0], umap_coords[:, 1], c=leiden_labels, cmap='Spectral', s=50)
+        # plt.title(f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})")
+        # plt.colorbar(scatter, label="Dynamic Cluster (Leiden)")
+        # plt.xlabel("UMAP 1")
+        # plt.ylabel("UMAP 2")
+        # plt.grid(True, alpha=0.3)
 
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
@@ -315,7 +349,7 @@ class NeuralODEPipeline:
             for i in range(pred_x_samples.shape[0])
         ]
         for i in tqdm(
-            range(self.cfg.clustering.n_clusters), desc="Generating Cluster Summaries"
+            range(num_clusters), desc="Generating Cluster Summaries"
         ):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:

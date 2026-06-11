@@ -163,8 +163,8 @@ class OutputConfig:
     keep_code_snapshot: bool = True
     dpi: int = 300
     plot_dir_name: str = "plots"
-    enable_tier3_viz: bool = False
-    enable_tier4_viz: bool = False
+    enable_tier3_viz: bool = True
+    enable_tier4_viz: bool = True
 
 
 @dataclass

@@ -14,6 +14,31 @@ import cuml.manifold.umap as umap
 from .base import save_plot
 from target_gene_sets import genes_in_data
 
+def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, overlay_genes=False):
+    marker_groups = genes_in_data(adata_train.var_names)
+    marker_idx_list = [
+        i for i, g in enumerate(adata_train.var_names)
+        if any(g in genes for genes in marker_groups.values())
+    ]
+
+    fig, ax = plt.subplots(figsize=(10, 8))
+    sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="tab10", s=50, alpha=0.6)
+    if overlay_genes:
+        for idx in marker_idx_list:
+            g = adata_train.var_names[idx]
+            ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=120,
+                       edgecolors="black", linewidth=1.5, zorder=5)
+            ax.annotate(
+                f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),
+                xytext=(5, 5), textcoords="offset points", fontsize=9, fontweight="bold",
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
+            )
+    ax.set_title(title, fontsize=12, fontweight="bold")
+    ax.set_xlabel("UMAP 1")
+    ax.set_ylabel("UMAP 2")
+    plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
+    ax.grid(True, alpha=0.3)
+    save_plot(fig, os.path.join(out_dir, filename))
 
 def plot_kinematic_ablation_umap(
     pred_x_node: np.ndarray,
@@ -37,12 +62,6 @@ def plot_kinematic_ablation_umap(
         ("full", xva_norm, "Position + Velocity + Acceleration", "kinematic_umap_full.png"),
     ]
 
-    marker_groups = genes_in_data(adata_train.var_names)
-    marker_idx_list = [
-        i for i, g in enumerate(adata_train.var_names)
-        if any(g in genes for genes in marker_groups.values())
-    ]
-
     summary_rows = []
     for mode_name, features, title_suffix, filename in mode_specs:
         emb = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42, verbose=True).fit_transform(features)
@@ -63,23 +82,8 @@ def plot_kinematic_ablation_umap(
             "output_file": filename,
         })
 
-        fig, ax = plt.subplots(figsize=(10, 8))
-        sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="tab10", s=50, alpha=0.6)
-        for idx in marker_idx_list:
-            g = adata_train.var_names[idx]
-            ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=120,
-                       edgecolors="black", linewidth=1.5, zorder=5)
-            ax.annotate(
-                f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),
-                xytext=(5, 5), textcoords="offset points", fontsize=9, fontweight="bold",
-                bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
-            )
-        ax.set_title(f"Kinematic Trajectory Clustering\n{title_suffix}", fontsize=12, fontweight="bold")
-        ax.set_xlabel("UMAP 1")
-        ax.set_ylabel("UMAP 2")
-        plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
-        ax.grid(True, alpha=0.3)
-        save_plot(fig, os.path.join(out_dir, filename))
+        title = f"Kinematic Trajectory Clustering: {title_suffix}"
+        plot_umap(emb, labels, marker_idx_list, title, filename, outdir)
 
     pd.DataFrame(summary_rows).to_csv(os.path.join(out_dir, "kinematic_umap_ablation_summary.csv"), index=False)
 
