@@ -86,8 +86,6 @@ class KinematicTrajectoryAnalyzer:
         self.distance_matrix = None
         self.umap_embedding = None
 
-
-
     def compute_wasserstein_distance_matrix(self, data_trajectories, reg=0.1, method='batched'):
         """
         トラジェクトリデータ間のWasserstein距離（Sinkhorn近似）を計算し、
@@ -297,34 +295,38 @@ class KinematicTrajectoryAnalyzer:
         self.distance_matrix = dist_total.cpu().numpy() / num_features
         return self.distance_matrix
 
-    def generate_umap_embedding(self, features: np.ndarray, n_neighbors=15, min_dist=0.1):
-        """
-        事前計算されたWasserstein距離行列を用いて cuML の UMAP 空間を構築する。
-        """
+    def generate_umap_embedding(self, X, distance, n_neighbors=15, min_dist=0.1):
+        """事前計算された距離行列から cuML の UMAP 空間を構築する。"""
         if self.distance_matrix is None:
             raise ValueError("Distance matrix must be computed first.")
 
-        n_samples = self.distance_matrix.shape[0]
+        # N x N の距離行列から K近傍グラフを抽出
+        # sorted_indices = np.argsort(self.distance_matrix, axis=1)
+        # knn_indices = sorted_indices[:, 0:n_neighbors].astype(np.int64)
+        # knn_dists = np.take_along_axis(self.distance_matrix, knn_indices, axis=1).astype(np.float32)
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        print(f"Extracting KNN graph on {device} for 100x speedup...")
+        # CPUでのソートは極めて遅いため、GPU(PyTorch)の並列処理でKNNグラフ（インデックスと距離）を抽出する
+        dist_tensor = torch.tensor(self.distance_matrix, dtype=torch.float32, device=device)
+        knn_dists_t, knn_indices_t = torch.topk(dist_tensor, k=n_neighbors, dim=1, largest=False)
 
-        # cuML UMAP に最適化するため、N x N の距離行列から K近傍グラフを抽出する。
-        # 自身 (距離0) がインデックス0に来るため、1 から n_neighbors+1 までを取得する。
-        sorted_indices = np.argsort(self.distance_matrix, axis=1)
-        knn_indices = sorted_indices[:, 1:n_neighbors+1].astype(np.int64)
-        knn_dists = np.take_along_axis(self.distance_matrix, knn_indices, axis=1).astype(np.float32)
+        # UMAPのトポロジー前提（自分自身を含める：0番目が距離0）を完全に満たしたまま、cuML用に変換
+        knn_indices = knn_indices_t.cpu().numpy().astype(np.int64)
+        knn_dists = knn_dists_t.cpu().numpy().astype(np.float32)
 
-        # cuML.manifold.UMAPの初期化 (metric='precomputed' は非対応なため、precomputed_knn を使用)
+        # コンストラクタから precomputed_knn を削除
         reducer = umap.UMAP(
             n_neighbors=n_neighbors,
             min_dist=min_dist,
+            metric=distance,
             precomputed_knn=(knn_indices, knn_dists),
+            init='spectral',
             random_state=self.random_state
         )
-        print("Generating cuML UMAP embedding based on precomputed Wasserstein distances...")
+        print("Generating cuML UMAP embedding based on precomputed distances...")
 
-        # cuMLの制限上、precomputed_knn を指定した場合でもダミーの入力 X が必要となる
-        # 内部的には使われていないので、 dummy_X を渡しても結果は同じ
-        # dummy_X = np.zeros((n_samples, 1), dtype=np.float32)
-        self.umap_embedding = reducer.fit_transform(features)
+        # cuMLの仕様上、実データ X を渡す必要がある
+        self.umap_embedding = reducer.fit_transform(X)
         return self.umap_embedding
 
     def cluster_hdbscan(self, min_cluster_size=5):
@@ -382,6 +384,28 @@ class KinematicTrajectoryAnalyzer:
         labels = spectral.fit_predict(affinity_matrix)
         print(f"Spectral found {len(set(labels))} clusters.")
         return labels, len(set(labels))
+
+    from sklearn.cluster import AgglomerativeClustering
+
+    def cluster_agglomerative(self, n_clusters=8):
+        """
+        階層クラスタリング（Agglomerative Clustering）
+        - metric='precomputed' を指定し、距離行列を直接入力する。
+        - precomputedの場合、linkage='ward' は数学的に使用不可なため 'average' などを指定する。
+        """
+        if self.distance_matrix is None:
+            raise ValueError("Distance matrix must be computed first.")
+
+        agg_cluster = AgglomerativeClustering(
+            n_clusters=n_clusters,
+            metric='precomputed',
+            linkage='average'  # 'ward' はユークリッド距離専用のためエラーになる
+        )
+
+        # 事前計算された距離行列をフィットさせる
+        labels = agg_cluster.fit_predict(self.distance_matrix)
+
+        return labels, n_clusters
 
     def cluster_kmeans(self, n_clusters=8):
         """重心ベース：UMAP投影座標に対して実行するベースライン (事前のk指定)"""

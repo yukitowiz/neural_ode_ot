@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import pickle
@@ -313,71 +314,90 @@ class NeuralODEPipeline:
         )
         n_clusters = self.cfg.clustering.n_clusters
         method_name = "euclidean_umap_with_kmeans"
-        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}.png", out_dir)
-        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}_overlay.png", out_dir, overlay_genes=True)
-        self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{method_name}.png and {out_dir}/kinematic_umap_{method_name}_overlay.png")
+        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}.png", kinematics_dir)
+        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}_overlay.png", kinematics_dir, overlay_genes=True)
+        self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{method_name}.png and {kinematics_dir}/kinematic_umap_{method_name}_overlay.png")
 
         # 解析クラスの初期化
-        analyzer = KinematicTrajectoryAnalyzer(random_state=42)
+        analyzer = KinematicTrajectoryAnalyzer(random_state=self.cfg.clustering.random_state)
         # 距離行列の計算 (Wasserstein距離)
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
         target_trajectories = {
-            "integrated": (x_norm, v_norm, a_norm),
+            "position": x_norm, # [genes, T]
             "velocity": v_norm,
             "acceleration": a_norm,
-            "position": x_norm, # [genes, T]
+            "integrated": (x_norm, v_norm, a_norm),
             # "dynamic_features": dynamic_features,
         }
-        for target_name, target_trajectory in target_trajectories.items():
+        distances = ("l1", "cosine")
+        for target_trajectory_kv, distance in itertools.product(target_trajectories.items(), distances):
+            target_name, target_trajectory = target_trajectory_kv
+            print(f"Processing target_name: {target_name}, distance: {distance}")
             # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
             self.logger.info(f"Computing distance matrix for {target_name}...")
-            if target_name == "integrated":
-                x_norm, v_norm, a_norm = target_trajectory
-                dist_matrix_cache_pos_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_position.npy")
-                dist_matrix_cache_vel_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_velocity.npy")
-                dist_matrix_cache_acc_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_acceleration.npy")
-                print(f"Compute distance matrix for position...")
-                if os.path.exists(dist_matrix_cache_pos_path):
-                    dist_matrix_pos = np.load(dist_matrix_cache_pos_path)
+            if distance == "l1":
+                if target_name == "integrated":
+                    x_norm, v_norm, a_norm = target_trajectory
+                    dist_matrix_cache_pos_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_position.npy")
+                    dist_matrix_cache_vel_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_velocity.npy")
+                    dist_matrix_cache_acc_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_acceleration.npy")
+                    print(f"Compute distance matrix for position...")
+                    if os.path.exists(dist_matrix_cache_pos_path):
+                        dist_matrix_pos = np.load(dist_matrix_cache_pos_path)
+                    else:
+                        dist_matrix_pos = analyzer.compute_integrated_kinematic_distance_closed(x_norm)
+                        np.save(dist_matrix_cache_pos_path, dist_matrix_pos)
+                    print(f"Compute distance matrix for velocity...")
+                    if os.path.exists(dist_matrix_cache_vel_path):
+                        dist_matrix_vel = np.load(dist_matrix_cache_vel_path)
+                    else:
+                        dist_matrix_vel = analyzer.compute_integrated_kinematic_distance_closed(v_norm)
+                        np.save(dist_matrix_cache_vel_path, dist_matrix_vel)
+                    print(f"Compute distance matrix for acceleration...")
+                    if os.path.exists(dist_matrix_cache_acc_path):
+                        dist_matrix_acc = np.load(dist_matrix_cache_acc_path)
+                    else:
+                        dist_matrix_acc = analyzer.compute_integrated_kinematic_distance_closed(a_norm)
+                        np.save(dist_matrix_cache_acc_path, dist_matrix_acc)
+                    dist_matrix = dist_matrix_pos + dist_matrix_vel + dist_matrix_acc
                 else:
-                    dist_matrix_pos = analyzer.compute_integrated_kinematic_distance_closed(x_norm)
-                    np.save(dist_matrix_cache_pos_path, dist_matrix_pos)
-                print(f"Compute distance matrix for velocity...")
-                if os.path.exists(dist_matrix_cache_vel_path):
-                    dist_matrix_vel = np.load(dist_matrix_cache_vel_path)
-                else:
-                    dist_matrix_vel = analyzer.compute_integrated_kinematic_distance_closed(v_norm)
-                    np.save(dist_matrix_cache_vel_path, dist_matrix_vel)
-                print(f"Compute distance matrix for acceleration...")
-                if os.path.exists(dist_matrix_cache_acc_path):
-                    dist_matrix_acc = np.load(dist_matrix_cache_acc_path)
-                else:
-                    dist_matrix_acc = analyzer.compute_integrated_kinematic_distance_closed(a_norm)
-                    np.save(dist_matrix_cache_acc_path, dist_matrix_acc)
-                dist_matrix = dist_matrix_pos + dist_matrix_vel + dist_matrix_acc
+                    dist_matrix_cache_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_{target_name}.npy")
+                    if os.path.exists(dist_matrix_cache_path):
+                        dist_matrix = np.load(dist_matrix_cache_path)
+                    else:
+                        dist_matrix = analyzer.compute_integrated_kinematic_distance_closed(target_trajectory)
+                        # dist_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
+                        np.save(dist_matrix_cache_path, dist_matrix)
             else:
-                dist_matrix_cache_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_{target_name}.npy")
-                if os.path.exists(dist_matrix_cache_path):
-                    analyzer.distance_matrix = np.load(dist_matrix_cache_path)
+                from sklearn.metrics.pairwise import pairwise_distances
+                # x_norm: shape (n_genes, n_time_steps)
+                if target_name == "integrated":
+                    dist_matrix = pairwise_distances(dynamic_features, metric='cosine')
                 else:
-                    dist_matrix = analyzer.compute_integrated_kinematic_distance_closed(target_trajectory)
-                    # dist_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
-                    np.save(dist_matrix_cache_path, dist_matrix)
+                    dist_matrix = pairwise_distances(target_trajectory, metric='cosine')
             analyzer.distance_matrix = dist_matrix
 
             self.logger.info(f"Distance matrix computed for {target_name}.")
             self.logger.info(f"Generating UMAP embedding for {target_name}...")
 
             if target_name == "integrated":
-                umap_coords = analyzer.generate_umap_embedding(target_trajectory[0], n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
+                umap_coords = analyzer.generate_umap_embedding(
+                    target_trajectory[0],
+                    distance=distance,
+                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                    min_dist=self.cfg.clustering.umap_min_dist)
             else:
-                umap_coords = analyzer.generate_umap_embedding(target_trajectory, n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
+                umap_coords = analyzer.generate_umap_embedding(
+                    target_trajectory,
+                    distance=distance,
+                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                    min_dist=self.cfg.clustering.umap_min_dist)
 
             self.logger.info(f"UMAP embedding generated for {target_name}.")
 
             # 2. 比較する手法の定義 (画像1〜3のクラスタ数に合わせてk=8としています)
             methods = {
-                "leiden": lambda: analyzer.cluster_leiden(resolution=1.0),
+                "leiden": lambda: analyzer.cluster_leiden(resolution=1.0, n_neighbors=self.cfg.clustering.umap_n_neighbors),
                 "hdbscan": lambda: analyzer.cluster_hdbscan(min_cluster_size=5),
                 # "spectral": lambda: analyzer.cluster_spectral(n_clusters=8),
                 "kmeans": lambda: analyzer.cluster_kmeans(n_clusters=8)
@@ -392,13 +412,13 @@ class NeuralODEPipeline:
 
                 # 結果のプロット (キネマティックUMAPの出力) HDBSCANのノイズ(-1)を視覚的に分離（グレーで表示）
                 if method_name == "hdbscan":
-                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}.png", out_dir, separate_noise=True)
-                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay.png", out_dir, overlay_genes=True, separate_noise=True)
-                    self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{target_name}_{method_name}.png and {out_dir}/kinematic_umap_{target_name}_{method_name}_overlay.png")
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir, separate_noise=True)
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True, separate_noise=True)
+                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png")
                 else:
-                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}.png", out_dir)
-                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay.png", out_dir, overlay_genes=True)
-                    self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{target_name}_{method_name}.png and {out_dir}/kinematic_umap_{target_name}_{method_name}_overlay.png")
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir)
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True)
+                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png")
 
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization

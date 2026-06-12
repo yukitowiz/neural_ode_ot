@@ -75,7 +75,7 @@ class NodeConfig:
     sde_diffusion_weight: float = 0.1
     sde_num_samples: int = 16
     method: str = "rk4"
-    t_continuous_steps: int = 50
+    t_continuous_steps: int = 100
     forward_check_steps: int = 100
     forward_blowup_threshold: float = 1000.0
     # PHOENIX specific
@@ -83,7 +83,7 @@ class NodeConfig:
     hill_k: float = 1.0
     prior_network_mask_path: str | None = None
     prior_penalty_weight: float = 0.1
-    inference_time_step: int=100
+    inference_time_step: int = t_continuous_steps
 
 
 @dataclass
@@ -148,8 +148,8 @@ class GRNConfig:
 @dataclass
 class ClusteringConfig:
     n_clusters: int = 8
-    umap_n_neighbors: int = 15
-    umap_min_dist: float = 0.1
+    umap_n_neighbors: int = 100
+    umap_min_dist: float = 0.5
     umap_metric: str = "euclidean"
     random_state: int = 42
     ablation_min_clusters: int = 4

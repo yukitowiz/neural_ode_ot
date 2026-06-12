@@ -88,6 +88,11 @@ def plot_kinematic_ablation_umap(
         })
 
         title = f"Kinematic Trajectory Clustering: {title_suffix}"
+        marker_groups = genes_in_data(adata_train.var_names)
+        marker_idx_list = [
+            i for i, g in enumerate(adata_train.var_names)
+            if any(g in genes for genes in marker_groups.values())
+        ]
         plot_umap(emb, labels, marker_idx_list, title, filename, outdir)
 
     pd.DataFrame(summary_rows).to_csv(os.path.join(out_dir, "kinematic_umap_ablation_summary.csv"), index=False)
@@ -123,7 +128,7 @@ def plot_selected_genes_lineplot(
     colors = plt.cm.tab20(np.linspace(0, 1, len(marker_indices)))
     timepoints = range(gene_norm.shape[1])
     for (idx, gene_name), color in zip(marker_indices, colors):
-        ax.plot(timepoints, gene_norm[idx, :], marker="-", label=gene_name,
+        ax.plot(timepoints, gene_norm[idx, :], linestyle="-", label=gene_name,
                 linewidth=2.5, markersize=7, color=color, alpha=0.8)
     ax.set_xlabel("Timepoint", fontsize=11)
     ax.set_ylabel("Expression (normalized)", fontsize=11)
