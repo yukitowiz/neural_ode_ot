@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+save_lock = threading.Lock()
+
 import itertools
 import json
 import os
@@ -343,22 +346,40 @@ class NeuralODEPipeline:
                     dist_matrix_cache_acc_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_acceleration.npy")
                     print(f"Compute distance matrix for position...")
                     if os.path.exists(dist_matrix_cache_pos_path):
+                        print(f"Loading {dist_matrix_cache_pos_path} for position from cache...")
                         dist_matrix_pos = np.load(dist_matrix_cache_pos_path)
+                        print(f"Loaded {dist_matrix_cache_pos_path} for position from cache.")
                     else:
+                        print(f"Computing {dist_matrix_cache_pos_path} for position...")
                         dist_matrix_pos = analyzer.compute_integrated_kinematic_distance_closed(x_norm)
-                        np.save(dist_matrix_cache_pos_path, dist_matrix_pos)
+                        with save_lock:
+                            print(f"Saving {dist_matrix_cache_pos_path} for position to cache...")
+                            np.save(dist_matrix_cache_pos_path, dist_matrix_pos)
+                            print(f"Saved {dist_matrix_cache_pos_path} for position to cache.")
                     print(f"Compute distance matrix for velocity...")
                     if os.path.exists(dist_matrix_cache_vel_path):
+                        print(f"Loading {dist_matrix_cache_vel_path} for velocity from cache...")
                         dist_matrix_vel = np.load(dist_matrix_cache_vel_path)
+                        print(f"Loaded {dist_matrix_cache_vel_path} for velocity from cache.")
                     else:
+                        print(f"Computing distance matrix for velocity...")
                         dist_matrix_vel = analyzer.compute_integrated_kinematic_distance_closed(v_norm)
-                        np.save(dist_matrix_cache_vel_path, dist_matrix_vel)
+                        with save_lock:
+                            print(f"Saving {dist_matrix_cache_vel_path} for velocity to cache...")
+                            np.save(dist_matrix_cache_vel_path, dist_matrix_vel)
+                            print(f"Saved {dist_matrix_cache_vel_path} for velocity to cache.")
                     print(f"Compute distance matrix for acceleration...")
                     if os.path.exists(dist_matrix_cache_acc_path):
+                        print(f"Loading {dist_matrix_cache_acc_path} for acceleration from cache...")
                         dist_matrix_acc = np.load(dist_matrix_cache_acc_path)
+                        print(f"Loaded {dist_matrix_cache_acc_path} for acceleration from cache.")
                     else:
+                        print(f"Computing distance matrix for acceleration...")
                         dist_matrix_acc = analyzer.compute_integrated_kinematic_distance_closed(a_norm)
-                        np.save(dist_matrix_cache_acc_path, dist_matrix_acc)
+                        with save_lock:
+                            print(f"Saving {dist_matrix_cache_acc_path} for acceleration to cache...")
+                            np.save(dist_matrix_cache_acc_path, dist_matrix_acc)
+                            print(f"Saved {dist_matrix_cache_acc_path} for acceleration to cache.")
                     dist_matrix = dist_matrix_pos + dist_matrix_vel + dist_matrix_acc
                 else:
                     dist_matrix_cache_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_{target_name}.npy")
