@@ -79,10 +79,10 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
         # Attempt making a dotplot and barplot if possible
         try:
             dot_path = os.path.join(out_dir, "go_enrichr_dotplot.png")
-            gp.dotplot(res, figsize=(8, 10), title="Enrichr Dotplot", cmap="viridis", ofname=dot_path)
+            gp.dotplot(res, figsize=(8, 10), title="Enrichr Dotplot", cmap="viridis", ofname=dot_path, cutoff=0.3, top_term=30)
 
             bar_path = os.path.join(out_dir, "go_enrichr_barplot.png")
-            gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path)
+            gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path, cutoff=0.3, top_terms=30)
         except Exception as e:
             logger.error(f"gseapy plotting failed:\n{traceback.format_exc()}")
         return res

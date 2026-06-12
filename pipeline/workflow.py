@@ -210,9 +210,9 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 5. MC-Dropout inference -> expression space
         # ------------------------------------------------------------------
-        self.logger.info(f"Running MC-Dropout inference (n={self.cfg.mc_samples})")
+        self.logger.info(f"Running MC-Dropout inference (self.cfg.mc_samples={self.cfg.mc_samples})")
         t_continuous = torch.linspace(
-            t_train.min().item(), t_train.max().item(), steps=50
+            t_train.min().item(), t_train.max().item(), steps=self.cfg.node.inference_time_step
         )
         pred_z_samples = _sample_node_predictions(
             node_model,
@@ -298,9 +298,11 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        x_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(
+        x_traj, v_traj, a_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(
             mean_pred_x
         )
+        print("x_traj.shape", x_traj.shape)
+        print("x_norm.shape", x_norm.shape)
         kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
             dynamic_features,
             n_clusters=self.cfg.clustering.n_clusters,
@@ -309,38 +311,94 @@ class NeuralODEPipeline:
             umap_metric=self.cfg.clustering.umap_metric,
             random_state=self.cfg.clustering.random_state,
         )
-        num_clusters = self.cfg.clustering.n_clusters
+        n_clusters = self.cfg.clustering.n_clusters
+        method_name = "euclidean_umap_with_kmeans"
+        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}.png", out_dir)
+        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}_overlay.png", out_dir, overlay_genes=True)
+        self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{method_name}.png and {out_dir}/kinematic_umap_{method_name}_overlay.png")
 
         # 解析クラスの初期化
         analyzer = KinematicTrajectoryAnalyzer(random_state=42)
         # 距離行列の計算 (Wasserstein距離)
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
-        gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
-        dist_matrix = analyzer.compute_wasserstein_distance_matrix(gene_trajs, reg=0.1, method="batched")
+        target_trajectories = {
+            "integrated": (x_norm, v_norm, a_norm),
+            "velocity": v_norm,
+            "acceleration": a_norm,
+            "position": x_norm, # [genes, T]
+            # "dynamic_features": dynamic_features,
+        }
+        for target_name, target_trajectory in target_trajectories.items():
+            # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
+            self.logger.info(f"Computing distance matrix for {target_name}...")
+            if target_name == "integrated":
+                x_norm, v_norm, a_norm = target_trajectory
+                dist_matrix_cache_pos_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_position.npy")
+                dist_matrix_cache_vel_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_velocity.npy")
+                dist_matrix_cache_acc_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_acceleration.npy")
+                print(f"Compute distance matrix for position...")
+                if os.path.exists(dist_matrix_cache_pos_path):
+                    dist_matrix_pos = np.load(dist_matrix_cache_pos_path)
+                else:
+                    dist_matrix_pos = analyzer.compute_integrated_kinematic_distance_closed(x_norm)
+                    np.save(dist_matrix_cache_pos_path, dist_matrix_pos)
+                print(f"Compute distance matrix for velocity...")
+                if os.path.exists(dist_matrix_cache_vel_path):
+                    dist_matrix_vel = np.load(dist_matrix_cache_vel_path)
+                else:
+                    dist_matrix_vel = analyzer.compute_integrated_kinematic_distance_closed(v_norm)
+                    np.save(dist_matrix_cache_vel_path, dist_matrix_vel)
+                print(f"Compute distance matrix for acceleration...")
+                if os.path.exists(dist_matrix_cache_acc_path):
+                    dist_matrix_acc = np.load(dist_matrix_cache_acc_path)
+                else:
+                    dist_matrix_acc = analyzer.compute_integrated_kinematic_distance_closed(a_norm)
+                    np.save(dist_matrix_cache_acc_path, dist_matrix_acc)
+                dist_matrix = dist_matrix_pos + dist_matrix_vel + dist_matrix_acc
+            else:
+                dist_matrix_cache_path = os.path.join(self.cfg.data.data_root, f"dist_matrix_{target_name}.npy")
+                if os.path.exists(dist_matrix_cache_path):
+                    analyzer.distance_matrix = np.load(dist_matrix_cache_path)
+                else:
+                    dist_matrix = analyzer.compute_integrated_kinematic_distance_closed(target_trajectory)
+                    # dist_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
+                    np.save(dist_matrix_cache_path, dist_matrix)
+            analyzer.distance_matrix = dist_matrix
 
-        # Leidenアルゴリズムの実行 (クラスタリング)
-        # kを指定せず、データ構造から自動的にクラスタ数とラベルを抽出します。
-        # UMAPと同じ n_neighbors (例: 15) を指定することで結果の整合性を高めます。
-        leiden_labels, leiden_num_clusters = analyzer.auto_cluster_leiden(n_neighbors=self.cfg.clustering.umap_n_neighbors, resolution=1.0)
+            self.logger.info(f"Distance matrix computed for {target_name}.")
+            self.logger.info(f"Generating UMAP embedding for {target_name}...")
 
-        # UMAP埋め込み空間の生成 (可視化用)
-        # 事前計算したKNN情報を用いて cuML UMAP を実行します。
-        umap_coords = analyzer.generate_umap_embedding(n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
+            if target_name == "integrated":
+                umap_coords = analyzer.generate_umap_embedding(target_trajectory[0], n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
+            else:
+                umap_coords = analyzer.generate_umap_embedding(target_trajectory, n_neighbors=self.cfg.clustering.umap_n_neighbors, min_dist=0.1)
 
-        cluster_labels_dyn = leiden_labels
-        num_clusters = leiden_num_clusters
+            self.logger.info(f"UMAP embedding generated for {target_name}.")
 
-        # 結果のプロット (キネマティックUMAPの出力)
-        plot_umap(adata_train, umap_coords, leiden_labels, f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})", "kinematic_umap_leiden.png", out_dir)
-        plot_umap(adata_train, umap_coords, leiden_labels, f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})", "kinematic_umap_leiden_overlay.png", out_dir, overlay_genes=True)
-        print(f"UMAP plot saved to {out_dir}/kinematic_umap_leiden.png and {out_dir}/kinematic_umap_leiden_overlay.png")
-        # plt.figure(figsize=(10, 8))
-        # scatter = plt.scatter(umap_coords[:, 0], umap_coords[:, 1], c=leiden_labels, cmap='Spectral', s=50)
-        # plt.title(f"Kinematic Trajectory UMAP (Leiden Clusters: {num_clusters})")
-        # plt.colorbar(scatter, label="Dynamic Cluster (Leiden)")
-        # plt.xlabel("UMAP 1")
-        # plt.ylabel("UMAP 2")
-        # plt.grid(True, alpha=0.3)
+            # 2. 比較する手法の定義 (画像1〜3のクラスタ数に合わせてk=8としています)
+            methods = {
+                "leiden": lambda: analyzer.cluster_leiden(resolution=1.0),
+                "hdbscan": lambda: analyzer.cluster_hdbscan(min_cluster_size=5),
+                # "spectral": lambda: analyzer.cluster_spectral(n_clusters=8),
+                "kmeans": lambda: analyzer.cluster_kmeans(n_clusters=8)
+            }
+
+            clustering_results = dict()
+            # 3. 各手法の実行と結果画像の保存
+            for method_name, cluster_func in methods.items():
+                self.logger.info(f"Running {method_name} clustering...")
+                clustering_results[method_name] = cluster_func()
+                current_labels, current_n_clusters = clustering_results[method_name]
+
+                # 結果のプロット (キネマティックUMAPの出力) HDBSCANのノイズ(-1)を視覚的に分離（グレーで表示）
+                if method_name == "hdbscan":
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}.png", out_dir, separate_noise=True)
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay.png", out_dir, overlay_genes=True, separate_noise=True)
+                    self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{target_name}_{method_name}.png and {out_dir}/kinematic_umap_{target_name}_{method_name}_overlay.png")
+                else:
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}.png", out_dir)
+                    plot_umap(adata_train, umap_coords, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay.png", out_dir, overlay_genes=True)
+                    self.logger.info(f"UMAP plot saved to {out_dir}/kinematic_umap_{target_name}_{method_name}.png and {out_dir}/kinematic_umap_{target_name}_{method_name}_overlay.png")
 
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
@@ -349,7 +407,7 @@ class NeuralODEPipeline:
             for i in range(pred_x_samples.shape[0])
         ]
         for i in tqdm(
-            range(num_clusters), desc="Generating Cluster Summaries"
+            range(n_clusters), desc="Generating Cluster Summaries"
         ):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:

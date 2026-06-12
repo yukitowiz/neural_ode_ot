@@ -21,8 +21,9 @@ class GeneFilteringConfig:
 
 @dataclass
 class DataConfig:
-    gtex_all_h5ad: str = "./data/gtex.h5ad"
-    gtex_brain_h5ad: str = "./data/gtex_brain.h5ad"
+    data_root: str = "./data"
+    gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
+    gtex_brain_h5ad: str = f"{data_root}/gtex_brain.h5ad"
     are_all_data_used_for_train: bool = True
     test_age_min: float = 30.0
     test_age_max: float = 40.0
@@ -82,6 +83,7 @@ class NodeConfig:
     hill_k: float = 1.0
     prior_network_mask_path: str | None = None
     prior_penalty_weight: float = 0.1
+    inference_time_step: int=100
 
 
 @dataclass

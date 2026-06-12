@@ -61,6 +61,7 @@ networkx = ">=3.6.1,<4"
 gseapy = ">=1.2.1,<2"
 scvelo = ">=0.3.4,<0.4"
 cellxgene-census = ">=1.17.0,<2"
+hdbscan = { version = ">=0.8.44,<0.9", channel = "conda-forge" }
 
 [pypi-dependencies]
 elpigraph-python = "==0.3.4"

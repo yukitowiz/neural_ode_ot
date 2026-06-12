@@ -14,7 +14,7 @@ import cuml.manifold.umap as umap
 from .base import save_plot
 from target_gene_sets import genes_in_data
 
-def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, overlay_genes=False):
+def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, overlay_genes=False, separate_noise=False):
     marker_groups = genes_in_data(adata_train.var_names)
     marker_idx_list = [
         i for i, g in enumerate(adata_train.var_names)
@@ -22,7 +22,12 @@ def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, o
     ]
 
     fig, ax = plt.subplots(figsize=(10, 8))
-    sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="tab10", s=50, alpha=0.6)
+    if separate_noise:
+        noise_mask = (labels == -1)
+        ax.scatter(emb[noise_mask, 0], emb[noise_mask, 1], c='lightgray', s=20, label='Noise', alpha=0.3)
+        sc = ax.scatter(emb[~noise_mask, 0], emb[~noise_mask, 1], c=labels[~noise_mask], cmap="Spectral", s=50, alpha=0.6)
+    else:
+        sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="Spectral", s=50, alpha=0.6)
     if overlay_genes:
         for idx in marker_idx_list:
             g = adata_train.var_names[idx]
@@ -30,8 +35,8 @@ def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, o
                        edgecolors="black", linewidth=1.5, zorder=5)
             ax.annotate(
                 f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),
-                xytext=(5, 5), textcoords="offset points", fontsize=9, fontweight="bold",
-                bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5),
+                xytext=(5, 5), textcoords="offset points", fontsize=5, fontweight="normal",
+                bbox=dict(boxstyle="round,pad=0.1", facecolor="yellow", alpha=0.5),
             )
     ax.set_title(title, fontsize=12, fontweight="bold")
     ax.set_xlabel("UMAP 1")
@@ -118,7 +123,7 @@ def plot_selected_genes_lineplot(
     colors = plt.cm.tab20(np.linspace(0, 1, len(marker_indices)))
     timepoints = range(gene_norm.shape[1])
     for (idx, gene_name), color in zip(marker_indices, colors):
-        ax.plot(timepoints, gene_norm[idx, :], marker="o", label=gene_name,
+        ax.plot(timepoints, gene_norm[idx, :], marker="-", label=gene_name,
                 linewidth=2.5, markersize=7, color=color, alpha=0.8)
     ax.set_xlabel("Timepoint", fontsize=11)
     ax.set_ylabel("Expression (normalized)", fontsize=11)

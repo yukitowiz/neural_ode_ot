@@ -79,19 +79,19 @@ def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[
                 # Sort by importance if available
                 successors = sorted(successors, key=lambda x: G[n][x].get('importance', 0), reverse=True)[:20]
             sub_nodes.update(successors)
-        
+
         G_sub = G.subgraph(list(sub_nodes)).copy()
 
         plt.figure(figsize=(12, 12))
         pos = nx.spring_layout(G_sub, k=0.8, iterations=50, seed=0)
-        
+
         node_colors = ["red" if n in top_nodes else "skyblue" for n in G_sub.nodes()]
         node_sizes = [300 if n in top_nodes else 100 for n in G_sub.nodes()]
-        
+
         nx.draw_networkx_nodes(G_sub, pos, node_color=node_colors, node_size=node_sizes, alpha=0.8)
         nx.draw_networkx_edges(G_sub, pos, alpha=0.2, edge_color="gray", arrows=True)
         nx.draw_networkx_labels(G_sub, pos, font_size=5, font_family="sans-serif")
-        
+
         plt.title("Top Hub Subnetwork (GRN)")
         plt.axis('off')
         png_path = os.path.join(out_dir, "grn_top_hub_subnetwork.png")
@@ -125,13 +125,13 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
         term_sets = {}
         term_pvals = {}
         p_col = "Adjusted P-value" if "Adjusted P-value" in df.columns else "P-value"
-        
+
         for idx, row in df.iterrows():
             term = str(row.get('Term', row.get('term', idx)))
             # Shorten very long terms for the filtered version
             if is_filtered and len(term) > 50:
                 term = term[:47] + "..."
-            
+
             raw = row.get(genes_col)
             if isinstance(raw, str):
                 s = set([g.strip() for g in raw.split(',') if g.strip()])
@@ -168,25 +168,25 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
         try:
             plt.figure(figsize=(12, 12) if is_filtered else (16, 16))
             pos = nx.spring_layout(G, k=0.5 if is_filtered else 0.3, iterations=50 if is_filtered else 100, seed=42)
-            
+
             node_sizes = [G.nodes[n].get('size', 10) * (20 if is_filtered else 10) for n in G.nodes()]
             node_colors = [G.nodes[n].get('logp', 0) for n in G.nodes()]
-            
+
             edges = G.edges(data=True)
             weights = [d.get('weight', 0.1) * (3 if is_filtered else 5) for _, _, d in edges]
-            
-            nodes = nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors, 
+
+            nodes = nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors,
                                            cmap=plt.cm.YlOrRd if is_filtered else plt.cm.tab20, alpha=0.8)
             nx.draw_networkx_edges(G, pos, width=weights, alpha=0.3 if is_filtered else 0.6, edge_color="gray")
-            
-            labels = nx.draw_networkx_labels(G, pos, font_size=6 if is_filtered else 4, font_family="sans-serif")
-            
+
+            labels = nx.draw_networkx_labels(G, pos, font_size=16 if is_filtered else 12, font_family="sans-serif")
+
             if is_filtered:
                 plt.colorbar(nodes, label="-log10(Adjusted P-value)")
             plt.title(f'Enrichment Map {"(Top Terms)" if is_filtered else "(Full)"}')
             plt.axis('off')
             plt.tight_layout()
-            
+
             out_fname = fname.replace('.png', f'_{suffix}.png')
             png_path = os.path.join(out_dir, out_fname)
             plt.savefig(png_path, dpi=300, bbox_inches='tight')
@@ -196,7 +196,7 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
 
     # Plot Full
     _plot_map(enrich_res_df, "full", is_filtered=False)
-    
+
     # Plot Filtered
     df_filtered = enrich_res_df.copy()
     p_col = "Adjusted P-value" if "Adjusted P-value" in df_filtered.columns else "P-value"
