@@ -508,23 +508,23 @@ class NeuralODEPipeline:
                     enable_distance_matrix=False,
                     n_neighbors=self.cfg.clustering.umap_n_neighbors,
                     min_dist=self.cfg.clustering.umap_min_dist)
-
+                cluster_centers = np.array([
+                    np.mean(supervised_umap_embedding[cluster_labels_dyn == i], axis=0)
+                    for i in range(np.max(cluster_labels_dyn) + 1)
+                ])
                 if target_name == self.cfg.target_name and method_name == self.cfg.method_name:
                     n_clusters = current_n_clusters
                     cluster_labels_dyn = current_labels
                     plot_trajectory = target_trajectory
-                    cluster_centers = np.array([
-                        np.mean(supervised_umap_embedding[cluster_labels_dyn == i], axis=0)
-                        for i in range(np.max(cluster_labels_dyn) + 1)
-                    ])
+                    target_cluster_centers = cluster_centers
                     self.logger.info(f"Selected {n_clusters} UMAP labels generated for {target_name} with {method_name} clustering")
                     self.logger.info(f"cluster_labels_dyn = {cluster_labels_dyn}")
-                pickle.dump(n_clusters, open(f"{kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"n_clusters dumped to {kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl")
-                pickle.dump(cluster_labels_dyn, open(f"{kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"cluster_labels_dyn dumped to {kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl")
-                pickle.dump(plot_trajectory, open(f"{kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"plot_trajectory dumped to {kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(current_n_clusters, open(f"{kinematics_dir}/current_n_clusters_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"current_n_clusters dumped to {kinematics_dir}/current_n_clusters_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(current_labels, open(f"{kinematics_dir}/current_labels_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"current_labels dumped to {kinematics_dir}/current_labels_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(target_trajectory, open(f"{kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"target_trajectory dumped to {kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl")
                 pickle.dump(cluster_centers, open(f"{kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl", "wb"))
                 self.logger.info(f"cluster_centers dumped to {kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl")
 
@@ -551,7 +551,7 @@ class NeuralODEPipeline:
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
                 dists = np.linalg.norm(
-                    plot_trajectory[indices] - cluster_centers[i], axis=1
+                    plot_trajectory[indices] - target_cluster_centers[i], axis=1
                 )
                 top_indices = indices[np.argsort(dists)[:cfg.plots.top_n_markers]].tolist()
                 cluster_representative_genes[i] = top_indices
