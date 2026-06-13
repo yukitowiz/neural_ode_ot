@@ -26,18 +26,23 @@ def build_ot_trajectory_highres(
     """
     z_np = z.detach().cpu().numpy() if isinstance(z, torch.Tensor) else np.asarray(z)
     t_np = t.detach().cpu().numpy() if isinstance(t, torch.Tensor) else np.asarray(t).flatten()
-    
+
     # Temporal binning
     edges = np.histogram_bin_edges(t_np, bins=num_bins)
     age_bins = np.digitize(t_np, bins=edges)
     unique_bins = np.unique(age_bins)
-    
+    print(f"Edges: {edges}")
+    print(f"Age bins: {age_bins}")
+    print(f"Unique bins: {unique_bins}")
+
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
     t_binned = [t_np[age_bins == b].mean() for b in unique_bins if np.any(age_bins == b)]
-    
+    print(f"Z binned[0].shape: {z_binned[0].shape}")
+    print(f"T binned: {t_binned}")
+
     ot_trajs = [z_binned[0]]
     current = z_binned[0]
-    
+
     # Iterative OT mapping
     for i in range(len(z_binned) - 1):
         z1, z2 = current, z_binned[i + 1]
@@ -45,7 +50,7 @@ def build_ot_trajectory_highres(
         m = cdist(z1, z2, metric="sqeuclidean")
         if m.max() > 0:
             m = m / m.max()
-            
+
         # Select OT algorithm
         if unbalanced:
             try:
@@ -55,18 +60,18 @@ def build_ot_trajectory_highres(
                 p = ot.sinkhorn(a, b, m, sinkhorn_eps)
         else:
             p = ot.sinkhorn(a, b, m, sinkhorn_eps)
-            
+
         current = (p / (a[:, None] + 1e-10)) @ z2
         ot_trajs.append(current)
-        
+
     ot_np = np.asarray(ot_trajs, dtype=np.float32)
-    
+
     # Cell count normalization
     if normalize_cells:
         max_cells = 512
         if ot_np.shape[1] > max_cells:
             ot_np = ot_np[:, :max_cells, :]
-            
+
     # Smoothing
     if smooth and ot_np.shape[0] > 5:
         window_length = min(5, ot_np.shape[0] if ot_np.shape[0] % 2 == 1 else ot_np.shape[0] - 1)
@@ -74,5 +79,5 @@ def build_ot_trajectory_highres(
             for i in range(ot_np.shape[1]):
                 for j in range(ot_np.shape[2]):
                     ot_np[:, i, j] = savgol_filter(ot_np[:, i, j], window_length, 2)
-                    
+
     return torch.tensor(ot_np, dtype=torch.float32), torch.tensor(np.asarray(t_binned, dtype=np.float32))

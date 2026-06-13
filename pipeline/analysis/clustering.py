@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import numpy as np
 # import umap.umap_ as umap
 import cuml.manifold.umap as umap
@@ -14,7 +15,8 @@ from sklearn.cluster import KMeans, SpectralClustering
 from sklearn.neighbors import kneighbors_graph
 from scipy.spatial.distance import pdist, squareform
 from tqdm.auto import tqdm
-
+import matplotlib.pyplot as plt
+import seaborn as sns
 from pipeline.utils.constants import DEFAULT_UMAP_METRIC, DEFAULT_UMAP_MIN_DIST, DEFAULT_UMAP_N_NEIGHBORS
 
 
@@ -83,8 +85,8 @@ class KinematicTrajectoryAnalyzer:
     """
     def __init__(self, random_state=42):
         self.random_state = random_state
-        self.distance_matrix = None
-        self.umap_embedding = None
+        # self.distance_matrix = None
+        # self.umap_embedding = None
 
     def compute_wasserstein_distance_matrix(self, data_trajectories, reg=0.1, method='batched'):
         """
@@ -144,8 +146,8 @@ class KinematicTrajectoryAnalyzer:
         else:
             raise ValueError("method parameter must be either 'batched' or 'oneshot'")
 
-        self.distance_matrix = dist_matrix_t.cpu().numpy()
-        return self.distance_matrix
+        distance_matrix = dist_matrix_t.cpu().numpy()
+        return distance_matrix
 
     def compute_integrated_kinematic_distance_closed(self, pos_data, vel_data=None, acc_data=None, t_step=5000):
         n_samples, n_steps = pos_data.shape
@@ -194,8 +196,8 @@ class KinematicTrajectoryAnalyzer:
             dist_total += get_exact_wasserstein_1d(acc_data)
             num_features += 1
 
-        self.distance_matrix = dist_total / num_features
-        return self.distance_matrix
+        distance_matrix = dist_total / num_features
+        return distance_matrix
 
     def compute_integrated_kinematic_distance(self, pos_data, vel_data=None, acc_data=None, reg=0.1, method='batched', target_chunk_step=None):
         """
@@ -292,65 +294,125 @@ class KinematicTrajectoryAnalyzer:
             num_features += 1
 
         # 平均化して統合距離行列とする
-        self.distance_matrix = dist_total.cpu().numpy() / num_features
-        return self.distance_matrix
+        distance_matrix = dist_total.cpu().numpy() / num_features
+        return distance_matrix
 
-    def generate_umap_embedding(self, X, distance, n_neighbors=15, min_dist=0.1):
+    def generate_umap_embedding(self, X, y=None, distance_matrix=None, enable_distance_matrix=True, metric='l1', n_neighbors=15, min_dist=0.1):
         """事前計算された距離行列から cuML の UMAP 空間を構築する。"""
-        if self.distance_matrix is None:
-            raise ValueError("Distance matrix must be computed first.")
+        if enable_distance_matrix:
+            if distance_matrix is None:
+                raise ValueError("distance_matrix must be provided when enable_distance_matrix is True")
 
-        # N x N の距離行列から K近傍グラフを抽出
-        # sorted_indices = np.argsort(self.distance_matrix, axis=1)
-        # knn_indices = sorted_indices[:, 0:n_neighbors].astype(np.int64)
-        # knn_dists = np.take_along_axis(self.distance_matrix, knn_indices, axis=1).astype(np.float32)
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"Extracting KNN graph on {device} for 100x speedup...")
-        # CPUでのソートは極めて遅いため、GPU(PyTorch)の並列処理でKNNグラフ（インデックスと距離）を抽出する
-        dist_tensor = torch.tensor(self.distance_matrix, dtype=torch.float32, device=device)
-        knn_dists_t, knn_indices_t = torch.topk(dist_tensor, k=n_neighbors, dim=1, largest=False)
+            # N x N の距離行列から K近傍グラフを抽出
+            # sorted_indices = np.argsort(distance_matrix, axis=1)
+            # knn_indices = sorted_indices[:, 0:n_neighbors].astype(np.int64)
+            # knn_dists = np.take_along_axis(distance_matrix, knn_indices, axis=1).astype(np.float32)
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            print(f"Extracting KNN graph on {device} for 100x speedup...")
+            # CPUでのソートは極めて遅いため、GPU(PyTorch)の並列処理でKNNグラフ（インデックスと距離）を抽出する
+            dist_tensor = torch.tensor(distance_matrix, dtype=torch.float32, device=device)
+            knn_dists_t, knn_indices_t = torch.topk(dist_tensor, k=n_neighbors, dim=1, largest=False)
 
-        # UMAPのトポロジー前提（自分自身を含める：0番目が距離0）を完全に満たしたまま、cuML用に変換
-        knn_indices = knn_indices_t.cpu().numpy().astype(np.int64)
-        knn_dists = knn_dists_t.cpu().numpy().astype(np.float32)
+            # UMAPのトポロジー前提（自分自身を含める：0番目が距離0）を完全に満たしたまま、cuML用に変換
+            knn_indices = knn_indices_t.cpu().numpy().astype(np.int64)
+            knn_dists = knn_dists_t.cpu().numpy().astype(np.float32)
 
         # コンストラクタから precomputed_knn を削除
         reducer = umap.UMAP(
+            n_epochs=200,
             n_neighbors=n_neighbors,
             min_dist=min_dist,
-            metric=distance,
-            precomputed_knn=(knn_indices, knn_dists),
+            metric=metric,
+            precomputed_knn=(knn_indices, knn_dists) if distance_matrix is not None else None,
             init='spectral',
-            random_state=self.random_state
+            random_state=self.random_state,
+            verbose=True,
         )
-        print("Generating cuML UMAP embedding based on precomputed distances...")
+        print(f"Generating cuML UMAP embedding based on precomputed distances with {n_neighbors} neighbors, min_dist={min_dist}...")
 
         # cuMLの仕様上、実データ X を渡す必要がある
-        self.umap_embedding = reducer.fit_transform(X)
-        return self.umap_embedding
+        umap_embedding = reducer.fit_transform(
+            X,
+            y=y if y is not None else None
+        )
+        return umap_embedding
 
-    def cluster_hdbscan(self, min_cluster_size=5):
+    def plot_trajectory_heatmap(self, x_norm, labels, title, filename, output_dir, z_clip=2.0, cmap='viridis'):
+        """
+        時系列遺伝子軌跡のクラスタリング結果をヒートマップとして描画・保存する。
+
+        Args:
+            x_norm (np.ndarray): 標準化された時系列データ [n_genes, n_time_steps]
+            labels (np.ndarray): クラスタラベル [n_genes]
+            title (str): グラフのタイトル
+            filename (str): 保存するファイル名
+            output_dir (str): 保存先のディレクトリ
+            z_clip (float): カラーマップのクリッピング範囲（デフォルト: -2.0 ~ 2.0）
+            cmap (str): カラーマップ（デフォルト: 'viridis'）
+        """
+        # 1. ラベル順にソート（HDBSCANの -1 は先頭に来るため一番上に配置される）
+        sort_idx = np.argsort(labels)
+        x_sorted = x_norm[sort_idx]
+        labels_sorted = labels[sort_idx]
+
+        # 2. クラスタの境界インデックスを取得
+        boundaries = np.where(np.diff(labels_sorted) != 0)[0]
+
+        # 3. 描画設定
+        plt.figure(figsize=(10, 8))
+
+        # T(時間)軸の目盛りを10ステップ刻みにする設定
+        n_time_steps = x_norm.shape[1]
+        xticklabels = max(1, n_time_steps // 10)
+
+        ax = sns.heatmap(
+            x_sorted,
+            cmap=cmap,
+            vmin=-z_clip,
+            vmax=z_clip,
+            yticklabels=False,
+            xticklabels=xticklabels,
+            rasterized=True # 高速化と軽量化に必須
+        )
+
+        # 境界線を引く
+        for b in boundaries:
+            ax.axhline(b, color='white', lw=0.5)
+
+        plt.xlabel(f"Time Steps (0 -> {n_time_steps})", fontsize=12)
+        plt.ylabel(f"Genes (n={x_norm.shape[0]}, Sorted by Cluster)", fontsize=12)
+        plt.title(title, fontsize=14)
+
+        plt.tight_layout()
+
+        # 4. 保存
+        save_path = os.path.join(output_dir, filename)
+        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.close()
+
+    def cluster_hdbscan(self, distance_matrix, min_cluster_size=5):
         """HDBSCANを用いた非パラメトリックな自動クラスタリング"""
-        if self.distance_matrix is None:
-            raise ValueError("Distance matrix must be computed first.")
-
         print(f"HDBSCAN clustering with min_cluster_size={min_cluster_size}")
         clusterer = hdbscan.HDBSCAN(
             min_cluster_size=min_cluster_size,
             metric='precomputed'
         )
-        labels = clusterer.fit_predict(self.distance_matrix)
+        labels = clusterer.fit_predict(distance_matrix)
         n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
         print(f"HDBSCAN found {n_clusters} clusters.")
         return labels, n_clusters
 
-    def cluster_leiden(self, n_neighbors=15, resolution=1.0):
+    def cluster_leiden(self, distance_matrix=None, X=None, n_neighbors=15, resolution=1.0, metric='precomputed'):
         """グラフベース：クラスタ数自動決定、UMAP構造と一致"""
-        if self.distance_matrix is None:
-            raise ValueError("Distance matrix must be computed first.")
-
         print(f"Leiden clustering with n_neighbors={n_neighbors}, resolution={resolution}")
-        knn_graph = kneighbors_graph(self.distance_matrix, n_neighbors=n_neighbors, mode='distance', metric='precomputed', include_self=False)
+        if metric == 'precomputed' and distance_matrix is None:
+            raise ValueError("distance_matrix must be provided when metric is 'precomputed'")
+        knn_graph = kneighbors_graph(
+            distance_matrix if metric == 'precomputed' else X,
+            n_neighbors=n_neighbors,
+            mode='distance',
+            metric=metric,
+            include_self=False)
         weights = np.exp(-knn_graph.data / np.median(knn_graph.data))
         knn_graph.data = weights
         sources, targets = knn_graph.nonzero()
@@ -361,25 +423,25 @@ class KinematicTrajectoryAnalyzer:
         print(f"Leiden found {len(set(labels))} clusters.")
         return labels, len(set(labels))
 
-    def cluster_hdbscan(self, min_cluster_size=5):
+    def cluster_hdbscan(self, distance_matrix=None, X=None, min_cluster_size=5, metric='precomputed'):
         """密度ベース：クラスタ数自動決定、ノイズ分離"""
-        if self.distance_matrix is None:
-            raise ValueError("Distance matrix must be computed first.")
-
         print(f"HDBSCAN clustering with min_cluster_size={min_cluster_size}")
-        clusterer = hdbscan.HDBSCAN(min_cluster_size=min_cluster_size, metric='precomputed')
-        labels = clusterer.fit_predict(self.distance_matrix.astype(np.float64))
+        if metric == 'precomputed' and distance_matrix is None:
+            raise ValueError("distance_matrix must be provided when metric is 'precomputed'")
+
+        clusterer = hdbscan.HDBSCAN(min_cluster_size=min_cluster_size, metric=metric)
+        labels = clusterer.fit_predict(distance_matrix.astype(np.float64) if metric == 'precomputed' else X)
         n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
         print(f"HDBSCAN found {n_clusters} clusters.")
         return labels, n_clusters
 
-    def cluster_spectral(self, n_clusters=8):
+    def cluster_spectral(self, distance_matrix, n_clusters=8):
         """固有値・スペクトルベース：非線形構造に有効 (事前のk指定)"""
-        if self.distance_matrix is None:
+        if distance_matrix is None:
             raise ValueError("Distance matrix must be computed first.")
 
         print(f"Spectral clustering with n_clusters={n_clusters}")
-        affinity_matrix = np.exp(-self.distance_matrix / np.median(self.distance_matrix))
+        affinity_matrix = np.exp(-distance_matrix / np.median(distance_matrix))
         spectral = SpectralClustering(n_clusters=n_clusters, affinity='precomputed', random_state=self.random_state)
         labels = spectral.fit_predict(affinity_matrix)
         print(f"Spectral found {len(set(labels))} clusters.")
@@ -387,13 +449,13 @@ class KinematicTrajectoryAnalyzer:
 
     from sklearn.cluster import AgglomerativeClustering
 
-    def cluster_agglomerative(self, n_clusters=8):
+    def cluster_agglomerative(self, distance_matrix, n_clusters=8):
         """
         階層クラスタリング（Agglomerative Clustering）
         - metric='precomputed' を指定し、距離行列を直接入力する。
         - precomputedの場合、linkage='ward' は数学的に使用不可なため 'average' などを指定する。
         """
-        if self.distance_matrix is None:
+        if distance_matrix is None:
             raise ValueError("Distance matrix must be computed first.")
 
         agg_cluster = AgglomerativeClustering(
@@ -403,14 +465,14 @@ class KinematicTrajectoryAnalyzer:
         )
 
         # 事前計算された距離行列をフィットさせる
-        labels = agg_cluster.fit_predict(self.distance_matrix)
+        labels = agg_cluster.fit_predict(distance_matrix)
 
         return labels, n_clusters
 
-    def cluster_kmeans(self, n_clusters=8):
+    def cluster_kmeans(self, umap_embedding, n_clusters=8):
         """重心ベース：UMAP投影座標に対して実行するベースライン (事前のk指定)"""
         print(f"KMeans clustering with n_clusters={n_clusters}")
         kmeans = KMeans(n_clusters=n_clusters, random_state=self.random_state)
-        labels = kmeans.fit_predict(self.umap_embedding)
+        labels = kmeans.fit_predict(umap_embedding)
         print(f"KMeans found {len(set(labels))} clusters.")
         return labels, len(set(labels))

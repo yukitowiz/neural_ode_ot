@@ -112,7 +112,7 @@ class OTConfig:
     unbalanced: bool = False
     reg_m: float = 1.0
     normalize_cells: bool = True
-    smooth: bool = True
+    smooth: bool = False
 
 
 @dataclass
@@ -148,8 +148,8 @@ class GRNConfig:
 @dataclass
 class ClusteringConfig:
     n_clusters: int = 8
-    umap_n_neighbors: int = 100
-    umap_min_dist: float = 0.5
+    umap_n_neighbors: int = 15
+    umap_min_dist: float = 0.1
     umap_metric: str = "euclidean"
     random_state: int = 42
     ablation_min_clusters: int = 4
@@ -176,6 +176,8 @@ class PlotConfig:
     hierarchical_clustermap_time_ordered: bool = True
     hierarchical_clustermap_sindy_annotated: bool = True
     top_trajectories_unified: bool = True
+    top_n_markers: int = 10
+    top_n_heatmap: int = 100
     top5_markers: bool = True
     kinematic_umap: bool = True
     # Additional outputs
@@ -217,6 +219,8 @@ class Config:
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
     output_dir: str = "./results_merged"
+    method_name: str = "leiden"
+    target_name: str = "x_gene_features"
     device: str = "cpu"
     verbose: bool = True
     seed: int = 42

@@ -19,6 +19,7 @@ from .markers import (
     plot_marker_trajectory_comparison,
     plot_target_gene_rank_table,
     plot_similar_genes_correlation_heatmap,
+    plot_high_kinematic_score_genes,
 )
 from .ablation import plot_kinematic_ablation_umap, plot_selected_genes_lineplot, plot_umap
 from .clusters import (
