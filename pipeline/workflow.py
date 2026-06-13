@@ -512,12 +512,21 @@ class NeuralODEPipeline:
                 if target_name == self.cfg.target_name and method_name == self.cfg.method_name:
                     n_clusters = current_n_clusters
                     cluster_labels_dyn = current_labels
+                    plot_trajectory = target_trajectory
                     cluster_centers = np.array([
                         np.mean(supervised_umap_embedding[cluster_labels_dyn == i], axis=0)
                         for i in range(np.max(cluster_labels_dyn) + 1)
                     ])
                     self.logger.info(f"Selected {n_clusters} UMAP labels generated for {target_name} with {method_name} clustering")
                     self.logger.info(f"cluster_labels_dyn = {cluster_labels_dyn}")
+                pickle.dump(n_clusters, open(f"{kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"n_clusters dumped to {kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(cluster_labels_dyn, open(f"{kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"cluster_labels_dyn dumped to {kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(plot_trajectory, open(f"{kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"plot_trajectory dumped to {kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(cluster_centers, open(f"{kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl", "wb"))
+                self.logger.info(f"cluster_centers dumped to {kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl")
 
                 self.logger.info(f"UMAP embedding generated for {target_name}")
                 if "hdbscan" in method_name:
@@ -535,13 +544,14 @@ class NeuralODEPipeline:
             pred_x_samples[i].mean(dim=1).cpu().numpy()
             for i in range(pred_x_samples.shape[0])
         ]
+
         for i in tqdm(
             range(n_clusters), desc="Generating Cluster Summaries"
         ):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
                 dists = np.linalg.norm(
-                    dynamic_features[indices] - cluster_centers[i], axis=1
+                    plot_trajectory[indices] - cluster_centers[i], axis=1
                 )
                 top_indices = indices[np.argsort(dists)[:cfg.plots.top_n_markers]].tolist()
                 cluster_representative_genes[i] = top_indices
