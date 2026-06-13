@@ -20,13 +20,18 @@ def plot_cluster_summary_panel(
 ) -> None:
     """Detailed analysis panel for a single gene cluster."""
     gene_names = [adata_train.var_names[i] for i in top_indices]
-    ref_genes = [k for k, v in cluster_to_target.items() if v == c_label]
+    ref_genes_formatted = [
+        f"{gene} ({cat})"
+        for gene, (cluster_id, cat) in cluster_to_target.items()
+        if cluster_id == c_label
+    ]
+
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     axes = axes.ravel()
 
-    # 1. Table
+    # --- 1. Table ---
     axes[0].axis("off")
-    axes[0].set_title(f"Cluster {c_label} Top Genes", pad=12, fontweight="bold")
+    # axes[0].set_title(f"Cluster {c_label} Top Genes", pad=12, fontweight="bold")
     cell_text = [
         [f"{r + 1}", gene_names[r], f"{distances[r]:.4f}"]
         for r in range(len(gene_names))
@@ -37,40 +42,50 @@ def plot_cluster_summary_panel(
     table.auto_set_font_size(False)
     table.set_fontsize(9)
 
-    # 2. Trajectories
+    # --- 2. Trajectories ---
     for idx in top_indices:
         axes[1].plot(pred_x_mean[:, idx], linewidth=2, label=adata_train.var_names[idx])
+
+    # タイトル部分にフォーマット済みのマーカーリストを表示
     axes[1].set_title(
-        f"Representative Trajectories (Ref: {', '.join(ref_genes) if ref_genes else '-'})"
+        f"Representative Trajectories\n(Ref: {', '.join(ref_genes_formatted) if ref_genes_formatted else '-'})",
+        fontsize=10
     )
     axes[1].set_xlabel("Time Step")
     axes[1].set_ylabel("Scaled Expression")
     axes[1].legend(fontsize=7, bbox_to_anchor=(1.05, 1))
     axes[1].grid(True, alpha=0.3)
-
     # 3. Uncertainty
     if pred_x_samples is not None and len(pred_x_samples) > 0:
         stack = np.stack(pred_x_samples)
         m, s = stack.mean(axis=0), stack.std(axis=0)
-        t_idx = top_indices[0]
-        axes[2].plot(m[:, t_idx], color="black", linewidth=2)
-        axes[2].fill_between(
-            range(len(m)),
-            m[:, t_idx] - s[:, t_idx],
-            m[:, t_idx] + s[:, t_idx],
-            alpha=0.2,
-        )
-        axes[2].set_title(f"Uncertainty Band: {adata_train.var_names[t_idx]}")
-        axes[2].set_xlabel("Time Step")
-        axes[2].set_ylabel("Expression Level")
+        for t_idx in top_indices:
+            axes[2].plot(m[:, t_idx], color="black", linewidth=2, label=adata_train.var_names[t_idx])
+            axes[2].fill_between(
+                range(len(m)),
+                m[:, t_idx] - s[:, t_idx],
+                m[:, t_idx] + s[:, t_idx],
+                alpha=0.2,
+            )
+            axes[2].set_title(f"Uncertainty Band: {adata_train.var_names[t_idx]}")
+            axes[2].set_xlabel("Time Step")
+            axes[2].set_ylabel("Scaled Expression")
+            axes[2].legend(fontsize=7, bbox_to_anchor=(1.05, 1))
+            axes[2].grid(True, alpha=0.3)
     else:
         axes[2].axis("off")
 
     # 4. Marker summary
     axes[3].axis("off")
-    txt = f"Cluster {c_label}\n\nKnown Markers:\n{', '.join(ref_genes) if ref_genes else 'None'}\n\n"
+    txt = f"Cluster {c_label}\n\nKnown Markers:\n"
+    if ref_genes_formatted:
+        # 見やすいように改行で結合
+        txt += "\n".join([f"- {g}" for g in ref_genes_formatted]) + "\n\n"
+    else:
+        txt += "None\n\n"
+
     txt += "Top Representative:\n" + "\n".join([f"- {g}" for g in gene_names[:3]])
-    axes[3].text(0.1, 0.5, txt, fontsize=12, va="center", family="monospace")
+    axes[3].text(0.1, 0.5, txt, fontsize=11, va="center", family="monospace")
 
     fig.suptitle(f"Cluster {c_label} Analysis Summary", fontsize=16, fontweight="bold")
     save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_summary_panel.png"))
@@ -96,15 +111,15 @@ def plot_cluster_ranked_genes_table(
         loc="center",
         cellLoc="center",
     )
-    table.auto_set_font_size(False)
-    table.set_fontsize(10)
+    table.auto_set_font_size(True)
+    # table.set_fontsize(10)
     table.scale(1, 2)
-    ax.set_title(
-        f"Cluster {c_label}: Ranked Representative Genes",
-        pad=20,
-        fontweight="bold",
-        fontsize=14,
-    )
+    # ax.set_title(
+    #     f"Cluster {c_label}: Ranked Representative Genes",
+    #     pad=20,
+    #     fontweight="bold",
+    #     fontsize=12,
+    # )
     save_plot(fig, os.path.join(out_dir, f"cluster_{c_label}_ranked_genes_table.png"))
 
 
@@ -122,8 +137,6 @@ def plot_cluster_representative_trajectories(
             pred_x_mean[:, idx],
             linewidth=2.5,
             label=gene_name,
-            marker="-",
-            markersize=4,
         )
     ax.set_title(
         f"Cluster {c_label}: Representative Gene Trajectories",
@@ -172,8 +185,6 @@ def plot_cluster_top_trajectories(
                 linewidth=3,
                 label=f"{gene_name} (Top {idx + 1})",
                 color=color,
-                marker="-",
-                markersize=6,
                 alpha=0.9,
                 zorder=10 - idx,
             )
@@ -344,8 +355,6 @@ def plot_cluster_top_trajectories_with_boxplot(
             linewidth=3,
             label="Predicted",
             zorder=10,
-            marker="-",
-            markersize=5,
         )
 
         ax.set_title(
@@ -410,8 +419,6 @@ def plot_cluster_top_trajectories_scatter_overlay(
             linewidth=3,
             label="Predicted mean",
             zorder=10,
-            marker="-",
-            markersize=5,
         )
 
         ax.set_title(
@@ -600,8 +607,6 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
             linewidth=3,
             label="Predicted",
             zorder=10,
-            marker="-",
-            markersize=5,
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=12)
@@ -674,8 +679,6 @@ def plot_cluster_top_trajectories_scatter_unified_yaxis(
             linewidth=3,
             label="Predicted",
             zorder=10,
-            marker="-",
-            markersize=5,
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=12)
@@ -874,8 +877,6 @@ def plot_cluster_markers_multi_gene_boxplot(
             linewidth=2.5,
             label="Predicted",
             zorder=10,
-            marker="-",
-            markersize=4,
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=11)
@@ -953,8 +954,6 @@ def plot_cluster_markers_multi_gene_scatter(
             linewidth=2.5,
             label="Predicted",
             zorder=10,
-            marker="-",
-            markersize=4,
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=11)

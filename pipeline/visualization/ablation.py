@@ -31,7 +31,7 @@ def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, o
     if overlay_genes:
         for idx in marker_idx_list:
             g = adata_train.var_names[idx]
-            ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=120,
+            ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=40,
                        edgecolors="black", linewidth=1.5, zorder=5)
             ax.annotate(
                 f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),

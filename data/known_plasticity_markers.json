@@ -1,0 +1,41 @@
+{
+    "markers": [
+        "BDNF",
+        "NTRK2",
+        "ARC",
+        "EGR1",
+        "FOS",
+        "JUN",
+        "NPAS4",
+        "CAMK2A",
+        "CAMK2B",
+        "SYN1",
+        "SYN2",
+        "SYP",
+        "DLG4",
+        "HOMER1",
+        "SHANK3",
+        "GRIN1",
+        "GRIA1",
+        "GRIA2",
+        "GRIA3",
+        "CREB1",
+        "ATF3",
+        "GAP43",
+        "NEUROCAN",
+        "NEUROPEPTIDE_Y",
+        "VGF",
+        "PSD95",
+        "SYNAPTOBREVIN",
+        "IQSEC2",
+        "KALRN",
+        "DLGAP1"
+    ],
+    "categories": {
+        "plasticity": ["BDNF", "NTRK2", "ARC", "EGR1", "FOS", "JUN"],
+        "synapse": ["SYN1", "SYN2", "SYP", "DLG4"],
+        "development": ["GAP43", "NEUROCAN"],
+        "aging_stress": ["ATF3", "VGF"],
+        "glia_inflammation": ["IL6", "TNF"]
+    }
+}

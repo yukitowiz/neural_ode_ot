@@ -12,7 +12,7 @@ import random
 import subprocess
 import traceback
 from pathlib import Path
-
+from scipy.spatial.distance import cdist
 import cuml.accel
 import einops
 
@@ -69,7 +69,7 @@ from pipeline.visualization import (
     plot_cluster_top_trajectories_with_violin,
     plot_cluster_top_trajectories_with_violin_unified_yaxis,
     plot_expression_heatmap,
-    plot_gene_rank_top20_barchart,
+    plot_gene_rank_top_barchart,
     plot_global_ranked_genes_by_variance,
     plot_hierarchical_clustermap,
     plot_hierarchical_clustermap_sindy_annotated,
@@ -113,6 +113,52 @@ def fix_seeds(seed=42):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
+    # クラスタごとに代表遺伝子を格納する辞書
+    cluster_representative_genes = {}
+
+    # ノイズ(-1)を除外してループを回す
+    unique_labels = set(cluster_labels_dyn)
+    if -1 in unique_labels:
+        unique_labels.remove(-1)
+
+    for i in tqdm(unique_labels, desc="Generating Cluster Summaries"):
+        # 1. このクラスタに属する遺伝子のインデックスを取得
+        indices = np.where(cluster_labels_dyn == i)[0]
+
+        if len(indices) > 0:
+            # 2. 高次元の軌跡データを取得
+            cluster_data = plot_trajectory[indices]
+
+            # 3. クラスタ内のすべての点同士の距離行列を計算（高次元で計算！）
+            # dist_matrix は [N, N] の形状 (Nはクラスタ内の遺伝子数)
+            dist_matrix = cdist(cluster_data, cluster_data, metric='euclidean')
+
+            # 4. 各点について、「他のすべての点までの距離の合計」を計算
+            sum_dists = dist_matrix.sum(axis=1)
+
+            # 5. 距離の合計が「最小」となる点のローカルインデックスを取得（これがメドイド）
+            sorted_local_indices = np.argsort(sum_dists)
+            medoid_local_index = sorted_local_indices[0]
+
+            # 6. メドイドからクラスタ内の各点への距離を取得
+            # dist_matrix の「メドイド行」が、メドイドから各点への距離になります
+            dists = dist_matrix[medoid_local_index]
+
+            # 7. 距離が近い順（メドイド自身が一番近いので0になる）に並び替えたインデックス (距離順とは限らない)
+            # top_local_indices = sorted_local_indices[:top_n_markers]
+
+            # 7. [代案] ★ここで、「メドイドからの距離（dists）」が小さい順にソートし直す
+            sorted_by_medoid_dist = np.argsort(dists)
+            # 8. 上位 N 個のインデックスと距離を取得
+            top_local_indices = sorted_by_medoid_dist[:top_n_markers]
+            # 8. 上位 N 個の「元の全体のインデックス」と「その距離」を取得
+            top_indices = indices[top_local_indices].tolist()
+            top_dists = dists[top_local_indices]
+
+            cluster_representative_genes[i] = top_indices
+
+    return cluster_representative_genes, top_dists
 
 def _sample_node_predictions(
     node_vf,
@@ -328,8 +374,8 @@ class NeuralODEPipeline:
         gene_rank_order = np.argsort(gene_rank_scores)[::-1]
         gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
 
-        ranking_lines = ["Top 20 genes by trajectory variance:"]
-        for i, gene in enumerate(gene_ranked_names[:20], start=1):
+        ranking_lines = [f"Top {self.cfg.plots.top_n_markers} genes by trajectory variance:"]
+        for i, gene in enumerate(gene_ranked_names[:self.cfg.plots.top_n_markers], start=1):
             ranking_lines.append(
                 f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i - 1]]:.6f}"
             )
@@ -348,8 +394,8 @@ class NeuralODEPipeline:
         )
         novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
         novel_markers = [
-            adata_train.var_names[i] for i in novel_marker_indices[:20]
-        ]  # Top 20
+            adata_train.var_names[i] for i in novel_marker_indices[:self.cfg.plots.top_n_markers]
+        ]  # Top N
         if novel_markers:
             self.logger.info(f"Identified {len(novel_markers)} novel markers (|Z|>3)")
 
@@ -402,12 +448,12 @@ class NeuralODEPipeline:
         # 距離行列の計算 (Wasserstein距離)
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
         target_trajectories = {
-            "x_gene_features": x_gene_features,  # [genes, T * cells]
-            "NODE_trajectory": x_traj,  # [genes, T]
+            # "x_gene_features": x_gene_features,  # [genes, T * cells]
+            # "NODE_trajectory": x_traj,  # [genes, T]
             "position": x_norm,  # [genes, T]
-            "velocity": v_traj,
-            "acceleration": a_traj,
-            "integrated": (x_traj, v_traj, a_traj),
+            # "velocity": v_traj,
+            # "acceleration": a_traj,
+            # "integrated": (x_traj, v_traj, a_traj),
             # "dynamic_features": dynamic_features,
         }
         # distances = ("l1", "cosine")
@@ -565,12 +611,12 @@ class NeuralODEPipeline:
             base_umap_embedding = umap_embedding.copy()
             # 2. 比較する手法の定義 (画像1〜3のクラスタ数に合わせてk=8としています)
             methods = {
-                "leiden_precomputed": lambda: analyzer.cluster_leiden(
-                    distance_matrix=distance_matrix,
-                    resolution=1.0,
-                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                    metric="precomputed",
-                ),
+                # "leiden_precomputed": lambda: analyzer.cluster_leiden(
+                #     distance_matrix=distance_matrix,
+                #     resolution=1.0,
+                #     n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                #     metric="precomputed",
+                # ),
                 "leiden": lambda: analyzer.cluster_leiden(
                     distance_matrix=distance_matrix,
                     X=target_trajectory
@@ -580,11 +626,11 @@ class NeuralODEPipeline:
                     n_neighbors=self.cfg.clustering.umap_n_neighbors,
                     metric=distance,
                 ),
-                "hdbscan_precomputed": lambda: analyzer.cluster_hdbscan(
-                    distance_matrix=distance_matrix,
-                    min_cluster_size=5,
-                    metric="precomputed",
-                ),
+                # "hdbscan_precomputed": lambda: analyzer.cluster_hdbscan(
+                #     distance_matrix=distance_matrix,
+                #     min_cluster_size=5,
+                #     metric="precomputed",
+                # ),
                 # "hdbscan": lambda: analyzer.cluster_hdbscan(
                 #     distance_matrix=distance_matrix,
                 #     X=target_trajectory if target_name != "integrated" else target_trajectory[0],
@@ -686,15 +732,6 @@ class NeuralODEPipeline:
                     n_clusters = current_n_clusters
                     cluster_labels_dyn = current_labels
                     plot_trajectory = target_trajectory
-                    cluster_centers = np.array(
-                        [
-                            np.mean(
-                                supervised_umap_embedding[cluster_labels_dyn == i],
-                                axis=0,
-                            )
-                            for i in range(np.max(cluster_labels_dyn) + 1)
-                        ]
-                    )
                     self.logger.info(
                         f"Selected {n_clusters} UMAP labels generated for {target_name} with {method_name} clustering"
                     )
@@ -720,24 +757,14 @@ class NeuralODEPipeline:
                     f"cluster_labels_dyn dumped to {kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl"
                 )
                 pickle.dump(
-                    plot_trajectory,
+                    target_trajectory,
                     open(
-                        f"{kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl",
+                        f"{kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl",
                         "wb",
                     ),
                 )
                 self.logger.info(
-                    f"plot_trajectory dumped to {kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl"
-                )
-                pickle.dump(
-                    cluster_centers,
-                    open(
-                        f"{kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl",
-                        "wb",
-                    ),
-                )
-                self.logger.info(
-                    f"cluster_centers dumped to {kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl"
+                    f"target_trajectory dumped to {kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl"
                 )
 
                 self.logger.info(f"UMAP embedding generated for {target_name}")
@@ -786,195 +813,204 @@ class NeuralODEPipeline:
                         f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
                     )
 
-        cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
         pred_x_samples_viz = [
             pred_x_samples[i].mean(dim=1).cpu().numpy()
             for i in range(pred_x_samples.shape[0])
         ]
+        cluster_representative_genes, top_dists = compute_medoid(cluster_labels_dyn, plot_trajectory, self.cfg.plots.top_n_markers)
+        self.logger.info(f"Cluster representative genes: {cluster_representative_genes}")
+        for i, top_indices in tqdm(cluster_representative_genes.items(), desc="Generating Cluster Summaries"):
+            marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
+            gene_to_category = {}
+            for category, genes in marker_data["categories"].items():
+                for gene in genes:
+                    gene_to_category[gene] = category
 
-        for i in tqdm(range(n_clusters), desc="Generating Cluster Summaries"):
-            indices = np.where(cluster_labels_dyn == i)[0]
-            if len(indices) > 0:
-                dists = np.linalg.norm(
-                    plot_trajectory[indices] - cluster_centers[i], axis=1
+            known_markers = marker_data["markers"]
+            cluster_to_target_with_category = {}
+            gene_names_list = list(adata_train.var_names)
+
+            # 2. cluster_to_target 辞書の作成
+            for marker in known_markers:
+                if marker in gene_names_list:
+                    gene_idx = gene_names_list.index(marker)
+                    assigned_cluster = cluster_labels_dyn[gene_idx]
+                    category = gene_to_category.get(marker, "unknown")
+
+                    # 値として、タプル (クラスタID, カテゴリ名) を保存する
+                    cluster_to_target_with_category[marker] = (assigned_cluster, category)
+            try:
+                plot_cluster_summary_panel(
+                    i,
+                    top_indices,
+                    top_dists,
+                    adata_train,
+                    mean_pred_x,
+                    pred_x_samples_viz,
+                    cluster_to_target_with_category,
+                    clusters_dir,
                 )
-                top_indices = indices[
-                    np.argsort(dists)[: cfg.plots.top_n_markers]
-                ].tolist()
-                cluster_representative_genes[i] = top_indices
-
+                plot_cluster_ranked_genes_table(
+                    i,
+                    top_indices,
+                    top_dists,
+                    adata_train,
+                    clusters_dir,
+                )
+                plot_cluster_representative_trajectories(
+                    i, top_indices, adata_train, mean_pred_x, clusters_dir
+                )
+                plot_cluster_top_trajectories(
+                    i,
+                    top_indices,
+                    adata_train,
+                    mean_pred_x,
+                    clusters_dir,
+                    n_top=self.cfg.plots.top_n_markers,
+                )
+                # New: trajectories with data distribution overlays
                 try:
-                    plot_cluster_summary_panel(
-                        i,
-                        top_indices,
-                        dists[np.argsort(dists)[: cfg.plots.top_n_markers]],
-                        adata_train,
-                        mean_pred_x,
-                        pred_x_samples_viz,
-                        {},
-                        clusters_dir,
-                    )
-                    plot_cluster_ranked_genes_table(
-                        i,
-                        top_indices,
-                        dists[np.argsort(dists)[: cfg.plots.top_n_markers]],
-                        adata_train,
-                        clusters_dir,
-                    )
-                    plot_cluster_representative_trajectories(
-                        i, top_indices, adata_train, mean_pred_x, clusters_dir
-                    )
-                    plot_cluster_top_trajectories(
+                    plot_cluster_top_trajectories_with_violin(
                         i,
                         top_indices,
                         adata_train,
                         mean_pred_x,
+                        x_train,
+                        t_train,
                         clusters_dir,
-                        n_top=cfg.plots.top_n_markers,
+                        n_top=self.cfg.plots.top_n_markers,
                     )
-                    # New: trajectories with data distribution overlays
-                    try:
-                        plot_cluster_top_trajectories_with_violin(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_top_trajectories_with_boxplot(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_top_trajectories_scatter_overlay(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}"
-                        )
-
-                    # Unified y-axis versions (for comparison)
-                    try:
-                        plot_cluster_top_trajectories_with_violin_unified_yaxis(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_top_trajectories_scatter_unified_yaxis(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_top=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}"
-                        )
-
-                    # Multi-gene single image versions (top 5 genes per image)
-                    try:
-                        plot_cluster_markers_multi_gene_violin(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_genes_per_image=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_markers_multi_gene_boxplot(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_genes_per_image=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}"
-                        )
-                    try:
-                        plot_cluster_markers_multi_gene_scatter(
-                            i,
-                            top_indices,
-                            adata_train,
-                            mean_pred_x,
-                            x_train,
-                            t_train,
-                            clusters_dir,
-                            n_genes_per_image=cfg.plots.top_n_markers,
-                        )
-                    except Exception as e:
-                        self.logger.debug(
-                            f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}"
-                        )
                 except Exception as e:
-                    self.logger.warning(f"Cluster {i} visualization failed: {e}")
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_top_trajectories_with_boxplot(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_top=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_top_trajectories_scatter_overlay(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_top=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}"
+                    )
+
+                # Unified y-axis versions (for comparison)
+                try:
+                    plot_cluster_top_trajectories_with_violin_unified_yaxis(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_top=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_top=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_top_trajectories_scatter_unified_yaxis(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_top=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}"
+                    )
+
+                # Multi-gene single image versions (top 5 genes per image)
+                try:
+                    plot_cluster_markers_multi_gene_violin(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_genes_per_image=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_markers_multi_gene_boxplot(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_genes_per_image=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}"
+                    )
+                try:
+                    plot_cluster_markers_multi_gene_scatter(
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        x_train,
+                        t_train,
+                        clusters_dir,
+                        n_genes_per_image=self.cfg.plots.top_n_markers,
+                    )
+                except Exception as e:
+                    self.logger.debug(
+                        f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}"
+                    )
+            except Exception as e:
+                self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
         # ------------------------------------------------------------------
         # 9. SINDy Cluster Analysis
@@ -1097,7 +1133,7 @@ class NeuralODEPipeline:
                         pred_x_node,
                         adata_train,
                         kinematics_dir,
-                        n_genes_show=cfg.plots.top_n_heatmap,
+                        n_genes_show=self.cfg.plots.top_n_heatmap,
                     )
                     self.logger.info("Saved expression_heatmap.png")
                 except Exception as e:
@@ -1106,17 +1142,17 @@ class NeuralODEPipeline:
             # Global gene analysis plots (Always run if save_plots is True)
             try:
                 plot_global_ranked_genes_by_variance(
-                    adata_train, mean_pred_x, kinematics_dir
+                    adata_train, mean_pred_x, kinematics_dir, top_n=self.cfg.plots.top_n_markers
                 )
                 self.logger.info("Saved global_ranked_genes_by_variance.png")
             except Exception as e:
                 self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
 
         try:
-            plot_gene_rank_top20_barchart(adata_train, mean_pred_x, kinematics_dir)
-            self.logger.info("Saved gene_rank_top20.png")
+            plot_gene_rank_top_barchart(adata_train, mean_pred_x, kinematics_dir, top_n=self.cfg.plots.top_n_markers)
+            self.logger.info(f"Saved gene_rank_top{self.cfg.plots.top_n_markers}.png")
         except Exception as e:
-            self.logger.warning(f"plot_gene_rank_top20_barchart failed: {e}")
+            self.logger.warning(f"plot_gene_rank_top_barchart failed: {e}")
 
         try:
             plot_uncertainty_bands_top_genes(
@@ -1125,7 +1161,7 @@ class NeuralODEPipeline:
                 std_pred_x,
                 t_continuous.numpy(),
                 kinematics_dir,
-                top_n=cfg.plots.top_n_markers,
+                top_n=self.cfg.plots.top_n_markers,
             )
             self.logger.info("Saved uncertainty_bands_top_genes.png")
         except Exception as e:
@@ -1136,7 +1172,7 @@ class NeuralODEPipeline:
                 adata_train,
                 mean_pred_x,
                 kinematics_dir,
-                top_n_genes=cfg.plots.top_n_heatmap,
+                top_n_genes=self.cfg.plots.top_n_heatmap,
             )
             self.logger.info("Saved similar_genes_correlation_heatmap.png")
         except Exception as e:
@@ -1148,7 +1184,7 @@ class NeuralODEPipeline:
                 pred_x_node,
                 adata_train,
                 kinematics_dir,
-                n_genes_show=cfg.plots.top_n_heatmap,
+                n_genes_show=self.cfg.plots.top_n_heatmap,
             )
             self.logger.info("Saved expression_heatmap.png")
         except Exception as e:
@@ -1161,7 +1197,7 @@ class NeuralODEPipeline:
                     pred_x_node,
                     adata_train,
                     kinematics_dir,
-                    n_genes_show=cfg.plots.top_n_heatmap,
+                    n_genes_show=self.cfg.plots.top_n_heatmap,
                     novel_markers=novel_markers
                     if "novel_markers" in locals()
                     else None,
@@ -1183,7 +1219,7 @@ class NeuralODEPipeline:
                     pred_x_node,
                     adata_train,
                     kinematics_dir,
-                    n_genes_show=cfg.plots.top_n_heatmap,
+                    n_genes_show=self.cfg.plots.top_n_heatmap,
                 )
                 self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
             else:
@@ -1203,7 +1239,7 @@ class NeuralODEPipeline:
                     kinematics_dir,
                     cluster_labels=cluster_labels_dyn,
                     sindy_cluster_results=sindy_cluster_results,
-                    n_genes_show=cfg.plots.top_n_heatmap,
+                    n_genes_show=self.cfg.plots.top_n_heatmap,
                 )
                 self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
             else:
@@ -1363,7 +1399,8 @@ class NeuralODEPipeline:
                             genes_for_enrich = novel_markers
                         else:
                             # Fallback: top 200 by variance
-                            genes_for_enrich = gene_ranked_names[:200]
+                            self.logger.info(f"Falling back to top {self.cfg.grn.gsea_top_n} genes by variance")
+                            genes_for_enrich = gene_ranked_names[:self.cfg.grn.gsea_top_n]
                     except Exception:
                         genes_for_enrich = None
 
@@ -1422,7 +1459,7 @@ class NeuralODEPipeline:
                                 None,
                                 network_df,
                                 grn_out_dir,
-                                top_n=cfg.grn.top_hubs_n,
+                                top_n=self.cfg.grn.top_hubs_n,
                             )
                             self.logger.info("Saved GRN subnetwork visualization")
 

@@ -24,6 +24,7 @@ class DataConfig:
     data_root: str = "./data"
     gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
     gtex_brain_h5ad: str = f"{data_root}/gtex_brain.h5ad"
+    known_plasticity_markers: str = f"{data_root}/known_plasticity_markers.json"
     are_all_data_used_for_train: bool = True
     test_age_min: float = 30.0
     test_age_max: float = 40.0
@@ -143,6 +144,7 @@ class GRNConfig:
     top_hubs_n: int = 20
     run_decoupler: bool = True
     run_gsea: bool = True
+    gsea_top_n: int = 200
 
 
 @dataclass
@@ -176,10 +178,10 @@ class PlotConfig:
     hierarchical_clustermap_time_ordered: bool = True
     hierarchical_clustermap_sindy_annotated: bool = True
     top_trajectories_unified: bool = True
-    top_n_markers: int = 10
+    top_n_markers: int = 30
     top_n_heatmap: int = 100
     top5_markers: bool = True
-    kinematic_umap: bool = True
+    kinematic_umap: bool = False
     # Additional outputs
     save_metrics_json: bool = True
     save_git_info_json: bool = True
@@ -220,7 +222,7 @@ class Config:
     causal: CausalConfig = field(default_factory=CausalConfig)
     output_dir: str = "./results_merged"
     method_name: str = "leiden"
-    target_name: str = "x_gene_features"
+    target_name: str = "position"
     device: str = "cpu"
     verbose: bool = True
     seed: int = 42

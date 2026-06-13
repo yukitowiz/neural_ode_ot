@@ -40,7 +40,7 @@ from .clusters import (
 from .networks import plot_causal_network
 from .gene_analysis import (
     plot_global_ranked_genes_by_variance,
-    plot_gene_rank_top20_barchart,
+    plot_gene_rank_top_barchart,
     plot_uncertainty_bands_top_genes,
 )
 from .grn_viz import (
@@ -83,7 +83,7 @@ __all__ = [
     "plot_cluster_markers_multi_gene_scatter",
     "plot_causal_network",
     "plot_global_ranked_genes_by_variance",
-    "plot_gene_rank_top20_barchart",
+    "plot_gene_rank_top_barchart",
     "plot_uncertainty_bands_top_genes",
     "plot_grn_top_hubs_table",
     "plot_grn_top_hub_subnetwork",
