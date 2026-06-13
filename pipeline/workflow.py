@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import threading
+
 save_lock = threading.Lock()
 
-import einops
 import itertools
 import json
 import os
 import pickle
+import random
 import subprocess
 import traceback
-import random
 from pathlib import Path
 
 import cuml.accel
+import einops
+
 cuml.accel.install()
 
 import anndata as ad
@@ -27,11 +29,11 @@ from torchdiffeq import odeint
 from tqdm.auto import tqdm
 
 from pipeline.analysis import (
+    KinematicTrajectoryAnalyzer,
     compute_all_metrics,
     compute_dynamic_features,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
-    KinematicTrajectoryAnalyzer,
 )
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
@@ -53,7 +55,6 @@ from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
 from pipeline.utils import Logger
 from pipeline.visualization import (
-    plot_high_kinematic_score_genes,
     plot_cluster_markers_multi_gene_boxplot,
     plot_cluster_markers_multi_gene_scatter,
     plot_cluster_markers_multi_gene_violin,
@@ -73,7 +74,7 @@ from pipeline.visualization import (
     plot_hierarchical_clustermap,
     plot_hierarchical_clustermap_sindy_annotated,
     plot_hierarchical_clustermap_time_ordered,
-    plot_umap,
+    plot_high_kinematic_score_genes,
     plot_kinematic_ablation_umap,
     plot_marker_cluster_summary,
     plot_marker_trajectory_comparison,
@@ -82,6 +83,7 @@ from pipeline.visualization import (
     plot_selected_genes_lineplot,
     plot_similar_genes_correlation_heatmap,
     plot_target_gene_rank_table,
+    plot_umap,
     plot_umap_gene_trajectories,
     plot_umap_gene_trajectories_tier3_stratified,
     plot_umap_trajectory_with_arrows,
@@ -100,6 +102,7 @@ from target_gene_sets import (
     summary_header_lines,
 )
 
+
 def fix_seeds(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -109,6 +112,7 @@ def fix_seeds(seed=42):
         torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
+
 
 def _sample_node_predictions(
     node_vf,
@@ -128,6 +132,7 @@ def _sample_node_predictions(
             )
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
+
 
 class NeuralODEPipeline:
     def __init__(self, cfg: Config):
@@ -161,7 +166,9 @@ class NeuralODEPipeline:
         adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
             self.cfg.data
         )
-        self.logger.info(f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}")
+        self.logger.info(
+            f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
+        )
 
         # ------------------------------------------------------------------
         # 1.5 TCA Integration (Optional Phase 1)
@@ -169,17 +176,25 @@ class NeuralODEPipeline:
         if self.cfg.tca.enabled:
             self.logger.info("Running TCA (Tensor Composition Analysis)")
             if not self.cfg.tca.w_prop_path:
-                self.logger.warning("TCA enabled but w_prop_path not provided. Skipping TCA.")
+                self.logger.warning(
+                    "TCA enabled but w_prop_path not provided. Skipping TCA."
+                )
             else:
                 try:
                     # TCA expects Genes x Samples
                     X_data = adata_train.X
                     if hasattr(X_data, "toarray"):
                         X_data = X_data.toarray()
-                    X_bulk = pd.DataFrame(X_data.T, index=adata_train.var_names, columns=adata_train.obs_names)
+                    X_bulk = pd.DataFrame(
+                        X_data.T,
+                        index=adata_train.var_names,
+                        columns=adata_train.obs_names,
+                    )
                     W_prop = pd.read_csv(self.cfg.tca.w_prop_path, index_col=0)
 
-                    z_ct_df = run_tca_analysis(X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type)
+                    z_ct_df = run_tca_analysis(
+                        X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type
+                    )
 
                     if isinstance(z_ct_df, pd.DataFrame):
                         # Update training data with cell-type specific profile
@@ -187,8 +202,12 @@ class NeuralODEPipeline:
                         new_x = torch.tensor(z_ct_df.values.T, dtype=torch.float32)
                         x_train = new_x
                         # Also update adata for var_names consistency
-                        adata_train = ad.AnnData(X=new_x.numpy(), obs=adata_train.obs, var=adata_train.var)
-                        self.logger.info(f"Updated training data with TCA results (Target: {self.cfg.tca.target_cell_type})")
+                        adata_train = ad.AnnData(
+                            X=new_x.numpy(), obs=adata_train.obs, var=adata_train.var
+                        )
+                        self.logger.info(
+                            f"Updated training data with TCA results (Target: {self.cfg.tca.target_cell_type})"
+                        )
                 except Exception as e:
                     self.logger.warning(f"TCA integration failed: {e}")
 
@@ -230,9 +249,13 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 5. MC-Dropout inference -> expression space
         # ------------------------------------------------------------------
-        self.logger.info(f"Running MC-Dropout inference (self.cfg.mc_samples={self.cfg.mc_samples})")
+        self.logger.info(
+            f"Running MC-Dropout inference (self.cfg.mc_samples={self.cfg.mc_samples})"
+        )
         t_continuous = torch.linspace(
-            t_train.min().item(), t_train.max().item(), steps=self.cfg.node.inference_time_step
+            t_train.min().item(),
+            t_train.max().item(),
+            steps=self.cfg.node.inference_time_step,
         )
         pred_z_samples = _sample_node_predictions(
             node_model,
@@ -259,11 +282,19 @@ class NeuralODEPipeline:
         std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy()  # [T, genes]
         pred_x_node = pred_x_samples.mean(dim=0).numpy()  # [T, cells, genes]
         num_genes = pred_x_samples.size(-1)
-        x_gene_features = einops.rearrange(pred_x_node, 't c g -> g (t c)')  # [T, cells, genes] -> [genes, T, cells] -> [genes, T * cells]
+        x_gene_features = einops.rearrange(
+            pred_x_node, "t c g -> g (t c)"
+        )  # [T, cells, genes] -> [genes, T, cells] -> [genes, T * cells]
         self.logger.info(f"x_gene_features: {x_gene_features.shape}")
 
         plot_high_kinematic_score_genes(
-            adata_train, pred_z_samples, mean_pred_x, t_continuous, out_dir, top_n_genes=[30, 50, 100])
+            adata_train,
+            pred_z_samples,
+            mean_pred_x,
+            t_continuous,
+            out_dir,
+            top_n_genes=[30, 50, 100],
+        )
 
         # ------------------------------------------------------------------
         # 6. Metrics
@@ -326,8 +357,8 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        x_traj, v_traj, a_traj, x_norm, v_norm, a_norm, dynamic_features = compute_dynamic_features(
-            mean_pred_x
+        x_traj, v_traj, a_traj, x_norm, v_norm, a_norm, dynamic_features = (
+            compute_dynamic_features(mean_pred_x)
         )
         self.logger.info(f"x_traj.shape {x_traj.shape}")
         self.logger.info(f"x_norm.shape {x_norm.shape}")
@@ -343,88 +374,170 @@ class NeuralODEPipeline:
         cluster_centers = kmeans.cluster_centers_
         n_clusters = self.cfg.clustering.n_clusters
         method_name = "euclidean_umap_with_kmeans"
-        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}.png", kinematics_dir)
-        plot_umap(adata_train, kinematic_emb, cluster_labels_dyn, f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})", f"kinematic_umap_{method_name}_overlay.png", kinematics_dir, overlay_genes=True)
-        self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{method_name}.png and {kinematics_dir}/kinematic_umap_{method_name}_overlay.png")
+        plot_umap(
+            adata_train,
+            kinematic_emb,
+            cluster_labels_dyn,
+            f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})",
+            f"kinematic_umap_{method_name}.png",
+            kinematics_dir,
+        )
+        plot_umap(
+            adata_train,
+            kinematic_emb,
+            cluster_labels_dyn,
+            f"Kinematic Trajectory UMAP ({method_name} Clusters: {n_clusters})",
+            f"kinematic_umap_{method_name}_overlay.png",
+            kinematics_dir,
+            overlay_genes=True,
+        )
+        self.logger.info(
+            f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{method_name}.png and {kinematics_dir}/kinematic_umap_{method_name}_overlay.png"
+        )
 
         # 解析クラスの初期化
-        analyzer = KinematicTrajectoryAnalyzer(random_state=self.cfg.clustering.random_state)
+        analyzer = KinematicTrajectoryAnalyzer(
+            random_state=self.cfg.clustering.random_state
+        )
         # 距離行列の計算 (Wasserstein距離)
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
         target_trajectories = {
             "x_gene_features": x_gene_features,  # [genes, T * cells]
-            "NODE_trajectory": x_traj, # [genes, T]
-            "position": x_norm, # [genes, T]
+            "NODE_trajectory": x_traj,  # [genes, T]
+            "position": x_norm,  # [genes, T]
             "velocity": v_traj,
             "acceleration": a_traj,
             "integrated": (x_traj, v_traj, a_traj),
             # "dynamic_features": dynamic_features,
         }
         # distances = ("l1", "cosine")
-        distances = ("l1", )
-        for target_trajectory_kv, distance in itertools.product(target_trajectories.items(), distances):
+        distances = ("l1",)
+        for target_trajectory_kv, distance in itertools.product(
+            target_trajectories.items(), distances
+        ):
             target_name, target_trajectory = target_trajectory_kv
-            self.logger.info(f"Processing target_name: {target_name}, distance: {distance}")
+            self.logger.info(
+                f"Processing target_name: {target_name}, distance: {distance}"
+            )
             # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
             self.logger.info(f"Computing distance matrix for {target_name}...")
             if distance == "l1":
                 if target_name == "integrated":
                     x_norm, v_norm, a_norm = target_trajectory
-                    distance_matrix_cache_pos_path = os.path.join(self.cfg.data.data_root, f"distance_matrix_position.npy")
-                    distance_matrix_cache_vel_path = os.path.join(self.cfg.data.data_root, f"distance_matrix_velocity.npy")
-                    distance_matrix_cache_acc_path = os.path.join(self.cfg.data.data_root, f"distance_matrix_acceleration.npy")
+                    distance_matrix_cache_pos_path = os.path.join(
+                        self.cfg.data.data_root, f"distance_matrix_position.npy"
+                    )
+                    distance_matrix_cache_vel_path = os.path.join(
+                        self.cfg.data.data_root, f"distance_matrix_velocity.npy"
+                    )
+                    distance_matrix_cache_acc_path = os.path.join(
+                        self.cfg.data.data_root, f"distance_matrix_acceleration.npy"
+                    )
                     self.logger.info(f"Compute distance matrix for position...")
                     if os.path.exists(distance_matrix_cache_pos_path):
-                        self.logger.info(f"Loading {distance_matrix_cache_pos_path} for position from cache...")
+                        self.logger.info(
+                            f"Loading {distance_matrix_cache_pos_path} for position from cache..."
+                        )
                         distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
-                        self.logger.info(f"Loaded {distance_matrix_cache_pos_path} for position from cache.")
+                        self.logger.info(
+                            f"Loaded {distance_matrix_cache_pos_path} for position from cache."
+                        )
                     else:
-                        self.logger.info(f"Computing {distance_matrix_cache_pos_path} for position...")
-                        distance_matrix_pos = analyzer.compute_integrated_kinematic_distance_closed(x_norm)
+                        self.logger.info(
+                            f"Computing {distance_matrix_cache_pos_path} for position..."
+                        )
+                        distance_matrix_pos = (
+                            analyzer.compute_integrated_kinematic_distance_closed(
+                                x_norm
+                            )
+                        )
                         with save_lock:
-                            self.logger.info(f"Saving {distance_matrix_cache_pos_path} for position to cache...")
+                            self.logger.info(
+                                f"Saving {distance_matrix_cache_pos_path} for position to cache..."
+                            )
                             np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
-                            self.logger.info(f"Saved {distance_matrix_cache_pos_path} for position to cache.")
+                            self.logger.info(
+                                f"Saved {distance_matrix_cache_pos_path} for position to cache."
+                            )
                     self.logger.info(f"Compute distance matrix for velocity...")
                     if os.path.exists(distance_matrix_cache_vel_path):
-                        self.logger.info(f"Loading {distance_matrix_cache_vel_path} for velocity from cache...")
+                        self.logger.info(
+                            f"Loading {distance_matrix_cache_vel_path} for velocity from cache..."
+                        )
                         distance_matrix_vel = np.load(distance_matrix_cache_vel_path)
-                        self.logger.info(f"Loaded {distance_matrix_cache_vel_path} for velocity from cache.")
+                        self.logger.info(
+                            f"Loaded {distance_matrix_cache_vel_path} for velocity from cache."
+                        )
                     else:
                         self.logger.info(f"Computing distance matrix for velocity...")
-                        distance_matrix_vel = analyzer.compute_integrated_kinematic_distance_closed(v_norm)
+                        distance_matrix_vel = (
+                            analyzer.compute_integrated_kinematic_distance_closed(
+                                v_norm
+                            )
+                        )
                         with save_lock:
-                            self.logger.info(f"Saving {distance_matrix_cache_vel_path} for velocity to cache...")
+                            self.logger.info(
+                                f"Saving {distance_matrix_cache_vel_path} for velocity to cache..."
+                            )
                             np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
-                            self.logger.info(f"Saved {distance_matrix_cache_vel_path} for velocity to cache.")
+                            self.logger.info(
+                                f"Saved {distance_matrix_cache_vel_path} for velocity to cache."
+                            )
                     self.logger.info(f"Compute distance matrix for acceleration...")
                     if os.path.exists(distance_matrix_cache_acc_path):
-                        self.logger.info(f"Loading {distance_matrix_cache_acc_path} for acceleration from cache...")
+                        self.logger.info(
+                            f"Loading {distance_matrix_cache_acc_path} for acceleration from cache..."
+                        )
                         distance_matrix_acc = np.load(distance_matrix_cache_acc_path)
-                        self.logger.info(f"Loaded {distance_matrix_cache_acc_path} for acceleration from cache.")
+                        self.logger.info(
+                            f"Loaded {distance_matrix_cache_acc_path} for acceleration from cache."
+                        )
                     else:
-                        self.logger.info(f"Computing distance matrix for acceleration...")
-                        distance_matrix_acc = analyzer.compute_integrated_kinematic_distance_closed(a_norm)
+                        self.logger.info(
+                            f"Computing distance matrix for acceleration..."
+                        )
+                        distance_matrix_acc = (
+                            analyzer.compute_integrated_kinematic_distance_closed(
+                                a_norm
+                            )
+                        )
                         with save_lock:
-                            self.logger.info(f"Saving {distance_matrix_cache_acc_path} for acceleration to cache...")
+                            self.logger.info(
+                                f"Saving {distance_matrix_cache_acc_path} for acceleration to cache..."
+                            )
                             np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
-                            self.logger.info(f"Saved {distance_matrix_cache_acc_path} for acceleration to cache.")
-                    distance_matrix = distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
+                            self.logger.info(
+                                f"Saved {distance_matrix_cache_acc_path} for acceleration to cache."
+                            )
+                    distance_matrix = (
+                        distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
+                    )
                 else:
-                    distance_matrix_cache_path = os.path.join(self.cfg.data.data_root, f"distance_matrix_{target_name}.npy")
+                    distance_matrix_cache_path = os.path.join(
+                        self.cfg.data.data_root, f"distance_matrix_{target_name}.npy"
+                    )
                     if os.path.exists(distance_matrix_cache_path):
                         distance_matrix = np.load(distance_matrix_cache_path)
                     else:
-                        distance_matrix = analyzer.compute_integrated_kinematic_distance_closed(target_trajectory)
+                        distance_matrix = (
+                            analyzer.compute_integrated_kinematic_distance_closed(
+                                target_trajectory
+                            )
+                        )
                         # distance_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
                         np.save(distance_matrix_cache_path, distance_matrix)
             else:
                 from sklearn.metrics.pairwise import pairwise_distances
+
                 # x_norm: shape (n_genes, n_time_steps)
                 if target_name == "integrated":
-                    distance_matrix = pairwise_distances(dynamic_features, metric='cosine')
+                    distance_matrix = pairwise_distances(
+                        dynamic_features, metric="cosine"
+                    )
                 else:
-                    distance_matrix = pairwise_distances(target_trajectory, metric='cosine')
+                    distance_matrix = pairwise_distances(
+                        target_trajectory, metric="cosine"
+                    )
 
             self.logger.info(f"Distance matrix computed for {target_name}.")
             self.logger.info(f"Generating UMAP embedding for {target_name}...")
@@ -435,14 +548,16 @@ class NeuralODEPipeline:
                     distance_matrix=distance_matrix,
                     metric=distance,
                     n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                    min_dist=self.cfg.clustering.umap_min_dist)
+                    min_dist=self.cfg.clustering.umap_min_dist,
+                )
             else:
                 umap_embedding = analyzer.generate_umap_embedding(
                     target_trajectory,
                     distance_matrix=distance_matrix,
                     metric=distance,
                     n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                    min_dist=self.cfg.clustering.umap_min_dist)
+                    min_dist=self.cfg.clustering.umap_min_dist,
+                )
 
             self.logger.info(f"UMAP embedding generated for {target_name}.")
 
@@ -452,20 +567,32 @@ class NeuralODEPipeline:
             methods = {
                 "leiden_precomputed": lambda: analyzer.cluster_leiden(
                     distance_matrix=distance_matrix,
-                    resolution=1.0, n_neighbors=self.cfg.clustering.umap_n_neighbors, metric='precomputed'),
+                    resolution=1.0,
+                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                    metric="precomputed",
+                ),
                 "leiden": lambda: analyzer.cluster_leiden(
                     distance_matrix=distance_matrix,
-                    X=target_trajectory if target_name != "integrated" else target_trajectory[0],
-                    resolution=1.0, n_neighbors=self.cfg.clustering.umap_n_neighbors, metric=distance),
+                    X=target_trajectory
+                    if target_name != "integrated"
+                    else target_trajectory[0],
+                    resolution=1.0,
+                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                    metric=distance,
+                ),
                 "hdbscan_precomputed": lambda: analyzer.cluster_hdbscan(
                     distance_matrix=distance_matrix,
-                    min_cluster_size=5, metric='precomputed'),
+                    min_cluster_size=5,
+                    metric="precomputed",
+                ),
                 # "hdbscan": lambda: analyzer.cluster_hdbscan(
                 #     distance_matrix=distance_matrix,
                 #     X=target_trajectory if target_name != "integrated" else target_trajectory[0],
                 #     min_cluster_size=5, metric=distance),
-                "spectral": lambda: analyzer.cluster_spectral(n_clusters=8),
-                "kmeans": lambda: analyzer.cluster_kmeans(base_umap_embedding, n_clusters=8)
+                # "spectral": lambda: analyzer.cluster_spectral(distance_matrix=distance_matrix, n_clusters=8),
+                "kmeans": lambda: analyzer.cluster_kmeans(
+                    base_umap_embedding, n_clusters=8
+                ),
             }
 
             clustering_results = dict()
@@ -477,17 +604,55 @@ class NeuralODEPipeline:
 
                 # 結果のプロット (キネマティックUMAPの出力) HDBSCANのノイズ(-1)を視覚的に分離（グレーで表示）
                 if "hdbscan" in method_name:
-                    plot_umap(adata_train, base_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir, separate_noise=True)
-                    plot_umap(adata_train, base_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True, separate_noise=True)
-                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png")
+                    plot_umap(
+                        adata_train,
+                        base_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_umap_{target_name}_{method_name}_{distance}.png",
+                        kinematics_dir,
+                        separate_noise=True,
+                    )
+                    plot_umap(
+                        adata_train,
+                        base_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png",
+                        kinematics_dir,
+                        overlay_genes=True,
+                        separate_noise=True,
+                    )
+                    self.logger.info(
+                        f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png"
+                    )
                 else:
-                    plot_umap(adata_train, base_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir)
-                    plot_umap(adata_train, base_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True)
-                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png")
+                    plot_umap(
+                        adata_train,
+                        base_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_umap_{target_name}_{method_name}_{distance}.png",
+                        kinematics_dir,
+                    )
+                    plot_umap(
+                        adata_train,
+                        base_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png",
+                        kinematics_dir,
+                        overlay_genes=True,
+                    )
+                    self.logger.info(
+                        f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png"
+                    )
 
                 # [追加] ヒートマップのプロット
                 heatmap_title = f"Gene Trajectory Heatmap ({method_name} Clusters: {current_n_clusters})"
-                heatmap_filename = f"kinematic_heatmap_{target_name}_{method_name}_{distance}.png"
+                heatmap_filename = (
+                    f"kinematic_heatmap_{target_name}_{method_name}_{distance}.png"
+                )
 
                 # analyzer.plot_trajectory_heatmap(
                 #     x_norm=target_trajectory if target_name != "integrated" else target_trajectory[0],
@@ -501,42 +666,125 @@ class NeuralODEPipeline:
                 # self.logger.info(f"Heatmap saved to {kinematics_dir}/{heatmap_filename}")
 
                 # Supervised UMAP embedding
-                self.logger.info(f"Generating supervised UMAP embedding for {target_name}...")
+                self.logger.info(
+                    f"Generating supervised UMAP embedding for {target_name}..."
+                )
                 supervised_umap_embedding = analyzer.generate_umap_embedding(
-                    target_trajectory if target_name != "integrated" else target_trajectory[0],
+                    target_trajectory
+                    if target_name != "integrated"
+                    else target_trajectory[0],
                     y=current_labels,
                     enable_distance_matrix=False,
                     n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                    min_dist=self.cfg.clustering.umap_min_dist)
-                cluster_centers = np.array([
-                    np.mean(supervised_umap_embedding[cluster_labels_dyn == i], axis=0)
-                    for i in range(np.max(cluster_labels_dyn) + 1)
-                ])
-                if target_name == self.cfg.target_name and method_name == self.cfg.method_name:
+                    min_dist=self.cfg.clustering.umap_min_dist,
+                )
+
+                if (
+                    target_name == self.cfg.target_name
+                    and method_name == self.cfg.method_name
+                ):
                     n_clusters = current_n_clusters
                     cluster_labels_dyn = current_labels
                     plot_trajectory = target_trajectory
-                    target_cluster_centers = cluster_centers
-                    self.logger.info(f"Selected {n_clusters} UMAP labels generated for {target_name} with {method_name} clustering")
+                    cluster_centers = np.array(
+                        [
+                            np.mean(
+                                supervised_umap_embedding[cluster_labels_dyn == i],
+                                axis=0,
+                            )
+                            for i in range(np.max(cluster_labels_dyn) + 1)
+                        ]
+                    )
+                    self.logger.info(
+                        f"Selected {n_clusters} UMAP labels generated for {target_name} with {method_name} clustering"
+                    )
                     self.logger.info(f"cluster_labels_dyn = {cluster_labels_dyn}")
-                pickle.dump(current_n_clusters, open(f"{kinematics_dir}/current_n_clusters_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"current_n_clusters dumped to {kinematics_dir}/current_n_clusters_{target_name}_{method_name}_{distance}.pkl")
-                pickle.dump(current_labels, open(f"{kinematics_dir}/current_labels_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"current_labels dumped to {kinematics_dir}/current_labels_{target_name}_{method_name}_{distance}.pkl")
-                pickle.dump(target_trajectory, open(f"{kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"target_trajectory dumped to {kinematics_dir}/target_trajectory_{target_name}_{method_name}_{distance}.pkl")
-                pickle.dump(cluster_centers, open(f"{kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl", "wb"))
-                self.logger.info(f"cluster_centers dumped to {kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl")
+                pickle.dump(
+                    n_clusters,
+                    open(
+                        f"{kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl",
+                        "wb",
+                    ),
+                )
+                self.logger.info(
+                    f"n_clusters dumped to {kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl"
+                )
+                pickle.dump(
+                    cluster_labels_dyn,
+                    open(
+                        f"{kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl",
+                        "wb",
+                    ),
+                )
+                self.logger.info(
+                    f"cluster_labels_dyn dumped to {kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl"
+                )
+                pickle.dump(
+                    plot_trajectory,
+                    open(
+                        f"{kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl",
+                        "wb",
+                    ),
+                )
+                self.logger.info(
+                    f"plot_trajectory dumped to {kinematics_dir}/plot_trajectory_{target_name}_{method_name}_{distance}.pkl"
+                )
+                pickle.dump(
+                    cluster_centers,
+                    open(
+                        f"{kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl",
+                        "wb",
+                    ),
+                )
+                self.logger.info(
+                    f"cluster_centers dumped to {kinematics_dir}/cluster_centers_{target_name}_{method_name}_{distance}.pkl"
+                )
 
                 self.logger.info(f"UMAP embedding generated for {target_name}")
                 if "hdbscan" in method_name:
-                    plot_umap(adata_train, supervised_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir, separate_noise=True)
-                    plot_umap(adata_train, supervised_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True, separate_noise=True)
-                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png")
+                    plot_umap(
+                        adata_train,
+                        supervised_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png",
+                        kinematics_dir,
+                        separate_noise=True,
+                    )
+                    plot_umap(
+                        adata_train,
+                        supervised_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png",
+                        kinematics_dir,
+                        overlay_genes=True,
+                        separate_noise=True,
+                    )
+                    self.logger.info(
+                        f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
+                    )
                 else:
-                    plot_umap(adata_train, supervised_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png", kinematics_dir)
-                    plot_umap(adata_train, supervised_umap_embedding, current_labels, f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})", f"kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png", kinematics_dir, overlay_genes=True)
-                    self.logger.info(f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png")
+                    plot_umap(
+                        adata_train,
+                        supervised_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png",
+                        kinematics_dir,
+                    )
+                    plot_umap(
+                        adata_train,
+                        supervised_umap_embedding,
+                        current_labels,
+                        f"Kinematic Trajectory UMAP ({method_name} Clusters: {current_n_clusters})",
+                        f"kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png",
+                        kinematics_dir,
+                        overlay_genes=True,
+                    )
+                    self.logger.info(
+                        f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
+                    )
 
         cluster_representative_genes = {}
         # Convert pred_x_samples from [n_samples, T, cells, genes] to list of [T, genes] for visualization
@@ -545,22 +793,22 @@ class NeuralODEPipeline:
             for i in range(pred_x_samples.shape[0])
         ]
 
-        for i in tqdm(
-            range(n_clusters), desc="Generating Cluster Summaries"
-        ):
+        for i in tqdm(range(n_clusters), desc="Generating Cluster Summaries"):
             indices = np.where(cluster_labels_dyn == i)[0]
             if len(indices) > 0:
                 dists = np.linalg.norm(
-                    plot_trajectory[indices] - target_cluster_centers[i], axis=1
+                    plot_trajectory[indices] - cluster_centers[i], axis=1
                 )
-                top_indices = indices[np.argsort(dists)[:cfg.plots.top_n_markers]].tolist()
+                top_indices = indices[
+                    np.argsort(dists)[: cfg.plots.top_n_markers]
+                ].tolist()
                 cluster_representative_genes[i] = top_indices
 
                 try:
                     plot_cluster_summary_panel(
                         i,
                         top_indices,
-                        dists[np.argsort(dists)[:cfg.plots.top_n_markers]],
+                        dists[np.argsort(dists)[: cfg.plots.top_n_markers]],
                         adata_train,
                         mean_pred_x,
                         pred_x_samples_viz,
@@ -570,7 +818,7 @@ class NeuralODEPipeline:
                     plot_cluster_ranked_genes_table(
                         i,
                         top_indices,
-                        dists[np.argsort(dists)[:cfg.plots.top_n_markers]],
+                        dists[np.argsort(dists)[: cfg.plots.top_n_markers]],
                         adata_train,
                         clusters_dir,
                     )
@@ -578,7 +826,12 @@ class NeuralODEPipeline:
                         i, top_indices, adata_train, mean_pred_x, clusters_dir
                     )
                     plot_cluster_top_trajectories(
-                        i, top_indices, adata_train, mean_pred_x, clusters_dir, n_top=cfg.plots.top_n_markers
+                        i,
+                        top_indices,
+                        adata_train,
+                        mean_pred_x,
+                        clusters_dir,
+                        n_top=cfg.plots.top_n_markers,
                     )
                     # New: trajectories with data distribution overlays
                     try:
@@ -841,7 +1094,10 @@ class NeuralODEPipeline:
                 # Expression heatmap
                 try:
                     plot_expression_heatmap(
-                        pred_x_node, adata_train, kinematics_dir, n_genes_show=cfg.plots.top_n_heatmap
+                        pred_x_node,
+                        adata_train,
+                        kinematics_dir,
+                        n_genes_show=cfg.plots.top_n_heatmap,
                     )
                     self.logger.info("Saved expression_heatmap.png")
                 except Exception as e:
@@ -877,7 +1133,10 @@ class NeuralODEPipeline:
 
         try:
             plot_similar_genes_correlation_heatmap(
-                adata_train, mean_pred_x, kinematics_dir, top_n_genes=cfg.plots.top_n_heatmap
+                adata_train,
+                mean_pred_x,
+                kinematics_dir,
+                top_n_genes=cfg.plots.top_n_heatmap,
             )
             self.logger.info("Saved similar_genes_correlation_heatmap.png")
         except Exception as e:
@@ -886,7 +1145,10 @@ class NeuralODEPipeline:
         # Expression heatmap
         try:
             plot_expression_heatmap(
-                pred_x_node, adata_train, kinematics_dir, n_genes_show=cfg.plots.top_n_heatmap
+                pred_x_node,
+                adata_train,
+                kinematics_dir,
+                n_genes_show=cfg.plots.top_n_heatmap,
             )
             self.logger.info("Saved expression_heatmap.png")
         except Exception as e:
@@ -918,7 +1180,10 @@ class NeuralODEPipeline:
         try:
             if self.cfg.plots.hierarchical_clustermap_time_ordered:
                 plot_hierarchical_clustermap_time_ordered(
-                    pred_x_node, adata_train, kinematics_dir, n_genes_show=cfg.plots.top_n_heatmap
+                    pred_x_node,
+                    adata_train,
+                    kinematics_dir,
+                    n_genes_show=cfg.plots.top_n_heatmap,
                 )
                 self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
             else:
@@ -1115,7 +1380,9 @@ class NeuralODEPipeline:
                                 except Exception as e:
                                     self.logger.debug(f"GO summary barplot failed: {e}")
                         except Exception as e:
-                            self.logger.error(f"GO enrichment failed:\n{traceback.format_exc()}")
+                            self.logger.error(
+                                f"GO enrichment failed:\n{traceback.format_exc()}"
+                            )
 
                 # Optionally run decoupler TF/pathway activity
                 if self.cfg.grn.run_decoupler:
@@ -1136,7 +1403,9 @@ class NeuralODEPipeline:
 
                         self.logger.info("Saved decoupler results to grn/")
                     except Exception as e:
-                        self.logger.error(f"decoupler analysis failed:\n{traceback.format_exc()}")
+                        self.logger.error(
+                            f"decoupler analysis failed:\n{traceback.format_exc()}"
+                        )
 
                 if grn_res is not None:
                     # Enrich with specialized GRN visualizations
@@ -1150,12 +1419,17 @@ class NeuralODEPipeline:
                         if network_df is not None:
                             # Plot subnetwork of top hubs
                             plot_grn_top_hub_subnetwork(
-                                None, network_df, grn_out_dir, top_n=cfg.grn.top_hubs_n,
+                                None,
+                                network_df,
+                                grn_out_dir,
+                                top_n=cfg.grn.top_hubs_n,
                             )
                             self.logger.info("Saved GRN subnetwork visualization")
 
                     except Exception as e:
-                        self.logger.error(f"GRN visualization failed:\n{traceback.format_exc()}")
+                        self.logger.error(
+                            f"GRN visualization failed:\n{traceback.format_exc()}"
+                        )
 
                 # Enrichment map if GO enrichment was successful
                 if (
@@ -1167,10 +1441,14 @@ class NeuralODEPipeline:
                         plot_enrichment_map(go_res, grn_out_dir)
                         self.logger.info("Saved GO enrichment map")
                     except Exception as e:
-                        self.logger.error(f"Enrichment map visualization failed:\n{traceback.format_exc()}")
+                        self.logger.error(
+                            f"Enrichment map visualization failed:\n{traceback.format_exc()}"
+                        )
 
             except Exception as e:
-                self.logger.error(f"GRN inference pipeline failed:\n{traceback.format_exc()}")
+                self.logger.error(
+                    f"GRN inference pipeline failed:\n{traceback.format_exc()}"
+                )
 
         # ------------------------------------------------------------------
         # 12. SINDy Global Grid Search
@@ -1246,14 +1524,20 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         binn_results = None
         if self.cfg.binn.enabled:
-            self.logger.info("Running BINN (Biologically Informed Neural Network) downstream analysis")
+            self.logger.info(
+                "Running BINN (Biologically Informed Neural Network) downstream analysis"
+            )
             try:
                 if not self.cfg.binn.pathway_mask_path:
-                    self.logger.warning("BINN enabled but pathway_mask_path not provided. Skipping.")
+                    self.logger.warning(
+                        "BINN enabled but pathway_mask_path not provided. Skipping."
+                    )
                 else:
                     # Load pathway mask
                     mask_df = pd.read_csv(self.cfg.binn.pathway_mask_path, index_col=0)
-                    mask_tensor = torch.tensor(mask_df.values, dtype=torch.float32).to(self.cfg.device)
+                    mask_tensor = torch.tensor(mask_df.values, dtype=torch.float32).to(
+                        self.cfg.device
+                    )
 
                     # Initialize BINN layer (Genes -> Pathways)
                     # Note: We use x_train columns for gene matching if needed,
@@ -1261,7 +1545,7 @@ class NeuralODEPipeline:
                     binn_layer1 = MaskedLinear(
                         in_features=mask_df.shape[1],
                         out_features=mask_df.shape[0],
-                        mask=mask_tensor
+                        mask=mask_tensor,
                     )
 
                     # For simplicity, Genes -> Pathways -> 1 Output (Age)
@@ -1272,17 +1556,25 @@ class NeuralODEPipeline:
                             super().__init__()
                             self.m = m_layer
                             self.o = o_layer
+
                         def forward(self, x):
                             return self.o(torch.tanh(self.m(x)))
 
-                    binn_model = SimpleBINN(binn_layer1, binn_layer2).to(self.cfg.device)
+                    binn_model = SimpleBINN(binn_layer1, binn_layer2).to(
+                        self.cfg.device
+                    )
 
                     # Get targets
-                    y_train = torch.tensor(adata_train.obs[self.cfg.binn.target_column].values, dtype=torch.float32).to(self.cfg.device)
+                    y_train = torch.tensor(
+                        adata_train.obs[self.cfg.binn.target_column].values,
+                        dtype=torch.float32,
+                    ).to(self.cfg.device)
 
                     # Train
                     binn_model.train()
-                    optimizer = torch.optim.Adam(binn_model.parameters(), lr=self.cfg.binn.learning_rate)
+                    optimizer = torch.optim.Adam(
+                        binn_model.parameters(), lr=self.cfg.binn.learning_rate
+                    )
                     for epoch in range(self.cfg.binn.epochs):
                         optimizer.zero_grad()
                         pred = binn_model(x_train.to(self.cfg.device))
@@ -1290,11 +1582,15 @@ class NeuralODEPipeline:
                         loss.backward()
                         optimizer.step()
 
-                    self.logger.info(f"BINN training complete. Final loss: {loss.item():.4f}")
+                    self.logger.info(
+                        f"BINN training complete. Final loss: {loss.item():.4f}"
+                    )
                     binn_results = {"model": binn_model, "final_loss": loss.item()}
 
                     # Save BINN model
-                    torch.save(binn_model.state_dict(), os.path.join(out_dir, "binn_model.pth"))
+                    torch.save(
+                        binn_model.state_dict(), os.path.join(out_dir, "binn_model.pth")
+                    )
             except Exception as e:
                 self.logger.warning(f"BINN analysis failed: {e}")
 

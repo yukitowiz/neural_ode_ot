@@ -1,33 +1,41 @@
 from __future__ import annotations
 
 import os
-import numpy as np
+
 # import umap.umap_ as umap
 import cuml.manifold.umap as umap
-import torch
-import ot
-import leidenalg
 import hdbscan
 import igraph as ig
-from sklearn.metrics import silhouette_score
-from sklearn.preprocessing import StandardScaler
-from sklearn.cluster import KMeans, SpectralClustering
-from sklearn.neighbors import kneighbors_graph
-from scipy.spatial.distance import pdist, squareform
-from tqdm.auto import tqdm
+import leidenalg
 import matplotlib.pyplot as plt
+import numpy as np
+import ot
 import seaborn as sns
-from pipeline.utils.constants import DEFAULT_UMAP_METRIC, DEFAULT_UMAP_MIN_DIST, DEFAULT_UMAP_N_NEIGHBORS
+import torch
+from scipy.spatial.distance import pdist, squareform
+from sklearn.cluster import KMeans, SpectralClustering
+from sklearn.metrics import silhouette_score
+from sklearn.neighbors import kneighbors_graph
+from sklearn.preprocessing import StandardScaler
+from tqdm.auto import tqdm
+
+from pipeline.utils.constants import (
+    DEFAULT_UMAP_METRIC,
+    DEFAULT_UMAP_MIN_DIST,
+    DEFAULT_UMAP_N_NEIGHBORS,
+)
 
 
 def compute_dynamic_features(pred_x_mean: np.ndarray):
     """Extracts position, velocity, and acceleration features from mean trajectories."""
-    x_traj = pred_x_mean.T # [T, genes].T = [genes, T]
+    x_traj = pred_x_mean.T  # [T, genes].T = [genes, T]
     v_traj = np.gradient(x_traj, axis=1)
     a_traj = np.gradient(v_traj, axis=1)
 
     scaler = StandardScaler()
-    x_norm = scaler.fit_transform(x_traj.T).T # scale [T, genes] and transpose to [genes, T]
+    x_norm = scaler.fit_transform(
+        x_traj.T
+    ).T  # scale [T, genes] and transpose to [genes, T]
     v_norm = scaler.fit_transform(v_traj.T).T
     a_norm = scaler.fit_transform(a_traj.T).T
 
@@ -41,14 +49,11 @@ def perform_kinematic_clustering(
     umap_n_neighbors: int,
     umap_min_dist: float,
     umap_metric: str,
-    random_state: int
+    random_state: int,
 ):
     """Performs KMeans clustering and UMAP embedding on kinematic features."""
     kmeans = KMeans(
-        n_clusters=n_clusters,
-        random_state=random_state,
-        n_init=5,
-        verbose=2
+        n_clusters=n_clusters, random_state=random_state, n_init=5, verbose=2
     )
     labels = kmeans.fit_predict(dynamic_features)
     reducer = umap.UMAP(
@@ -74,21 +79,32 @@ def optimize_umap_clustering(features: np.ndarray, n_clusters: int | None = None
     embedding = reducer.fit_transform(features)
     if n_clusters is None:
         n_clusters = max(2, min(8, len(features) // 5))
-    labels = KMeans(n_clusters=n_clusters, random_state=42, n_init=5).fit_predict(embedding)
+    labels = KMeans(n_clusters=n_clusters, random_state=42, n_init=5).fit_predict(
+        embedding
+    )
     score = silhouette_score(embedding, labels) if len(set(labels)) > 1 else -1.0
-    return {"embedding": embedding, "labels": labels, "silhouette": float(score), "n_clusters": int(n_clusters)}
+    return {
+        "embedding": embedding,
+        "labels": labels,
+        "silhouette": float(score),
+        "n_clusters": int(n_clusters),
+    }
+
 
 class KinematicTrajectoryAnalyzer:
     """
     キネマティックデータ（トラジェクトリ）の分離度向上と
     最適クラスタ数の自動決定を行うための統合解析クラス。
     """
+
     def __init__(self, random_state=42):
         self.random_state = random_state
         # self.distance_matrix = None
         # self.umap_embedding = None
 
-    def compute_wasserstein_distance_matrix(self, data_trajectories, reg=0.1, method='batched'):
+    def compute_wasserstein_distance_matrix(
+        self, data_trajectories, reg=0.1, method="batched"
+    ):
         """
         トラジェクトリデータ間のWasserstein距離（Sinkhorn近似）を計算し、
         事前計算距離行列を構築する。PyTorchを用いてGPUで計算を行う。
@@ -110,38 +126,54 @@ class KinematicTrajectoryAnalyzer:
         """
         n_samples, n_steps = data_trajectories.shape
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"Computing Sinkhorn-Wasserstein distance matrix on {device} (Method: {method})...")
+        print(
+            f"Computing Sinkhorn-Wasserstein distance matrix on {device} (Method: {method})..."
+        )
 
         # 時間ステップ間の基礎コスト行列を計算（時間的距離）
         time_points = np.arange(n_steps).reshape(-1, 1)
-        cost_matrix = squareform(pdist(time_points, metric='euclidean'))
+        cost_matrix = squareform(pdist(time_points, metric="euclidean"))
         # 【重要】アンダーフロー対策：コスト行列を最大値で割り、に正規化する
         # cost_matrix = cost_matrix / np.max(cost_matrix)
         cost_matrix_t = torch.tensor(cost_matrix, dtype=torch.float32, device=device)
 
         # 画像4〜6に見られるような負の値を持つトラジェクトリの位相を揃えるため、非負化・正規化を行う
-        data_traj_t = torch.tensor(data_trajectories, dtype=torch.float32, device=device)
+        data_traj_t = torch.tensor(
+            data_trajectories, dtype=torch.float32, device=device
+        )
         data_min = torch.min(data_traj_t, dim=1, keepdim=True).values
         data_pos = data_traj_t - data_min + 1e-9
         data_dist = data_pos / torch.sum(data_pos, dim=1, keepdim=True)
 
-        if method == 'oneshot':
+        if method == "oneshot":
             # サンプル数 N や Time Step が巨大な場合、VRAM不足(OOM)になる点に注意
-            A_exp = data_dist.unsqueeze(1).expand(n_samples, n_samples, n_steps).reshape(-1, n_steps).T
-            B_exp = data_dist.unsqueeze(0).expand(n_samples, n_samples, n_steps).reshape(-1, n_steps).T
+            A_exp = (
+                data_dist.unsqueeze(1)
+                .expand(n_samples, n_samples, n_steps)
+                .reshape(-1, n_steps)
+                .T
+            )
+            B_exp = (
+                data_dist.unsqueeze(0)
+                .expand(n_samples, n_samples, n_steps)
+                .reshape(-1, n_steps)
+                .T
+            )
 
             # 一括計算
             w_dists = ot.sinkhorn2(A_exp, B_exp, cost_matrix_t, reg, numItermax=1000)
             dist_matrix_t = w_dists.reshape(n_samples, n_samples)
 
-        elif method == 'batched':
+        elif method == "batched":
             # VRAMを節約しつつ、GPUの並列計算の恩恵を受ける実用的な設定
             dist_matrix_t = torch.zeros((n_samples, n_samples), device=device)
             data_dist_T = data_dist.T
 
             for i in tqdm(range(n_samples), desc="Computing Wasserstein distances"):
                 # 1つのトラジェクトリと、他の全トラジェクトリ群の距離を一括計算
-                dist_matrix_t[i, :] = ot.sinkhorn2(data_dist_T[:, i], data_dist_T, cost_matrix_t, reg, numItermax=1000)
+                dist_matrix_t[i, :] = ot.sinkhorn2(
+                    data_dist_T[:, i], data_dist_T, cost_matrix_t, reg, numItermax=1000
+                )
 
         else:
             raise ValueError("method parameter must be either 'batched' or 'oneshot'")
@@ -149,7 +181,9 @@ class KinematicTrajectoryAnalyzer:
         distance_matrix = dist_matrix_t.cpu().numpy()
         return distance_matrix
 
-    def compute_integrated_kinematic_distance_closed(self, pos_data, vel_data=None, acc_data=None, t_step=5000):
+    def compute_integrated_kinematic_distance_closed(
+        self, pos_data, vel_data=None, acc_data=None, t_step=5000
+    ):
         n_samples, n_steps = pos_data.shape
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"Computing Exact 1D Wasserstein distances on {device}...")
@@ -199,7 +233,15 @@ class KinematicTrajectoryAnalyzer:
         distance_matrix = dist_total / num_features
         return distance_matrix
 
-    def compute_integrated_kinematic_distance(self, pos_data, vel_data=None, acc_data=None, reg=0.1, method='batched', target_chunk_step=None):
+    def compute_integrated_kinematic_distance(
+        self,
+        pos_data,
+        vel_data=None,
+        acc_data=None,
+        reg=0.1,
+        method="batched",
+        target_chunk_step=None,
+    ):
         """
         位置・速度・加速度の独立した時間波形から、統合されたWasserstein距離行列を計算する。
         各特徴量の距離行列を個別に計算し、最後に平均化することで特徴量の混交（アーティファクト）を防ぐ。
@@ -219,11 +261,13 @@ class KinematicTrajectoryAnalyzer:
         """
         n_samples, n_steps = pos_data.shape
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        print(f"Computing integrated Wasserstein distances on {device} (Method: {method})...")
+        print(
+            f"Computing integrated Wasserstein distances on {device} (Method: {method})..."
+        )
 
         # 1. 時間軸のコスト行列（共通）
         time_points = np.arange(n_steps).reshape(-1, 1)
-        cost_matrix = squareform(pdist(time_points, metric='euclidean'))
+        cost_matrix = squareform(pdist(time_points, metric="euclidean"))
 
         # 【重要】アンダーフロー対策：コスト行列を最大値で割り、に正規化する
         cost_matrix = cost_matrix / np.max(cost_matrix)
@@ -236,24 +280,48 @@ class KinematicTrajectoryAnalyzer:
             data_t = torch.tensor(data, dtype=torch.float32, device=device)
             data_min = torch.min(data_t, dim=1, keepdim=True).valuesa
             data_pos = data_t - data_min + 1e-9  # 最小値を0にシフトし非負化
-            data_dist = data_pos / torch.sum(data_pos, dim=1, keepdim=True) # 総和1に正規化
+            data_dist = data_pos / torch.sum(
+                data_pos, dim=1, keepdim=True
+            )  # 総和1に正規化
 
-            if method == 'oneshot':
+            if method == "oneshot":
                 # 警告: n_samples > 10000 などの場合、即座にVRAMが枯渇します
-                A_exp = data_dist.unsqueeze(1).expand(n_samples, n_samples, n_steps).reshape(-1, n_steps).T
-                B_exp = data_dist.unsqueeze(0).expand(n_samples, n_samples, n_steps).reshape(-1, n_steps).T
-                w_dists = ot.sinkhorn2(A_exp, B_exp, cost_matrix_t, reg, numItermax=1000)
+                A_exp = (
+                    data_dist.unsqueeze(1)
+                    .expand(n_samples, n_samples, n_steps)
+                    .reshape(-1, n_steps)
+                    .T
+                )
+                B_exp = (
+                    data_dist.unsqueeze(0)
+                    .expand(n_samples, n_samples, n_steps)
+                    .reshape(-1, n_steps)
+                    .T
+                )
+                w_dists = ot.sinkhorn2(
+                    A_exp, B_exp, cost_matrix_t, reg, numItermax=1000
+                )
                 return w_dists.reshape(n_samples, n_samples)
 
-            elif method == 'batched':
-                dist_matrix_t = torch.zeros((n_samples, n_samples), dtype=torch.float32, device=device)
+            elif method == "batched":
+                dist_matrix_t = torch.zeros(
+                    (n_samples, n_samples), dtype=torch.float32, device=device
+                )
                 data_dist_T = data_dist.T
                 for i in tqdm(range(n_samples), desc="Computing batched OT"):
-                    dist_matrix_t[i, :] = ot.sinkhorn2(data_dist_T[:, i], data_dist_T, cost_matrix_t, reg, numItermax=1000)
+                    dist_matrix_t[i, :] = ot.sinkhorn2(
+                        data_dist_T[:, i],
+                        data_dist_T,
+                        cost_matrix_t,
+                        reg,
+                        numItermax=1000,
+                    )
                 return dist_matrix_t
 
-            elif method == 'batched_chunked':
-                dist_matrix_t = torch.zeros((n_samples, n_samples), dtype=torch.float32, device=device)
+            elif method == "batched_chunked":
+                dist_matrix_t = torch.zeros(
+                    (n_samples, n_samples), dtype=torch.float32, device=device
+                )
                 data_dist_T = data_dist.T
 
                 # 計算時間を半減させる工夫: 距離行列は対称 (dist[i,j] == dist[j,i]) であるため、
@@ -269,14 +337,19 @@ class KinematicTrajectoryAnalyzer:
                         target_batch = data_dist_T[:, j_start:j_end]
 
                         # GPUでチャンク単位のOT計算を実行
-                        batch_dists = ot.sinkhorn2(source_dist, target_batch, cost_matrix_t, reg, numItermax=1000)
+                        batch_dists = ot.sinkhorn2(
+                            source_dist,
+                            target_batch,
+                            cost_matrix_t,
+                            reg,
+                            numItermax=1000,
+                        )
 
                         # 結果(1D配列)をCPUに転送し、上三角と下三角の両方に格納
                         dist_matrix_t[i, j_start:j_end] = batch_dists
                         dist_matrix_t[j_start:j_end, i] = batch_dists
 
                 return dist_matrix_t
-
 
         # 各特徴量の距離行列を独立して計算し、加算する
         print("Computing Position distance matrix...")
@@ -297,11 +370,22 @@ class KinematicTrajectoryAnalyzer:
         distance_matrix = dist_total.cpu().numpy() / num_features
         return distance_matrix
 
-    def generate_umap_embedding(self, X, y=None, distance_matrix=None, enable_distance_matrix=True, metric='l1', n_neighbors=15, min_dist=0.1):
+    def generate_umap_embedding(
+        self,
+        X,
+        y=None,
+        distance_matrix=None,
+        enable_distance_matrix=True,
+        metric="l1",
+        n_neighbors=15,
+        min_dist=0.1,
+    ):
         """事前計算された距離行列から cuML の UMAP 空間を構築する。"""
         if enable_distance_matrix:
             if distance_matrix is None:
-                raise ValueError("distance_matrix must be provided when enable_distance_matrix is True")
+                raise ValueError(
+                    "distance_matrix must be provided when enable_distance_matrix is True"
+                )
 
             # N x N の距離行列から K近傍グラフを抽出
             # sorted_indices = np.argsort(distance_matrix, axis=1)
@@ -310,8 +394,12 @@ class KinematicTrajectoryAnalyzer:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             print(f"Extracting KNN graph on {device} for 100x speedup...")
             # CPUでのソートは極めて遅いため、GPU(PyTorch)の並列処理でKNNグラフ（インデックスと距離）を抽出する
-            dist_tensor = torch.tensor(distance_matrix, dtype=torch.float32, device=device)
-            knn_dists_t, knn_indices_t = torch.topk(dist_tensor, k=n_neighbors, dim=1, largest=False)
+            dist_tensor = torch.tensor(
+                distance_matrix, dtype=torch.float32, device=device
+            )
+            knn_dists_t, knn_indices_t = torch.topk(
+                dist_tensor, k=n_neighbors, dim=1, largest=False
+            )
 
             # UMAPのトポロジー前提（自分自身を含める：0番目が距離0）を完全に満たしたまま、cuML用に変換
             knn_indices = knn_indices_t.cpu().numpy().astype(np.int64)
@@ -323,21 +411,24 @@ class KinematicTrajectoryAnalyzer:
             n_neighbors=n_neighbors,
             min_dist=min_dist,
             metric=metric,
-            precomputed_knn=(knn_indices, knn_dists) if distance_matrix is not None else None,
-            init='spectral',
+            precomputed_knn=(knn_indices, knn_dists)
+            if distance_matrix is not None
+            else None,
+            init="spectral",
             random_state=self.random_state,
             verbose=True,
         )
-        print(f"Generating cuML UMAP embedding based on precomputed distances with {n_neighbors} neighbors, min_dist={min_dist}...")
+        print(
+            f"Generating cuML UMAP embedding based on precomputed distances with {n_neighbors} neighbors, min_dist={min_dist}..."
+        )
 
         # cuMLの仕様上、実データ X を渡す必要がある
-        umap_embedding = reducer.fit_transform(
-            X,
-            y=y if y is not None else None
-        )
+        umap_embedding = reducer.fit_transform(X, y=y if y is not None else None)
         return umap_embedding
 
-    def plot_trajectory_heatmap(self, x_norm, labels, title, filename, output_dir, z_clip=2.0, cmap='viridis'):
+    def plot_trajectory_heatmap(
+        self, x_norm, labels, title, filename, output_dir, z_clip=2.0, cmap="viridis"
+    ):
         """
         時系列遺伝子軌跡のクラスタリング結果をヒートマップとして描画・保存する。
 
@@ -372,12 +463,12 @@ class KinematicTrajectoryAnalyzer:
             vmax=z_clip,
             yticklabels=False,
             xticklabels=xticklabels,
-            rasterized=True # 高速化と軽量化に必須
+            rasterized=True,  # 高速化と軽量化に必須
         )
 
         # 境界線を引く
         for b in boundaries:
-            ax.axhline(b, color='white', lw=0.5)
+            ax.axhline(b, color="white", lw=0.5)
 
         plt.xlabel(f"Time Steps (0 -> {n_time_steps})", fontsize=12)
         plt.ylabel(f"Genes (n={x_norm.shape[0]}, Sorted by Cluster)", fontsize=12)
@@ -387,50 +478,72 @@ class KinematicTrajectoryAnalyzer:
 
         # 4. 保存
         save_path = os.path.join(output_dir, filename)
-        plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        plt.savefig(save_path, dpi=300, bbox_inches="tight")
         plt.close()
 
-    def cluster_hdbscan(self, distance_matrix, min_cluster_size=5):
-        """HDBSCANを用いた非パラメトリックな自動クラスタリング"""
-        print(f"HDBSCAN clustering with min_cluster_size={min_cluster_size}")
-        clusterer = hdbscan.HDBSCAN(
-            min_cluster_size=min_cluster_size,
-            metric='precomputed'
-        )
-        labels = clusterer.fit_predict(distance_matrix)
-        n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
-        print(f"HDBSCAN found {n_clusters} clusters.")
-        return labels, n_clusters
+    # def cluster_hdbscan(self, distance_matrix, min_cluster_size=5):
+    #     """HDBSCANを用いた非パラメトリックな自動クラスタリング"""
+    #     print(f"HDBSCAN clustering with min_cluster_size={min_cluster_size}")
+    #     clusterer = hdbscan.HDBSCAN(
+    #         min_cluster_size=min_cluster_size, metric="precomputed"
+    #     )
+    #     labels = clusterer.fit_predict(distance_matrix)
+    #     n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
+    #     print(f"HDBSCAN found {n_clusters} clusters.")
+    #     return labels, n_clusters
 
-    def cluster_leiden(self, distance_matrix=None, X=None, n_neighbors=15, resolution=1.0, metric='precomputed'):
+    def cluster_leiden(
+        self,
+        distance_matrix=None,
+        X=None,
+        n_neighbors=15,
+        resolution=1.0,
+        metric="precomputed",
+    ):
         """グラフベース：クラスタ数自動決定、UMAP構造と一致"""
-        print(f"Leiden clustering with n_neighbors={n_neighbors}, resolution={resolution}")
-        if metric == 'precomputed' and distance_matrix is None:
-            raise ValueError("distance_matrix must be provided when metric is 'precomputed'")
+        print(
+            f"Leiden clustering with n_neighbors={n_neighbors}, resolution={resolution}"
+        )
+        if metric == "precomputed" and distance_matrix is None:
+            raise ValueError(
+                "distance_matrix must be provided when metric is 'precomputed'"
+            )
         knn_graph = kneighbors_graph(
-            distance_matrix if metric == 'precomputed' else X,
+            distance_matrix if metric == "precomputed" else X,
             n_neighbors=n_neighbors,
-            mode='distance',
+            mode="distance",
             metric=metric,
-            include_self=False)
+            include_self=False,
+        )
         weights = np.exp(-knn_graph.data / np.median(knn_graph.data))
         knn_graph.data = weights
         sources, targets = knn_graph.nonzero()
         g = ig.Graph(edges=list(zip(sources, targets)), directed=False)
-        g.es['weight'] = knn_graph.data
-        partition = leidenalg.find_partition(g, leidenalg.RBConfigurationVertexPartition, weights=g.es['weight'], resolution_parameter=resolution)
+        g.es["weight"] = knn_graph.data
+        partition = leidenalg.find_partition(
+            g,
+            leidenalg.RBConfigurationVertexPartition,
+            weights=g.es["weight"],
+            resolution_parameter=resolution,
+        )
         labels = np.array(partition.membership)
         print(f"Leiden found {len(set(labels))} clusters.")
         return labels, len(set(labels))
 
-    def cluster_hdbscan(self, distance_matrix=None, X=None, min_cluster_size=5, metric='precomputed'):
+    def cluster_hdbscan(
+        self, distance_matrix=None, X=None, min_cluster_size=5, metric="precomputed"
+    ):
         """密度ベース：クラスタ数自動決定、ノイズ分離"""
         print(f"HDBSCAN clustering with min_cluster_size={min_cluster_size}")
-        if metric == 'precomputed' and distance_matrix is None:
-            raise ValueError("distance_matrix must be provided when metric is 'precomputed'")
+        if metric == "precomputed" and distance_matrix is None:
+            raise ValueError(
+                "distance_matrix must be provided when metric is 'precomputed'"
+            )
 
         clusterer = hdbscan.HDBSCAN(min_cluster_size=min_cluster_size, metric=metric)
-        labels = clusterer.fit_predict(distance_matrix.astype(np.float64) if metric == 'precomputed' else X)
+        labels = clusterer.fit_predict(
+            distance_matrix if metric == "precomputed" else X
+        )
         n_clusters = len(set(labels)) - (1 if -1 in labels else 0)
         print(f"HDBSCAN found {n_clusters} clusters.")
         return labels, n_clusters
@@ -442,7 +555,11 @@ class KinematicTrajectoryAnalyzer:
 
         print(f"Spectral clustering with n_clusters={n_clusters}")
         affinity_matrix = np.exp(-distance_matrix / np.median(distance_matrix))
-        spectral = SpectralClustering(n_clusters=n_clusters, affinity='precomputed', random_state=self.random_state)
+        spectral = SpectralClustering(
+            n_clusters=n_clusters,
+            affinity="precomputed",
+            random_state=self.random_state,
+        )
         labels = spectral.fit_predict(affinity_matrix)
         print(f"Spectral found {len(set(labels))} clusters.")
         return labels, len(set(labels))
@@ -460,8 +577,8 @@ class KinematicTrajectoryAnalyzer:
 
         agg_cluster = AgglomerativeClustering(
             n_clusters=n_clusters,
-            metric='precomputed',
-            linkage='average'  # 'ward' はユークリッド距離専用のためエラーになる
+            metric="precomputed",
+            linkage="average",  # 'ward' はユークリッド距離専用のためエラーになる
         )
 
         # 事前計算された距離行列をフィットさせる
