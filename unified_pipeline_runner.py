@@ -9,11 +9,14 @@ def main():
     parser.add_argument("--version", type=str, default="v13", help="Legacy version name (for backward compatibility)")
     parser.add_argument("--config", type=str, default=None, help="YAML config file")
     parser.add_argument("--out_dir", type=str, default=None, help="Output directory")
+    parser.add_argument("--target_name", type=str, default="", help="Target name to run")
     args = parser.parse_args()
 
     # Load config with legacy support
     if args.config:
         cfg = Config.from_yaml(args.config)
+        if args.target_name:
+            cfg.target_name = args.target_name
     else:
         cfg = Config()
 

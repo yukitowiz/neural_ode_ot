@@ -1,4 +1,4 @@
-from .data import load_data, filter_low_variance_genes
+from .data import load_data, filter_low_variance_genes, filter_protein_coding_genes
 from .models import (
     RobustCellAutoencoder,
     VariationalAutoencoder,
@@ -23,6 +23,7 @@ from .ot import build_ot_trajectory_highres
 __all__ = [
     "load_data",
     "filter_low_variance_genes",
+    "filter_protein_coding_genes",
     "RobustCellAutoencoder",
     "VariationalAutoencoder",
     "TimeAwareAutoencoder",

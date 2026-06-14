@@ -14,6 +14,7 @@ set -euo pipefail
 
 # Read config list from external file (one YAML path per line). Set CONFIG_LIST env var to override the default path.
 CONFIG_LIST=${CONFIG_LIST:-configs/config_list.txt}
+TARGET_NAME=${TARGET_NAME:-}
 
 if [[ ! -f "$CONFIG_LIST" ]]; then
   echo "Config list not found: $CONFIG_LIST"
@@ -52,4 +53,5 @@ echo "[INFO] Output dir: $out_dir"
 
 /home/tony/.pixi/bin/pixi run python unified_pipeline_runner.py \
   --config "$cfg" \
-  --out_dir "$out_dir"
+  --out_dir "$out_dir" \
+  --target-name "$TARGET_NAME"

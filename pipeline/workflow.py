@@ -95,6 +95,8 @@ from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
     plot_go_summary_barplot,
     plot_grn_top_hub_subnetwork,
+    plot_kinematic_pathways,
+    plot_grn_phase_portraits,
     plot_grn_top_hubs_table,
 )
 from target_gene_sets import (
@@ -219,6 +221,13 @@ class NeuralODEPipeline:
         self.logger.info(
             f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
         )
+        marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
+        gene_to_category = {}
+        for category, genes in marker_data["categories"].items():
+            for gene in genes:
+                gene_to_category[gene] = category
+        known_markers = marker_data["markers"]
+        self.logger.info(f"Known markers: {known_markers}")
 
         # ------------------------------------------------------------------
         # 1.5 TCA Integration (Optional Phase 1)
@@ -447,6 +456,8 @@ class NeuralODEPipeline:
             f"kinematic_umap_{method_name}_overlay.png",
             kinematics_dir,
             overlay_genes=True,
+            known_markers=known_markers,
+            novel_markers=novel_markers,
         )
         self.logger.info(
             f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{method_name}.png and {kinematics_dir}/kinematic_umap_{method_name}_overlay.png"
@@ -681,6 +692,8 @@ class NeuralODEPipeline:
                         kinematics_dir,
                         overlay_genes=True,
                         separate_noise=True,
+                        known_markers=known_markers,
+                        novel_markers=novel_markers,
                     )
                     self.logger.info(
                         f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png"
@@ -702,6 +715,8 @@ class NeuralODEPipeline:
                         f"kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png",
                         kinematics_dir,
                         overlay_genes=True,
+                        known_markers=known_markers,
+                        novel_markers=novel_markers,
                     )
                     self.logger.info(
                         f"UMAP plot saved to {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_umap_{target_name}_{method_name}_overlay_{distance}.png"
@@ -800,6 +815,8 @@ class NeuralODEPipeline:
                         kinematics_dir,
                         overlay_genes=True,
                         separate_noise=True,
+                        known_markers=known_markers,
+                        novel_markers=novel_markers,
                     )
                     self.logger.info(
                         f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
@@ -821,6 +838,8 @@ class NeuralODEPipeline:
                         f"kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png",
                         kinematics_dir,
                         overlay_genes=True,
+                        known_markers=known_markers,
+                        novel_markers=novel_markers,
                     )
                     self.logger.info(
                         f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
@@ -840,13 +859,6 @@ class NeuralODEPipeline:
         for i, top_indices in tqdm(
             cluster_representative_genes.items(), desc="Generating Cluster Summaries"
         ):
-            marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
-            gene_to_category = {}
-            for category, genes in marker_data["categories"].items():
-                for gene in genes:
-                    gene_to_category[gene] = category
-
-            known_markers = marker_data["markers"]
             cluster_to_target_with_category = {}
             gene_names_list = list(adata_train.var_names)
 
@@ -1035,45 +1047,7 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
         # ------------------------------------------------------------------
-        # 9. SINDy Cluster Analysis
-        # ------------------------------------------------------------------
-        self.logger.info("Running cluster-wise SINDy analysis")
-        sindy_cluster_results = {}
-        try:
-            raw_sindy_results = run_cluster_sindy_analysis(
-                x_traj,
-                cluster_representative_genes,
-                t_continuous.numpy(),
-                adata_train,
-                self.cfg.sindy,
-            )
-            sindy_cluster_results = {}
-            for k, v in raw_sindy_results.items():
-                sindy_cluster_results[int(k)] = v
-            # Save JSON format (for data processing)
-            with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
-                json.dump(sindy_cluster_results, f, indent=2)
-
-            # Save text format (for readability) - split by cluster
-            all_equations = []
-            for c, result in sindy_cluster_results.items():
-                txt_file = os.path.join(out_dir, f"sindy_cluster_{c}_equations.txt")
-                with open(txt_file, "w") as f:
-                    eq_str = result.get("equations", "N/A")
-                    f.write(f"Cluster {c} Equations\n")
-                    f.write("=" * 40 + "\n")
-                    f.write(eq_str + "\n")
-                all_equations.append((c, eq_str))
-
-            # Save unified text file
-            with open(os.path.join(out_dir, "sindy_equations.txt"), "w") as f:
-                for c, eq_str in all_equations:
-                    f.write(f"Cluster {c}:\n{eq_str}\n\n")
-        except Exception as e:
-            self.logger.warning(f"Cluster SINDy analysis failed: {e}")
-
-        # ------------------------------------------------------------------
-        # 10. Visualizations (General)
+        # Visualizations (General)
         # ------------------------------------------------------------------
         if not self.cfg.outputs.save_plots:
             self.logger.info("Skipping visualizations (outputs.save_plots is False)")
@@ -1264,26 +1238,6 @@ class NeuralODEPipeline:
                 f"plot_hierarchical_clustermap_time_ordered failed: {e}"
             )
 
-        try:
-            if self.cfg.plots.hierarchical_clustermap_sindy_annotated:
-                plot_hierarchical_clustermap_sindy_annotated(
-                    pred_x_node,
-                    adata_train,
-                    kinematics_dir,
-                    cluster_labels=cluster_labels_dyn,
-                    sindy_cluster_results=sindy_cluster_results,
-                    n_genes_show=self.cfg.plots.top_n_heatmap,
-                )
-                self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
-            else:
-                self.logger.debug(
-                    "hierarchical_clustermap_sindy_annotated disabled in cfg.plots"
-                )
-        except Exception as e:
-            self.logger.warning(
-                f"plot_hierarchical_clustermap_sindy_annotated failed: {e}"
-            )
-
         # Phase portrait
         try:
             plot_phase_portrait(pred_x_node, kinematics_dir)
@@ -1386,7 +1340,7 @@ class NeuralODEPipeline:
             self.logger.warning(f"save_marker_plots failed: {e}")
 
         # ------------------------------------------------------------------
-        # 11. GRN & Functional Enrichment (optional, heavy)
+        # GRN & Functional Enrichment
         # ------------------------------------------------------------------
         if getattr(self.cfg, "grn", None) and self.cfg.grn.enabled:
             self.logger.info("Running GRN inference and enrichment (this may be slow)")
@@ -1550,7 +1504,65 @@ class NeuralODEPipeline:
                 )
 
         # ------------------------------------------------------------------
-        # 12. SINDy Global Grid Search
+        # SINDy Cluster Analysis
+        # ------------------------------------------------------------------
+        self.logger.info("Running cluster-wise SINDy analysis")
+        sindy_cluster_results = {}
+        try:
+            raw_sindy_results = run_cluster_sindy_analysis(
+                x_traj,
+                cluster_representative_genes,
+                t_continuous.numpy(),
+                adata_train,
+                self.cfg.sindy,
+            )
+            sindy_cluster_results = {}
+            for k, v in raw_sindy_results.items():
+                sindy_cluster_results[int(k)] = v
+            # Save JSON format (for data processing)
+            with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
+                json.dump(sindy_cluster_results, f, indent=2)
+
+            # Save text format (for readability) - split by cluster
+            all_equations = []
+            for c, result in sindy_cluster_results.items():
+                txt_file = os.path.join(out_dir, f"sindy_cluster_{c}_equations.txt")
+                with open(txt_file, "w") as f:
+                    eq_str = result.get("equations", "N/A")
+                    f.write(f"Cluster {c} Equations\n")
+                    f.write("=" * 40 + "\n")
+                    f.write(eq_str + "\n")
+                all_equations.append((c, eq_str))
+
+            # Save unified text file
+            with open(os.path.join(out_dir, "sindy_equations.txt"), "w") as f:
+                for c, eq_str in all_equations:
+                    f.write(f"Cluster {c}:\n{eq_str}\n\n")
+        except Exception as e:
+            self.logger.warning(f"Cluster SINDy analysis failed: {e}")
+
+        try:
+            if self.cfg.plots.hierarchical_clustermap_sindy_annotated:
+                plot_hierarchical_clustermap_sindy_annotated(
+                    pred_x_node,
+                    adata_train,
+                    kinematics_dir,
+                    cluster_labels=cluster_labels_dyn,
+                    sindy_cluster_results=sindy_cluster_results,
+                    n_genes_show=self.cfg.plots.top_n_heatmap,
+                )
+                self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
+            else:
+                self.logger.debug(
+                    "hierarchical_clustermap_sindy_annotated disabled in cfg.plots"
+                )
+        except Exception as e:
+            self.logger.warning(
+                f"plot_hierarchical_clustermap_sindy_annotated failed: {e}"
+            )
+
+        # ------------------------------------------------------------------
+        # SINDy Global Grid Search
         # ------------------------------------------------------------------
         sindy_diag: dict | None = None
         thresholds_grid = self.cfg.sindy.thresholds_grid

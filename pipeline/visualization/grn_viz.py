@@ -157,7 +157,7 @@ def plot_grn_top_hubs_table(top_hubs: list[tuple[str, float]], out_dir: str, fna
 
 import pickle
 
-def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[pd.DataFrame], out_dir: str, top_n: int = 10) -> None:
+def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[pd.DataFrame], out_dir: str, top_n: int = 30) -> None:
     """Plot subnetwork around top hubs. Accepts either a pkl graph_path or a filtered network_df.
 
     network_df expected columns: ['TF','target','importance']
@@ -223,7 +223,7 @@ def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[
         warnings.warn(f"Failed to draw GRN subnetwork: {e}")
 
 
-def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "gsea_enrichment_map.png", top_n: int = 25) -> None:
+def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "gsea_enrichment_map.png", top_n: int = 30) -> None:
     os.makedirs(out_dir, exist_ok=True)
     if enrich_res_df is None or enrich_res_df.empty:
         return
@@ -303,7 +303,7 @@ def plot_enrichment_map(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = 
     _plot_map(df_filtered, "filtered", is_filtered=True)
 
 
-def plot_go_summary_barplot(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "go_enrichment_summary.png", top_n: int = 20) -> None:
+def plot_go_summary_barplot(enrich_res_df: pd.DataFrame, out_dir: str, fname: str = "go_enrichment_summary.png", top_n: int = 30) -> None:
     """Simple bar plot of top enrichment terms."""
     os.makedirs(out_dir, exist_ok=True)
     if enrich_res_df is None or enrich_res_df.empty:

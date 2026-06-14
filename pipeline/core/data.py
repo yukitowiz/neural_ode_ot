@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
 import anndata as ad
 import numpy as np
 import torch
@@ -19,6 +20,28 @@ def filter_low_variance_genes(x: torch.Tensor, percentile: float = 30.0):
     mask = variances >= threshold
     return mask, variances
 
+def filter_protein_coding_genes(adata, hgnc_protein_coding_file="protein-coding_gene.txt"):
+    """
+    HGNCのリストを用いて、adataをタンパク質コード遺伝子のみに絞り込む。
+    ※ 事前に https://www.genenames.org/download/statistics-and-files/ から
+       "protein-coding gene" のtxtファイルをダウンロードしておく想定です。
+    """
+    print(f"Original shape: {adata.shape}")
+
+    try:
+        # HGNCのリストを読み込む (symbol列に遺伝子名が入っている想定)
+        hgnc_df = pd.read_csv(hgnc_protein_coding_file, sep='\t', dtype=str)
+        protein_coding_genes = set(hgnc_df['symbol'].dropna())
+
+        # adata.var_names と一致するものだけを残す
+        valid_genes = [g for g in adata.var_names if g in protein_coding_genes]
+        adata_filtered = adata[:, valid_genes].copy()
+
+        print(f"Filtered to protein-coding genes. New shape: {adata_filtered.shape}")
+        return adata_filtered
+    except Exception as e:
+        print(f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}")
+        return adata
 
 def load_data(cfg: DataConfig):
     all_path = Path(cfg.gtex_all_h5ad)
@@ -52,6 +75,13 @@ def load_data(cfg: DataConfig):
         adata_train = adata_train[:, mask].copy()
         adata_test = adata_test[:, mask].copy()
         x_tr_raw = x_tr_raw[:, mask]
+    if cfg.filtering.filter_protein_coding_genes_file_path:
+        adata_train = filter_protein_coding_genes(adata_train, cfg.filtering.filter_protein_coding_genes_file_path)
+        if adata_test:
+            adata_test = filter_protein_coding_genes(adata_test, cfg.filtering.filter_protein_coding_genes_file_path)
+        x_tr_raw = (
+            adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
+        )
 
     scaler = StandardScaler()
     x_tr_sc = scaler.fit_transform(x_tr_raw)

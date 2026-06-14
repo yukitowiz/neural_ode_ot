@@ -14,36 +14,62 @@ import cuml.manifold.umap as umap
 from .base import save_plot
 from target_gene_sets import genes_in_data
 
-def plot_umap(adata_train, emb, labels, title:str, filename:str, out_dir: str, overlay_genes=False, separate_noise=False):
-    marker_groups = genes_in_data(adata_train.var_names)
-    marker_idx_list = [
-        i for i, g in enumerate(adata_train.var_names)
-        if any(g in genes for genes in marker_groups.values())
-    ]
-
+def plot_umap(
+    adata_train, emb, labels, title: str, filename: str, out_dir: str,
+    overlay_genes: bool = False, separate_noise: bool = False,
+    known_markers: list | None = None, novel_markers: list | None = None,
+) -> None:
     fig, ax = plt.subplots(figsize=(10, 8))
+    # --- 1. 背景のUMAP散布図を描画 ---
     if separate_noise:
         noise_mask = (labels == -1)
         ax.scatter(emb[noise_mask, 0], emb[noise_mask, 1], c='lightgray', s=20, label='Noise', alpha=0.3)
         sc = ax.scatter(emb[~noise_mask, 0], emb[~noise_mask, 1], c=labels[~noise_mask], cmap="Spectral", s=50, alpha=0.6)
     else:
         sc = ax.scatter(emb[:, 0], emb[:, 1], c=labels, cmap="Spectral", s=50, alpha=0.6)
+
+    # --- 2. 遺伝子のオーバーレイ ---
     if overlay_genes:
-        for idx in marker_idx_list:
-            g = adata_train.var_names[idx]
-            ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=40,
-                       edgecolors="black", linewidth=1.5, zorder=5)
-            ax.annotate(
-                f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),
-                xytext=(5, 5), textcoords="offset points", fontsize=5, fontweight="normal",
-                bbox=dict(boxstyle="round,pad=0.1", facecolor="yellow", alpha=0.5),
-            )
-    ax.set_title(title, fontsize=12, fontweight="bold")
-    ax.set_xlabel("UMAP 1")
-    ax.set_ylabel("UMAP 2")
-    plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
-    ax.grid(True, alpha=0.3)
-    save_plot(fig, os.path.join(out_dir, filename))
+        # Known Markers の描画 (赤色の丸)
+        if known_markers:
+            # adata_train に存在する既知マーカーのインデックスを取得
+            known_idx_list = [adata_train.var_names.get_loc(g) for g in known_markers if g in adata_train.var_names]
+
+            for idx in known_idx_list:
+                g = adata_train.var_names[idx]
+                ax.scatter(emb[idx, 0], emb[idx, 1], color="red", s=60, marker="o",
+                            edgecolors="black", linewidth=1.5, zorder=5)
+                ax.annotate(
+                    f"{g} (C{labels[idx]})", (emb[idx, 0], emb[idx, 1]),
+                    xytext=(5, 5), textcoords="offset points", fontsize=6, fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.1", facecolor="#ffcccc", alpha=0.7, edgecolor="red"),
+                )
+
+        # Novel Markers の描画 (青色の星)
+        if novel_markers:
+            # adata_train に存在する新規マーカーのインデックスを取得
+            novel_idx_list = [adata_train.var_names.get_loc(g) for g in novel_markers if g in adata_train.var_names]
+
+            # Known と被っている場合は Novel 側から除外 (描画の重複を防ぐ)
+            if known_markers:
+                novel_idx_list = [idx for idx in novel_idx_list if adata_train.var_names[idx] not in known_markers]
+
+            for idx in novel_idx_list:
+                g = adata_train.var_names[idx]
+                ax.scatter(emb[idx, 0], emb[idx, 1], color="cyan", s=100, marker="*",
+                            edgecolors="black", linewidth=1.0, zorder=6)
+                ax.annotate(
+                    f"{g}", (emb[idx, 0], emb[idx, 1]),
+                    xytext=(-5, -10), textcoords="offset points", fontsize=6, fontweight="bold", color="darkblue",
+                    bbox=dict(boxstyle="round,pad=0.1", facecolor="#ccffff", alpha=0.7, edgecolor="blue"),
+                )
+
+        ax.set_title(title, fontsize=12, fontweight="bold")
+        ax.set_xlabel("UMAP 1")
+        ax.set_ylabel("UMAP 2")
+        plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
+        ax.grid(True, alpha=0.3)
+        save_plot(fig, os.path.join(out_dir, filename))
 
 def plot_kinematic_ablation_umap(
     pred_x_node: np.ndarray,

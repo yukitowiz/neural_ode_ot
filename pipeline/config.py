@@ -14,8 +14,9 @@ except ImportError as exc:
 
 @dataclass
 class GeneFilteringConfig:
-    filter_low_variance: bool = False
+    filter_low_variance: bool = True
     variance_percentile: float = 30.0
+    filter_protein_coding_genes_file_path: str | None = "data/protein-coding_gene.txt"
     n_hvg: int | None = None
 
 

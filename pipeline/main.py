@@ -16,7 +16,6 @@ def main() -> None:
     if args.dry_run:
         print(cfg)
         return
-
     pipeline = NeuralODEPipeline(cfg)
     pipeline.run()
 
