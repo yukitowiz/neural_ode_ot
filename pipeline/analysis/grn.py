@@ -123,9 +123,9 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
             expr_df = adata
 
         # Run decoupler with DataFrame
-        res = dc.run_ulm(mat=expr_df, net=net, verbose=False)
+        res = dc.mt.ulm(mat=expr_df, net=net, verbose=False)
 
-        # dc.run_ulm usually returns (estimate, pvals) as DataFrames by default if mat is a DataFrame
+        # dc.mt.ulm usually returns (estimate, pvals) as DataFrames by default if mat is a DataFrame
         if isinstance(res, tuple) and len(res) == 2:
             tf_acts = res[0]
         else:

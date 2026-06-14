@@ -1040,7 +1040,7 @@ class NeuralODEPipeline:
         self.logger.info("Running cluster-wise SINDy analysis")
         sindy_cluster_results = {}
         try:
-            sindy_cluster_results = run_cluster_sindy_analysis(
+            raw_sindy_results = run_cluster_sindy_analysis(
                 x_traj,
                 cluster_representative_genes,
                 t_continuous.numpy(),
@@ -1453,6 +1453,20 @@ class NeuralODEPipeline:
                                     self.logger.info("Saved GO summary barplot")
                                 except Exception as e:
                                     self.logger.debug(f"GO summary barplot failed: {e}")
+                                try:
+                                    # t_continuous がテンソルの場合は .cpu().numpy() で渡してください
+                                    # mean_pred_x と t_plot は事前の推論ブロックから渡されると仮定
+                                    plot_kinematic_pathways(
+                                        go_res_df=go_res,
+                                        adata_train=grn_adata,
+                                        mean_pred_x=mean_pred_x,
+                                        t_plot=t_continuous.numpy(), # t_plot の変数名に合わせてください
+                                        out_dir=grn_out_dir,
+                                        top_n=5
+                                    )
+                                    self.logger.info("Saved Kinematic Pathway Velocity plot")
+                                except Exception as e:
+                                    self.logger.warning(f"Kinematic Pathway Velocity plot failed: {e}")
                         except Exception as e:
                             self.logger.error(
                                 f"GO enrichment failed:\n{traceback.format_exc()}"
@@ -1499,7 +1513,18 @@ class NeuralODEPipeline:
                                 top_n=self.cfg.grn.top_hubs_n,
                             )
                             self.logger.info("Saved GRN subnetwork visualization")
-
+                            try:
+                                plot_grn_phase_portraits(
+                                    network_df=network_df,
+                                    adata_train=grn_adata,
+                                    mean_pred_x=mean_pred_x,
+                                    t_plot=t_continuous.numpy(), # t_plot の変数名に合わせてください
+                                    out_dir=grn_out_dir,
+                                    top_n_hubs=4
+                                )
+                                self.logger.info("Saved GRN Phase Portrait visualization")
+                            except Exception as e:
+                                self.logger.warning(f"GRN Phase Portrait visualization failed: {e}")
                     except Exception as e:
                         self.logger.error(
                             f"GRN visualization failed:\n{traceback.format_exc()}"
