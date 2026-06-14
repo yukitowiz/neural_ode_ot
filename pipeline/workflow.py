@@ -130,7 +130,8 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
 
         if len(indices) > 0:
             # 2. 高次元の軌跡データを取得
-            cluster_data = plot_trajectory[indices]
+            plot_trajectory_np = np.asarray(plot_trajectory)
+            cluster_data = plot_trajectory_np[indices]
 
             # 3. クラスタ内のすべての点同士の距離行列を計算（高次元で計算！）
             # dist_matrix は [N, N] の形状 (Nはクラスタ内の遺伝子数)
