@@ -45,8 +45,12 @@ def plot_kinematic_pathways(go_res_df, adata_train, mean_pred_x, t_plot, out_dir
         if len(term) > 40: term = term[:37] + "..."
 
         raw_genes = row.get(genes_col, "")
-        genes = [g.strip() for g in raw_genes.split(',')] if isinstance(raw_genes, str) else list(raw_genes)
-
+        if isinstance(raw_genes, str):
+            # ';' や ',' など複数の区切り文字に対応し、余計な空白を削除
+            import re
+            genes = [g.strip() for g in re.split(r'[;,]', raw_genes) if g.strip()]
+        else:
+            genes = list(raw_genes)
         # 該当経路の遺伝子インデックスを取得
         gene_indices = [adata_train.var_names.get_loc(g) for g in genes if g in adata_train.var_names]
         if not gene_indices:

@@ -190,6 +190,8 @@ class NeuralODEPipeline:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.cfg.output_dir += f"_{self.cfg.target_name}_{self.cfg.method_name}"
+        if cfg.data.use_integrated_data:
+            self.cfg.output_dir += "_integrated"
         Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
         self.logger = Logger(cfg.output_dir, cfg.verbose)
         fix_seeds(seed=self.cfg.seed)
@@ -423,11 +425,10 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        x_traj, v_traj, a_traj, x_norm, v_norm, a_norm, dynamic_features = (
+        x_traj, v_traj, a_traj, _, _, _, dynamic_features = (
             compute_dynamic_features(mean_pred_x)
         )
         self.logger.info(f"x_traj.shape {x_traj.shape}")
-        self.logger.info(f"x_norm.shape {x_norm.shape}")
 
         kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
             dynamic_features,
@@ -471,8 +472,7 @@ class NeuralODEPipeline:
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
         target_trajectories = {
             "x_gene_features": x_gene_features,  # [genes, T * cells]
-            "NODE_trajectory": x_traj,  # [genes, T]
-            "position": x_norm,  # [genes, T]
+            "position": x_traj,  # [genes, T]
             "velocity": v_traj,
             "acceleration": a_traj,
             "integrated": (x_traj, v_traj, a_traj),
@@ -493,7 +493,7 @@ class NeuralODEPipeline:
             self.logger.info(f"Computing distance matrix for {target_name}...")
             if distance == "l1":
                 if target_name == "integrated":
-                    x_norm, v_norm, a_norm = target_trajectory
+                    x_traj, v_traj, a_traj = target_trajectory
                     distance_matrix_cache_pos_path = os.path.join(
                         self.cfg.data.data_root, f"distance_matrix_position.npy"
                     )
@@ -504,81 +504,54 @@ class NeuralODEPipeline:
                         self.cfg.data.data_root, f"distance_matrix_acceleration.npy"
                     )
                     self.logger.info(f"Compute distance matrix for position...")
-                    if os.path.exists(distance_matrix_cache_pos_path):
+                    self.logger.info(
+                        f"Computing {distance_matrix_cache_pos_path} for position..."
+                    )
+                    distance_matrix_pos = (
+                        analyzer.compute_integrated_kinematic_distance_closed(
+                            x_traj
+                        )
+                    )
+                    with save_lock:
                         self.logger.info(
-                            f"Loading {distance_matrix_cache_pos_path} for position from cache..."
+                            f"Saving {distance_matrix_cache_pos_path} for position to cache..."
                         )
-                        distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
+                        np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
                         self.logger.info(
-                            f"Loaded {distance_matrix_cache_pos_path} for position from cache."
+                            f"Saved {distance_matrix_cache_pos_path} for position to cache."
                         )
-                    else:
-                        self.logger.info(
-                            f"Computing {distance_matrix_cache_pos_path} for position..."
-                        )
-                        distance_matrix_pos = (
-                            analyzer.compute_integrated_kinematic_distance_closed(
-                                x_norm
-                            )
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_pos_path} for position to cache..."
-                            )
-                            np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_pos_path} for position to cache."
-                            )
                     self.logger.info(f"Compute distance matrix for velocity...")
-                    if os.path.exists(distance_matrix_cache_vel_path):
+                    self.logger.info(f"Computing distance matrix for velocity...")
+                    distance_matrix_vel = (
+                        analyzer.compute_integrated_kinematic_distance_closed(
+                            v_traj
+                        )
+                    )
+                    with save_lock:
                         self.logger.info(
-                            f"Loading {distance_matrix_cache_vel_path} for velocity from cache..."
+                            f"Saving {distance_matrix_cache_vel_path} for velocity to cache..."
                         )
-                        distance_matrix_vel = np.load(distance_matrix_cache_vel_path)
+                        np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
                         self.logger.info(
-                            f"Loaded {distance_matrix_cache_vel_path} for velocity from cache."
+                            f"Saved {distance_matrix_cache_vel_path} for velocity to cache."
                         )
-                    else:
-                        self.logger.info(f"Computing distance matrix for velocity...")
-                        distance_matrix_vel = (
-                            analyzer.compute_integrated_kinematic_distance_closed(
-                                v_norm
-                            )
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_vel_path} for velocity to cache..."
-                            )
-                            np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_vel_path} for velocity to cache."
-                            )
                     self.logger.info(f"Compute distance matrix for acceleration...")
-                    if os.path.exists(distance_matrix_cache_acc_path):
+                    self.logger.info(
+                        f"Computing distance matrix for acceleration..."
+                    )
+                    distance_matrix_acc = (
+                        analyzer.compute_integrated_kinematic_distance_closed(
+                            a_traj
+                        )
+                    )
+                    with save_lock:
                         self.logger.info(
-                            f"Loading {distance_matrix_cache_acc_path} for acceleration from cache..."
+                            f"Saving {distance_matrix_cache_acc_path} for acceleration to cache..."
                         )
-                        distance_matrix_acc = np.load(distance_matrix_cache_acc_path)
+                        np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
                         self.logger.info(
-                            f"Loaded {distance_matrix_cache_acc_path} for acceleration from cache."
+                            f"Saved {distance_matrix_cache_acc_path} for acceleration to cache."
                         )
-                    else:
-                        self.logger.info(
-                            f"Computing distance matrix for acceleration..."
-                        )
-                        distance_matrix_acc = (
-                            analyzer.compute_integrated_kinematic_distance_closed(
-                                a_norm
-                            )
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_acc_path} for acceleration to cache..."
-                            )
-                            np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_acc_path} for acceleration to cache."
-                            )
                     distance_matrix = (
                         distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
                     )
@@ -599,7 +572,7 @@ class NeuralODEPipeline:
             else:
                 from sklearn.metrics.pairwise import pairwise_distances
 
-                # x_norm: shape (n_genes, n_time_steps)
+                # x_traj: shape (n_genes, n_time_steps)
                 if target_name == "integrated":
                     distance_matrix = pairwise_distances(
                         dynamic_features, metric="cosine"
@@ -729,7 +702,7 @@ class NeuralODEPipeline:
                 )
 
                 # analyzer.plot_trajectory_heatmap(
-                #     x_norm=target_trajectory if target_name != "integrated" else target_trajectory[0],
+                #     x_traj=target_trajectory if target_name != "integrated" else target_trajectory[0],
                 #     labels=current_labels,
                 #     title=heatmap_title,
                 #     filename=heatmap_filename,
@@ -1311,14 +1284,12 @@ class NeuralODEPipeline:
             # Additional marker analysis plots
             try:
                 gene_trajectories = mean_pred_x.T  # [genes, T]
-                scaler_g = StandardScaler()
-                gene_trajectories_norm = scaler_g.fit_transform(gene_trajectories.T).T
 
                 plot_marker_cluster_summary(
                     available_markers,
                     adata_train,
                     cluster_labels_dyn,
-                    gene_trajectories_norm,
+                    gene_trajectories,
                     kinematics_dir,
                 )
                 plot_marker_trajectory_comparison(

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import scanpy as sc
+
 import pandas as pd
 import anndata as ad
 import numpy as np
@@ -44,8 +46,12 @@ def filter_protein_coding_genes(adata, hgnc_protein_coding_file="protein-coding_
         return adata
 
 def load_data(cfg: DataConfig):
+    if cfg.use_integrated_data:
+        brain_path = Path(cfg.brain_integrated_h5ad)
+    else:
+        brain_path = Path(cfg.gtex_brain_h5ad)
     all_path = Path(cfg.gtex_all_h5ad)
-    brain_path = Path(cfg.gtex_brain_h5ad)
+
     if not all_path.exists() or not brain_path.exists():
         raise FileNotFoundError(
             f"Required H5AD files not found: {all_path}, {brain_path}"
@@ -53,6 +59,11 @@ def load_data(cfg: DataConfig):
 
     adata_all = ad.read_h5ad(str(all_path))
     adata_brain = ad.read_h5ad(str(brain_path))
+    if cfg.use_integrated_data:
+        print("Performing batch correction (ComBat)...")
+        sc.pp.combat(adata_brain, key='batch')
+    sc.pp.scale(adata_all, max_value=cfg.scale_max_value)
+    sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
     adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
 
     test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (

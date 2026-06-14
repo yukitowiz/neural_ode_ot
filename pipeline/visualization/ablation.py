@@ -70,6 +70,25 @@ def plot_umap(
         plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
         ax.grid(True, alpha=0.3)
         save_plot(fig, os.path.join(out_dir, filename))
+        try:
+            # obs に age_numerical 等の年齢の数値が入っていると仮定
+            age_values = adata_train.obs["age_numerical"].values
+
+            fig, ax = plt.subplots(figsize=(10, 8))
+            # 年齢をカラーマップ(viridisやcoolwarm)にマッピング
+            sc_age = ax.scatter(emb[:, 0], emb[:, 1],
+                                c=age_values, cmap="viridis", s=50, alpha=0.6)
+            ax.set_title(f"Kinematic Trajectory UMAP (Colored by Age)", fontsize=12, fontweight="bold")
+            ax.set_xlabel("UMAP 1")
+            ax.set_ylabel("UMAP 2")
+            plt.colorbar(sc_age, ax=ax, label="Age (Years)")
+            ax.grid(True, alpha=0.3)
+
+            age_umap_filename = f"{os.path.basename(filename)}_colored_by_age.png"
+            save_plot(fig, os.path.join(kinematics_dir, age_umap_filename))
+            print(f"Saved UMAP colored by Age: {age_umap_filename}")
+        except Exception as e:
+            print(f"Failed to plot UMAP colored by Age: {e}")
 
 def plot_kinematic_ablation_umap(
     pred_x_node: np.ndarray,
@@ -119,7 +138,7 @@ def plot_kinematic_ablation_umap(
             i for i, g in enumerate(adata_train.var_names)
             if any(g in genes for genes in marker_groups.values())
         ]
-        plot_umap(emb, labels, marker_idx_list, title, filename, outdir)
+        plot_umap(emb, labels, marker_idx_list, title, filename, out_dir)
 
     pd.DataFrame(summary_rows).to_csv(os.path.join(out_dir, "kinematic_umap_ablation_summary.csv"), index=False)
 

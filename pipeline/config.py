@@ -23,6 +23,9 @@ class GeneFilteringConfig:
 @dataclass
 class DataConfig:
     data_root: str = "./data"
+    use_integrated_data: bool = True
+    scale_max_value: float = 10.0
+    brain_integrated_h5ad: str = f"{data_root}/brain_aging_integrated.h5ad"
     gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
     gtex_brain_h5ad: str = f"{data_root}/gtex_brain.h5ad"
     known_plasticity_markers: str = f"{data_root}/known_plasticity_markers.json"
