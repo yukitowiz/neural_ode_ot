@@ -222,7 +222,7 @@ class Config:
     causal: CausalConfig = field(default_factory=CausalConfig)
     output_dir: str = "./results_merged"
     method_name: str = "leiden"
-    target_name: str = "position"
+    target_name: str = "position" # "x_gene_features", "NODE_trajectory", "position", "velocity", "acceleration", "integrated", "dynamic_features"
     device: str = "cpu"
     verbose: bool = True
     seed: int = 42

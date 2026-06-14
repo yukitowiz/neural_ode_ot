@@ -69,13 +69,13 @@ def save_marker_plots(
         ax.fill_between(t_plot,
                         mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
                         mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
-                        color="red", alpha=0.2, label="Uncertainty (95% CI)")
+                        color="red", alpha=0.2, label="Uncertainty")
         ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2, label="Mean Trajectory")
         ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=10, label="Train Cells")
-        if test_mask.any():
+        if test_mask is not None and test_mask.any():
             ax.scatter(t_test_np[test_mask], x_test_np[test_mask, idx],
                        color="green", alpha=0.1, s=10, label="Test Cells")
-        ax.set_title(f"Predicted Trajectory: {marker} (Raw Scale)")
+        ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age (Numerical)")
         ax.set_ylabel("Expression Level")
         ax.legend(loc="upper right")
@@ -93,7 +93,7 @@ def save_marker_plots(
                         color="red", alpha=0.2)
         ax.plot(t_plot, mean_norm, color="red", linewidth=2)
         ax.scatter(t_train_np, train_norm, color="blue", alpha=0.1, s=10)
-        if test_mask.any():
+        if test_mask is not None and test_mask.any():
             test_norm = (x_test_np[test_mask, idx] - marker_mean) / marker_std
             ax.scatter(t_test_np[test_mask], test_norm, color="green", alpha=0.1, s=10)
         ax.set_title(f"Predicted Trajectory: {marker} (Z-score Normalized)")
@@ -110,10 +110,10 @@ def save_marker_plots(
                         mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
                         color="red", alpha=0.15)
         ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=8)
-        if test_mask.any():
+        if test_mask is not None and test_mask.any():
             ax.scatter(t_test_np[test_mask], x_test_np[test_mask, idx],
                        color="green", alpha=0.1, s=8)
-        ax.set_title(f"Predicted Trajectory: {marker} (Raw Dot)")
+        ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age (Numerical)")
         ax.set_ylabel("Expression Level")
         _save(fig, os.path.join(out_dir, f"trajectory_raw_dot_{marker}.png"))
@@ -124,7 +124,7 @@ def save_marker_plots(
         ax.fill_between(t_plot, mean_norm - 2 * std_norm, mean_norm + 2 * std_norm,
                         color="red", alpha=0.15)
         ax.scatter(t_train_np, train_norm, color="blue", alpha=0.1, s=8)
-        if test_mask.any():
+        if test_mask is not None and test_mask.any():
             test_norm = (x_test_np[test_mask, idx] - marker_mean) / marker_std
             ax.scatter(t_test_np[test_mask], test_norm, color="green", alpha=0.1, s=8)
         ax.set_title(f"Predicted Trajectory: {marker} (Z-score Dot)")
@@ -149,7 +149,7 @@ def save_marker_plots(
                     pc.set_alpha(0.3)
             except Exception as exc:
                 warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
-        if test_mask.any():
+        if test_mask is not None and test_mask.any():
             uniq_test_ages = np.unique(t_test_np[test_mask])
             test_data = [x_test_np[(t_test_np == a) & test_mask, idx] for a in uniq_test_ages]
             if test_data:
@@ -176,7 +176,8 @@ def save_marker_plots(
             r = pearsonr(marker_traj, ti)[0] if (np.std(ti) > 1e-6 and np.std(marker_traj) > 1e-6) else 0.0
             corrs.append(r)
         corrs = np.array(corrs)
-        top_idx = np.argsort(corrs)[-3:][::-1]
+        n_genes = 3
+        top_idx = np.argsort(corrs)[-n_genes:][::-1]
         colors_sim = ["blue", "green", "orange"]
 
         fig, ax = plt.subplots(figsize=(10, 5))
@@ -189,31 +190,31 @@ def save_marker_plots(
                             color=colors_sim[j], alpha=0.1)
             ax.plot(t_plot, sim, color=colors_sim[j], linestyle="--",
                     label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
-        ax.set_title(f"Trajectories Similar to {marker} (Raw Scale)")
+        ax.set_title(f"Trajectories Similar to {marker}")
         ax.set_xlabel("Age (Numerical)")
         ax.set_ylabel("Expression Level")
         ax.legend(bbox_to_anchor=(1.05, 1), loc="upper right")
         _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw.png"))
 
-        fig, ax = plt.subplots(figsize=(10, 5))
-        mmean, mstd_val = marker_traj.mean(), marker_traj.std() + 1e-8
-        mt = (marker_traj - mmean) / mstd_val
-        ms = std_pred_x[:, idx] / mstd_val
-        ax.fill_between(t_plot, mt - 2 * ms, mt + 2 * ms, color="black", alpha=0.1)
-        ax.plot(t_plot, mt, color="black", linewidth=3, label=f"{marker} (Target)")
-        for j, gi in enumerate(top_idx):
-            sim = mean_pred_x[:, gi]
-            smean, sstd = sim.mean(), sim.std() + 1e-8
-            st = (sim - smean) / sstd
-            ss = std_pred_x[:, gi] / sstd
-            ax.fill_between(t_plot, st - 2 * ss, st + 2 * ss, color=colors_sim[j], alpha=0.1)
-            ax.plot(t_plot, st, color=colors_sim[j], linestyle="--",
-                    label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
-        ax.set_title(f"Trajectories Similar to {marker} (Z-score normalized)")
-        ax.set_xlabel("Age (Numerical)")
-        ax.set_ylabel("Normalized Expression Level")
-        ax.legend(bbox_to_anchor=(1.05, 1), loc="upper right")
-        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_norm.png"))
+        # fig, ax = plt.subplots(figsize=(10, 5))
+        # mmean, mstd_val = marker_traj.mean(), marker_traj.std() + 1e-8
+        # mt = (marker_traj - mmean) / mstd_val
+        # ms = std_pred_x[:, idx] / mstd_val
+        # ax.fill_between(t_plot, mt - 2 * ms, mt + 2 * ms, color="black", alpha=0.1)
+        # ax.plot(t_plot, mt, color="black", linewidth=3, label=f"{marker} (Target)")
+        # for j, gi in enumerate(top_idx):
+        #     sim = mean_pred_x[:, gi]
+        #     smean, sstd = sim.mean(), sim.std() + 1e-8
+        #     st = (sim - smean) / sstd
+        #     ss = std_pred_x[:, gi] / sstd
+        #     ax.fill_between(t_plot, st - 2 * ss, st + 2 * ss, color=colors_sim[j], alpha=0.1)
+        #     ax.plot(t_plot, st, color=colors_sim[j], linestyle="--",
+        #             label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
+        # ax.set_title(f"Trajectories Similar to {marker} (Z-score normalized)")
+        # ax.set_xlabel("Age (Numerical)")
+        # ax.set_ylabel("Normalized Expression Level")
+        # ax.legend(bbox_to_anchor=(1.05, 1), loc="upper right")
+        # _save(fig, os.path.join(out_dir, f"similar_to_{marker}_norm.png"))
 
         # ---- 7: Cluster trajectories ----
         if cluster_labels is not None:
@@ -261,23 +262,23 @@ def plot_marker_cluster_summary(
     if not marker_indices:
         return
 
-    n_clusters = int(np.max(cluster_labels)) + 1
-    cluster_means = np.zeros((len(marker_indices), n_clusters))
+    T = gene_trajectories_norm.shape[1]
+    heatmap_data = np.zeros((len(marker_indices), T))
 
     for mi, gene_idx in enumerate(marker_indices):
         c_label = int(cluster_labels[gene_idx])
         cluster_genes = np.where(cluster_labels == c_label)[0]
-        cluster_means[mi, c_label] = gene_trajectories_norm[cluster_genes].mean()
+        # そのクラスタの「時間ごとの平均軌跡」を計算
+        heatmap_data[mi, :] = gene_trajectories_norm[cluster_genes].mean(axis=0)
 
+    # 横軸を時間(T)、縦軸をマーカー遺伝子にしてヒートマップを描画
     fig, ax = plt.subplots(figsize=(10, max(4, len(marker_indices) * 0.3)))
-    im = ax.imshow(cluster_means, cmap='RdBu_r', aspect='auto', vmin=-2, vmax=2)
-    ax.set_xlabel('Cluster', fontsize=11)
-    ax.set_ylabel('Marker Gene', fontsize=11)
-    ax.set_xticks(range(n_clusters))
+    im = ax.imshow(heatmap_data, cmap='RdBu_r', aspect='auto', vmin=-2, vmax=2)
+    ax.set_xlabel('Time Step', fontsize=11)
+    ax.set_ylabel('Marker Gene (and its Cluster Mean)', fontsize=11)
     ax.set_yticks(range(len(marker_indices)))
     ax.set_yticklabels(available_markers, fontsize=9)
-    ax.set_title('Marker Genes: Cluster-wise Mean Expression', fontweight='bold', fontsize=12)
-
+    ax.set_title('Cluster Mean Trajectories containing Marker Genes', fontweight='bold', fontsize=12)
     plt.colorbar(im, ax=ax, label='Mean Normalized Expression')
     plt.tight_layout()
     save_plot(fig, os.path.join(out_dir, "marker_cluster_summary.png"))

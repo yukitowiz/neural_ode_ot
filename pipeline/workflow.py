@@ -325,7 +325,7 @@ class NeuralODEPipeline:
             )  # [n_samples, T, cells, genes]
 
         mean_pred_x = pred_x_samples.mean(dim=(0, 2)).numpy()  # [T, genes]
-        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy()  # [T, genes]
+        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy() / np.sqrt(self.cfg.mc_samples)  # [T, genes], Standard Error of the Mean: SEM
         pred_x_node = pred_x_samples.mean(dim=0).numpy()  # [T, cells, genes]
         num_genes = pred_x_samples.size(-1)
         x_gene_features = einops.rearrange(
@@ -448,8 +448,8 @@ class NeuralODEPipeline:
         # 距離行列の計算 (Wasserstein距離)
         # 時間軸の位相ズレを吸収した正確な距離行列を事前計算します。
         target_trajectories = {
-            # "x_gene_features": x_gene_features,  # [genes, T * cells]
-            # "NODE_trajectory": x_traj,  # [genes, T]
+            "x_gene_features": x_gene_features,  # [genes, T * cells]
+            "NODE_trajectory": x_traj,  # [genes, T]
             "position": x_norm,  # [genes, T]
             # "velocity": v_traj,
             # "acceleration": a_traj,
@@ -1025,6 +1025,9 @@ class NeuralODEPipeline:
                 adata_train,
                 self.cfg.sindy,
             )
+            sindy_cluster_results = {}
+            for k, v in raw_sindy_results.items():
+                sindy_cluster_results[int(k)] = v
             # Save JSON format (for data processing)
             with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
                 json.dump(sindy_cluster_results, f, indent=2)

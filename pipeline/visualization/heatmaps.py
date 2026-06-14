@@ -27,15 +27,15 @@ def plot_expression_heatmap(
 ) -> None:
     """[Tier 4-2] Heatmap of top-variance gene expression across timepoints."""
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
-    
+
     # FIX: Calculate variance on raw data to find the truly dynamic genes
     raw_gene_vars = np.var(gene_trajs, axis=1)
     top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
-    
+
     # Scale only for visualization (so colors are comparable)
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs.T).T  # Transpose correctly for scaling over time
-    
+
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
 
@@ -80,15 +80,15 @@ def plot_hierarchical_clustermap(
 
     import pandas as pd
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
-    
+
     # FIX: Calculate variance on raw data
     raw_gene_vars = np.var(gene_trajs, axis=1)
     top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
-    
+
     # Scale only for visualization
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs.T).T
-    
+
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
 
@@ -105,9 +105,9 @@ def plot_hierarchical_clustermap(
         figsize=(14, 12),
         cbar_kws={"label": "Row Z-score"},
     )
-    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})", 
+    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})",
                     fontsize=16, fontweight="bold", y=1.02)
-    
+
     # Save the default figure
     p = os.path.join(out_dir, "hierarchical_clustermap.png")
     g.savefig(p, dpi=300, bbox_inches='tight')
@@ -222,8 +222,8 @@ def plot_hierarchical_clustermap_time_ordered(
     g.ax_heatmap.set_title("Time-Ordered Hierarchical Clustermap", pad=18, fontweight="bold")
     g.ax_heatmap.set_xlabel("Timepoint")
     g.ax_heatmap.set_ylabel("Gene")
-    g.ax_heatmap.set_xticklabels(list(df.columns), rotation=0, fontsize=8)
-    g.ax_heatmap.set_yticklabels(g.ax_heatmap.get_yticklabels(), fontsize=6)
+    # g.ax_heatmap.tick_params(axis='x', rotation=90, labelsize=8)
+    g.ax_heatmap.tick_params(axis='y', labelsize=6)
     g.fig.suptitle(
         f"Hierarchical Clustering of Gene Trajectories (Top {len(df.index)} by Variance, Time Preserved)",
         fontsize=16,
@@ -288,14 +288,15 @@ def plot_hierarchical_clustermap_sindy_annotated(
 
     g.ax_heatmap.set_xlabel("Timepoint")
     g.ax_heatmap.set_ylabel("Gene")
-    g.ax_heatmap.set_xticklabels(list(df.columns), rotation=0, fontsize=8)
+    # g.ax_heatmap.tick_params(axis='x', rotation=90, labelsize=8)
     # Only set y-ticks for the actual number of visible rows after clustering
     n_genes_visible = len(ordered_genes)
     if n_genes_visible > 0:
         tick_positions = np.linspace(0, n_genes_visible - 1, min(n_genes_visible, 20), dtype=int)
         tick_labels = [ordered_labels[i] if i < len(ordered_labels) else f"Gene {i}" for i in tick_positions]
-        g.ax_heatmap.set_yticks(tick_positions)
-        g.ax_heatmap.set_yticklabels(tick_labels, fontsize=5)
+        # g.ax_heatmap.set_yticks(tick_positions)
+        # g.ax_heatmap.set_yticklabels(tick_labels, fontsize=5)
+        g.ax_heatmap.tick_params(axis='y', labelsize=6)
     g.fig.subplots_adjust(right=0.80)
 
     if sindy_cluster_results:
