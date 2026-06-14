@@ -241,7 +241,7 @@ def save_marker_plots(
         ax.set_ylabel("Expression Level")
         ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left") # upper rightだと枠外に見切れることがあるのでleftを推奨
 
-        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw_{top_n}.png"))
+        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw_{n_genes}.png"))
 
         # fig, ax = plt.subplots(figsize=(10, 5))
         # mmean, mstd_val = marker_traj.mean(), marker_traj.std() + 1e-8
