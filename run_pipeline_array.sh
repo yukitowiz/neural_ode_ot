@@ -5,7 +5,7 @@
 #$ -N neural_ode_ot
 #$ -o /dev/null
 #$ -e /dev/null
-#$ -t 1-60
+#$ -t 1-15
 #$ -tc 10
 
 export OMP_NUM_THREADS=20 MKL_NUM_THREADS=20 OPENBLAS_NUM_THREADS=20
@@ -54,4 +54,4 @@ echo "[INFO] Output dir: $out_dir"
 /home/tony/.pixi/bin/pixi run python unified_pipeline_runner.py \
   --config "$cfg" \
   --out_dir "$out_dir" \
-  --target-name "$TARGET_NAME"
+  --target_name "$TARGET_NAME"
