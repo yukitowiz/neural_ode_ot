@@ -12,9 +12,10 @@ import random
 import subprocess
 import traceback
 from pathlib import Path
-from scipy.spatial.distance import cdist
+
 import cuml.accel
 import einops
+from scipy.spatial.distance import cdist
 
 cuml.accel.install()
 
@@ -113,6 +114,7 @@ def fix_seeds(seed=42):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+
 def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
     # クラスタごとに代表遺伝子を格納する辞書
     cluster_representative_genes = {}
@@ -132,7 +134,7 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
 
             # 3. クラスタ内のすべての点同士の距離行列を計算（高次元で計算！）
             # dist_matrix は [N, N] の形状 (Nはクラスタ内の遺伝子数)
-            dist_matrix = cdist(cluster_data, cluster_data, metric='euclidean')
+            dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
 
             # 4. 各点について、「他のすべての点までの距離の合計」を計算
             sum_dists = dist_matrix.sum(axis=1)
@@ -159,6 +161,7 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
             cluster_representative_genes[i] = top_indices
 
     return cluster_representative_genes, top_dists
+
 
 def _sample_node_predictions(
     node_vf,
@@ -325,7 +328,9 @@ class NeuralODEPipeline:
             )  # [n_samples, T, cells, genes]
 
         mean_pred_x = pred_x_samples.mean(dim=(0, 2)).numpy()  # [T, genes]
-        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy() / np.sqrt(self.cfg.mc_samples)  # [T, genes], Standard Error of the Mean: SEM
+        std_pred_x = pred_x_samples.std(dim=(0, 2)).numpy() / np.sqrt(
+            self.cfg.mc_samples
+        )  # [T, genes], Standard Error of the Mean: SEM
         pred_x_node = pred_x_samples.mean(dim=0).numpy()  # [T, cells, genes]
         num_genes = pred_x_samples.size(-1)
         x_gene_features = einops.rearrange(
@@ -374,8 +379,12 @@ class NeuralODEPipeline:
         gene_rank_order = np.argsort(gene_rank_scores)[::-1]
         gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
 
-        ranking_lines = [f"Top {self.cfg.plots.top_n_markers} genes by trajectory variance:"]
-        for i, gene in enumerate(gene_ranked_names[:self.cfg.plots.top_n_markers], start=1):
+        ranking_lines = [
+            f"Top {self.cfg.plots.top_n_markers} genes by trajectory variance:"
+        ]
+        for i, gene in enumerate(
+            gene_ranked_names[: self.cfg.plots.top_n_markers], start=1
+        ):
             ranking_lines.append(
                 f"{i:02d}. {gene} score={gene_rank_scores[gene_rank_order[i - 1]]:.6f}"
             )
@@ -394,7 +403,8 @@ class NeuralODEPipeline:
         )
         novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
         novel_markers = [
-            adata_train.var_names[i] for i in novel_marker_indices[:self.cfg.plots.top_n_markers]
+            adata_train.var_names[i]
+            for i in novel_marker_indices[: self.cfg.plots.top_n_markers]
         ]  # Top N
         if novel_markers:
             self.logger.info(f"Identified {len(novel_markers)} novel markers (|Z|>3)")
@@ -451,10 +461,10 @@ class NeuralODEPipeline:
             "x_gene_features": x_gene_features,  # [genes, T * cells]
             "NODE_trajectory": x_traj,  # [genes, T]
             "position": x_norm,  # [genes, T]
-            # "velocity": v_traj,
-            # "acceleration": a_traj,
-            # "integrated": (x_traj, v_traj, a_traj),
-            # "dynamic_features": dynamic_features,
+            "velocity": v_traj,
+            "acceleration": a_traj,
+            "integrated": (x_traj, v_traj, a_traj),
+            "dynamic_features": dynamic_features,
         }
         # distances = ("l1", "cosine")
         distances = ("l1",)
@@ -462,6 +472,8 @@ class NeuralODEPipeline:
             target_trajectories.items(), distances
         ):
             target_name, target_trajectory = target_trajectory_kv
+            if target_name != self.cfg.target_name:
+                continue
             self.logger.info(
                 f"Processing target_name: {target_name}, distance: {distance}"
             )
@@ -818,9 +830,15 @@ class NeuralODEPipeline:
             pred_x_samples[i].mean(dim=1).cpu().numpy()
             for i in range(pred_x_samples.shape[0])
         ]
-        cluster_representative_genes, top_dists = compute_medoid(cluster_labels_dyn, plot_trajectory, self.cfg.plots.top_n_markers)
-        self.logger.info(f"Cluster representative genes: {cluster_representative_genes}")
-        for i, top_indices in tqdm(cluster_representative_genes.items(), desc="Generating Cluster Summaries"):
+        cluster_representative_genes, top_dists = compute_medoid(
+            cluster_labels_dyn, plot_trajectory, self.cfg.plots.top_n_markers
+        )
+        self.logger.info(
+            f"Cluster representative genes: {cluster_representative_genes}"
+        )
+        for i, top_indices in tqdm(
+            cluster_representative_genes.items(), desc="Generating Cluster Summaries"
+        ):
             marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
             gene_to_category = {}
             for category, genes in marker_data["categories"].items():
@@ -839,7 +857,10 @@ class NeuralODEPipeline:
                     category = gene_to_category.get(marker, "unknown")
 
                     # 値として、タプル (クラスタID, カテゴリ名) を保存する
-                    cluster_to_target_with_category[marker] = (assigned_cluster, category)
+                    cluster_to_target_with_category[marker] = (
+                        assigned_cluster,
+                        category,
+                    )
             try:
                 plot_cluster_summary_panel(
                     i,
@@ -1145,14 +1166,22 @@ class NeuralODEPipeline:
             # Global gene analysis plots (Always run if save_plots is True)
             try:
                 plot_global_ranked_genes_by_variance(
-                    adata_train, mean_pred_x, kinematics_dir, top_n=self.cfg.plots.top_n_markers
+                    adata_train,
+                    mean_pred_x,
+                    kinematics_dir,
+                    top_n=self.cfg.plots.top_n_markers,
                 )
                 self.logger.info("Saved global_ranked_genes_by_variance.png")
             except Exception as e:
                 self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
 
         try:
-            plot_gene_rank_top_barchart(adata_train, mean_pred_x, kinematics_dir, top_n=self.cfg.plots.top_n_markers)
+            plot_gene_rank_top_barchart(
+                adata_train,
+                mean_pred_x,
+                kinematics_dir,
+                top_n=self.cfg.plots.top_n_markers,
+            )
             self.logger.info(f"Saved gene_rank_top{self.cfg.plots.top_n_markers}.png")
         except Exception as e:
             self.logger.warning(f"plot_gene_rank_top_barchart failed: {e}")
@@ -1402,8 +1431,12 @@ class NeuralODEPipeline:
                             genes_for_enrich = novel_markers
                         else:
                             # Fallback: top 200 by variance
-                            self.logger.info(f"Falling back to top {self.cfg.grn.gsea_top_n} genes by variance")
-                            genes_for_enrich = gene_ranked_names[:self.cfg.grn.gsea_top_n]
+                            self.logger.info(
+                                f"Falling back to top {self.cfg.grn.gsea_top_n} genes by variance"
+                            )
+                            genes_for_enrich = gene_ranked_names[
+                                : self.cfg.grn.gsea_top_n
+                            ]
                     except Exception:
                         genes_for_enrich = None
 

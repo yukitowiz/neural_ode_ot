@@ -42,7 +42,7 @@ base=${base%.yaml}
 base=${base%.json}
 
 out_dir="results/${base}_${JOB_ID}_${SGE_TASK_ID}"
-mkdir -p "$out_dir"
+# mkdir -p "$out_dir"
 
 log_file="logs/${JOB_NAME}.${JOB_ID}.${SGE_TASK_ID}.log"
 exec > >(tee -a "$log_file") 2>&1
