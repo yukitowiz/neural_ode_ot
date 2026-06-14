@@ -70,25 +70,50 @@ def plot_umap(
         plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
         ax.grid(True, alpha=0.3)
         save_plot(fig, os.path.join(out_dir, filename))
-        try:
-            # obs に age_numerical 等の年齢の数値が入っていると仮定
-            age_values = adata_train.obs["age_numerical"].values
 
-            fig, ax = plt.subplots(figsize=(10, 8))
-            # 年齢をカラーマップ(viridisやcoolwarm)にマッピング
-            sc_age = ax.scatter(emb[:, 0], emb[:, 1],
-                                c=age_values, cmap="viridis", s=50, alpha=0.6)
-            ax.set_title(f"Kinematic Trajectory UMAP (Colored by Age)", fontsize=12, fontweight="bold")
-            ax.set_xlabel("UMAP 1")
-            ax.set_ylabel("UMAP 2")
-            plt.colorbar(sc_age, ax=ax, label="Age (Years)")
-            ax.grid(True, alpha=0.3)
+# TODO
+def plot_kinematic_ablation_umap(
+    mean_pred_x: np.ndarray,
+    t_continuous: np.ndarray,
+    umap_embedding: np.ndarray,
+    filename: str,
+    out_dir: str,
+    logger,
+):
+    try:
+        # mean_pred_x が [T, genes] の形状であると仮定します。
+        # 各遺伝子が「何番目の時間ステップ(T)で最大値を取るか」を取得します。
+        # ※もし変数が target_trajectory [genes, T] の場合は np.argmax(target_trajectory, axis=1) にしてください
+        peak_indices = np.argmax(mean_pred_x, axis=0)
 
-            age_umap_filename = f"{os.path.basename(filename)}_colored_by_age.png"
-            save_plot(fig, os.path.join(kinematics_dir, age_umap_filename))
-            print(f"Saved UMAP colored by Age: {age_umap_filename}")
-        except Exception as e:
-            print(f"Failed to plot UMAP colored by Age: {e}")
+        # インデックスを実際の年齢に変換 (t_continuous または t_plot を使用)
+        # テンソルの場合は .numpy() を付けます
+        t_array = t_continuous.numpy() if hasattr(t_continuous, "numpy") else np.array(t_continuous)
+        peak_ages = t_array[peak_indices]
+
+        fig, ax = plt.subplots(figsize=(10, 8))
+
+        # ピーク年齢をカラーマップ (turbo は時系列のグラデーションに最適です) にマッピング
+        # 遺伝子数が多いので点サイズ(s)は小さめの15程度が見やすいです
+        sc_age = ax.scatter(umap_embedding[:, 0], umap_embedding[:, 1],
+                            c=peak_ages, cmap="turbo", s=15, alpha=0.7)
+
+        ax.set_title(f"Kinematic Trajectory UMAP\n(Colored by Peak Expression Age)", fontsize=14, fontweight="bold")
+        ax.set_xlabel("UMAP 1")
+        ax.set_ylabel("UMAP 2")
+
+        # カラーバーの追加
+        cbar = plt.colorbar(sc_age, ax=ax)
+        cbar.set_label("Peak Expression Age (Years)", fontsize=12)
+
+        ax.grid(True, alpha=0.3)
+
+        age_umap_filename = f"{os.path.basename(filename)}_colored_by_peak_age.png"
+        save_plot(fig, os.path.join(kinematics_dir, age_umap_filename))
+        logger.info("Saved Gene UMAP colored by Peak Age")
+
+    except Exception as e:
+        logger.warning(f"Failed to plot Gene UMAP colored by Peak Age: {e}")
 
 def plot_kinematic_ablation_umap(
     pred_x_node: np.ndarray,
