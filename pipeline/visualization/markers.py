@@ -202,6 +202,47 @@ def save_marker_plots(
         ax.legend(bbox_to_anchor=(1.05, 1), loc="upper right")
         _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw.png"))
 
+        n_genes = 10 # ここを好きな数に変更（または関数の引数 cfg.plots.n_similar_genes などにする）
+        top_idx = np.argsort(corrs)[-n_genes:][::-1]
+
+        # カラーマップから、n_genesの数だけ均等に色を取得する
+        # tab10は最大10色までくっきり分かれるのでお勧めです（それ以上の場合は 'viridis' などを使用）
+        cmap = plt.cm.get_cmap("tab10", max(10, n_genes))
+        colors_sim = [cmap(i) for i in range(n_genes)]
+        # =============
+
+        fig, ax = plt.subplots(figsize=(10, 5))
+
+        # ターゲット遺伝子(黒)の描画
+        ax.fill_between(t_plot, marker_traj - 2 * std_pred_x[:, idx],
+                        marker_traj + 2 * std_pred_x[:, idx], color="black", alpha=0.15)
+        ax.plot(t_plot, marker_traj, color="black", linewidth=3, label=f"{marker} (Target)")
+
+        # 似ている遺伝子たちの描画
+        for j, gi in enumerate(top_idx):
+            sim = mean_pred_x[:, gi]
+            c = colors_sim[j] # 動的に割り当てた色を使用
+
+            # 不確実性の帯（重なりすぎを防ぐため alpha=0.1 と薄めに設定）
+            ax.fill_between(t_plot, sim - 2 * std_pred_x[:, gi], sim + 2 * std_pred_x[:, gi],
+                            color=c, alpha=0.1)
+
+            # 軌跡の線
+            ax.plot(t_plot, sim, color=c, linestyle="--", linewidth=2,
+                    label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
+
+        # Y軸の範囲を少し広げて見やすくする（オプション）
+        # all_vals = np.concatenate([marker_traj, mean_pred_x[:, top_idx].flatten()])
+        # margin = (all_vals.max() - all_vals.min()) * 0.1
+        # ax.set_ylim(all_vals.min() - margin, all_vals.max() + margin)
+
+        ax.set_title(f"Trajectories Similar to {marker}")
+        ax.set_xlabel("Age")
+        ax.set_ylabel("Expression Level")
+        ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left") # upper rightだと枠外に見切れることがあるのでleftを推奨
+
+        _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw_{top_n}.png"))
+
         # fig, ax = plt.subplots(figsize=(10, 5))
         # mmean, mstd_val = marker_traj.mean(), marker_traj.std() + 1e-8
         # mt = (marker_traj - mmean) / mstd_val

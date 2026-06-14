@@ -559,16 +559,13 @@ class NeuralODEPipeline:
                     distance_matrix_cache_path = os.path.join(
                         self.cfg.data.data_root, f"distance_matrix_{target_name}.npy"
                     )
-                    if os.path.exists(distance_matrix_cache_path):
-                        distance_matrix = np.load(distance_matrix_cache_path)
-                    else:
-                        distance_matrix = (
-                            analyzer.compute_integrated_kinematic_distance_closed(
-                                target_trajectory
-                            )
+                    distance_matrix = (
+                        analyzer.compute_integrated_kinematic_distance_closed(
+                            target_trajectory
                         )
-                        # distance_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
-                        np.save(distance_matrix_cache_path, distance_matrix)
+                    )
+                    # distance_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
+                    np.save(distance_matrix_cache_path, distance_matrix)
             else:
                 from sklearn.metrics.pairwise import pairwise_distances
 

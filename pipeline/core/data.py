@@ -45,6 +45,25 @@ def filter_protein_coding_genes(adata, hgnc_protein_coding_file="protein-coding_
         print(f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}")
         return adata
 
+def remove_low_variance(adata: AnnData, threshold: float = 1e-6) -> AnnData:
+    # BrainSpan と GTEx それぞれのデータ行列を取得
+    X_bs = adata[adata.obs['batch'] == 'BrainSpan'].X
+    X_gtex = adata[adata.obs['batch'] == 'GTEx'].X
+
+    # スパース行列(csr_matrix)の場合は通常の配列(dense)に変換
+    X_bs = X_bs.toarray() if hasattr(X_bs, 'toarray') else X_bs
+    X_gtex = X_gtex.toarray() if hasattr(X_gtex, 'toarray') else X_gtex
+
+    # 各バッチごとに分散を計算
+    var_bs = np.var(X_bs, axis=0)
+    var_gtex = np.var(X_gtex, axis=0)
+
+    # 両方のバッチで分散が 0 より大きい遺伝子だけを残す
+    valid_genes = (var_bs > threshold) & (var_gtex > threshold)
+    adata = adata[:, valid_genes].copy()
+    print(f"Removed {np.sum(~valid_genes)} genes with zero variance in a specific batch.")
+    return adata
+
 def load_data(cfg: DataConfig):
     if cfg.use_integrated_data:
         brain_path = Path(cfg.brain_integrated_h5ad)
@@ -59,6 +78,8 @@ def load_data(cfg: DataConfig):
 
     adata_all = ad.read_h5ad(str(all_path))
     adata_brain = ad.read_h5ad(str(brain_path))
+    # adata_all = remove_low_variance(adata_all)
+    # adata_brain = remove_low_variance(adata_brain)
     if cfg.use_integrated_data:
         print("Performing batch correction (ComBat)...")
         sc.pp.combat(adata_brain, key='batch')

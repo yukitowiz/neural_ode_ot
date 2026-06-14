@@ -421,7 +421,9 @@ class KinematicTrajectoryAnalyzer:
         print(
             f"Generating cuML UMAP embedding based on precomputed distances with {n_neighbors} neighbors, min_dist={min_dist}..."
         )
-
+        if np.isnan(X).any() or np.isinf(X).any():
+            print("Warning: X contains NaN or Inf. Replacing with 0.")
+            X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
         # cuMLの仕様上、実データ X を渡す必要がある
         umap_embedding = reducer.fit_transform(X, y=y if y is not None else None)
         return umap_embedding
