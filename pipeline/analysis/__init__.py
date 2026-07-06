@@ -7,6 +7,8 @@ from .clustering import (
 )
 from .metrics import compute_all_metrics, compute_emd, compute_smoothness, compute_local_continuity
 from .sindy import sindy_grid_search, run_cluster_sindy_analysis, evaluate_forward_stability
+from .discovery import analyze_non_linear_discovery
+from .dim_reduction_validation import evaluate_dimension_reduction
 
 __all__ = [
     "granger_causality_matrix",
@@ -20,4 +22,6 @@ __all__ = [
     "sindy_grid_search",
     "run_cluster_sindy_analysis",
     "evaluate_forward_stability",
+    "analyze_non_linear_discovery",
+    "evaluate_dimension_reduction",
 ]

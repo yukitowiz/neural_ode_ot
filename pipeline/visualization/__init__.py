@@ -50,6 +50,7 @@ from .grn_viz import (
     plot_grn_top_hub_subnetwork,
     plot_enrichment_map,
 )
+from .discovery_viz import plot_discovery_pair, plot_discovery_summary_panel
 
 __all__ = [
     "save_plot",
@@ -92,4 +93,6 @@ __all__ = [
     "plot_grn_phase_portraits",
     "plot_grn_top_hubs_table",
     "plot_enrichment_map",
+    "plot_discovery_pair",
+    "plot_discovery_summary_panel",
 ]

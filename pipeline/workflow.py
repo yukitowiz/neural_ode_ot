@@ -31,8 +31,10 @@ from tqdm.auto import tqdm
 
 from pipeline.analysis import (
     KinematicTrajectoryAnalyzer,
+    analyze_non_linear_discovery,
     compute_all_metrics,
     compute_dynamic_features,
+    evaluate_dimension_reduction,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
@@ -69,6 +71,8 @@ from pipeline.visualization import (
     plot_cluster_top_trajectories_with_boxplot_unified_yaxis,
     plot_cluster_top_trajectories_with_violin,
     plot_cluster_top_trajectories_with_violin_unified_yaxis,
+    plot_discovery_pair,
+    plot_discovery_summary_panel,
     plot_expression_heatmap,
     plot_gene_rank_top_barchart,
     plot_global_ranked_genes_by_variance,
@@ -94,10 +98,10 @@ from pipeline.visualization import (
 from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
     plot_go_summary_barplot,
-    plot_grn_top_hub_subnetwork,
-    plot_kinematic_pathways,
     plot_grn_phase_portraits,
+    plot_grn_top_hub_subnetwork,
     plot_grn_top_hubs_table,
+    plot_kinematic_pathways,
 )
 from target_gene_sets import (
     flatten_target_genes,
@@ -425,8 +429,8 @@ class NeuralODEPipeline:
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         self.logger.info("Performing kinematic analysis and clustering")
-        x_traj, v_traj, a_traj, _, _, _, dynamic_features = (
-            compute_dynamic_features(mean_pred_x)
+        x_traj, v_traj, a_traj, _, _, _, dynamic_features = compute_dynamic_features(
+            mean_pred_x
         )
         self.logger.info(f"x_traj.shape {x_traj.shape}")
 
@@ -508,9 +512,7 @@ class NeuralODEPipeline:
                         f"Computing {distance_matrix_cache_pos_path} for position..."
                     )
                     distance_matrix_pos = (
-                        analyzer.compute_integrated_kinematic_distance_closed(
-                            x_traj
-                        )
+                        analyzer.compute_integrated_kinematic_distance_closed(x_traj)
                     )
                     with save_lock:
                         self.logger.info(
@@ -523,9 +525,7 @@ class NeuralODEPipeline:
                     self.logger.info(f"Compute distance matrix for velocity...")
                     self.logger.info(f"Computing distance matrix for velocity...")
                     distance_matrix_vel = (
-                        analyzer.compute_integrated_kinematic_distance_closed(
-                            v_traj
-                        )
+                        analyzer.compute_integrated_kinematic_distance_closed(v_traj)
                     )
                     with save_lock:
                         self.logger.info(
@@ -536,13 +536,9 @@ class NeuralODEPipeline:
                             f"Saved {distance_matrix_cache_vel_path} for velocity to cache."
                         )
                     self.logger.info(f"Compute distance matrix for acceleration...")
-                    self.logger.info(
-                        f"Computing distance matrix for acceleration..."
-                    )
+                    self.logger.info(f"Computing distance matrix for acceleration...")
                     distance_matrix_acc = (
-                        analyzer.compute_integrated_kinematic_distance_closed(
-                            a_traj
-                        )
+                        analyzer.compute_integrated_kinematic_distance_closed(a_traj)
                     )
                     with save_lock:
                         self.logger.info(
@@ -1017,6 +1013,107 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Cluster {i} visualization failed: {e}")
 
         # ------------------------------------------------------------------
+        # 9.5 Non-linear Co-expression Discovery
+        # ------------------------------------------------------------------
+        if getattr(self.cfg, "discovery", None) and self.cfg.discovery.enabled:
+            self.logger.info("Starting Non-linear Co-expression Discovery")
+            try:
+                discovery_dir = os.path.join(plots_dir, "discovery")
+                Path(discovery_dir).mkdir(parents=True, exist_ok=True)
+
+                # Run analysis
+                df_top, residuals, corr_matrix, dtw_matrix = (
+                    analyze_non_linear_discovery(
+                        x_train=x_train.cpu().numpy(),
+                        t_train=t_train.cpu().numpy(),
+                        mean_pred_x=mean_pred_x,
+                        gene_names=adata_train.var_names.values,
+                        output_dir=out_dir,
+                        corr_threshold=self.cfg.discovery.corr_threshold,
+                        top_k=self.cfg.discovery.top_k,
+                        logger=self.logger,
+                    )
+                )
+
+                # Plot individual top pairs
+                for idx, (_, row) in enumerate(df_top.iterrows()):
+                    plot_discovery_pair(
+                        gene_i=row["gene_i"],
+                        gene_j=row["gene_j"],
+                        idx_i=int(row["idx_i"]),
+                        idx_j=int(row["idx_j"]),
+                        residuals=residuals,
+                        mean_pred_x=mean_pred_x,
+                        t_train=t_train.cpu().numpy(),
+                        t_continuous=t_continuous.numpy(),
+                        r_val=row["residual_corr"],
+                        dtw_val=row["dtw_distance"],
+                        discovery_score=row["discovery_score"],
+                        output_dir=discovery_dir,
+                        rank=idx + 1,
+                    )
+
+                # Plot summary panel of top 4 pairs
+                plot_discovery_summary_panel(
+                    top_pairs_df=df_top,
+                    residuals=residuals,
+                    mean_pred_x=mean_pred_x,
+                    t_continuous=t_continuous.numpy(),
+                    output_dir=discovery_dir,
+                )
+                self.logger.info(
+                    "Completed Non-linear Co-expression Discovery and saved plots"
+                )
+
+            except Exception as e:
+                self.logger.warning(f"Non-linear Co-expression Discovery failed: {e}")
+                self.logger.debug(traceback.format_exc())
+
+        # ------------------------------------------------------------------
+        # 9.6 Dimension Reduction Validation (PCA & Cophenetic Correlation)
+        # ------------------------------------------------------------------
+        self.logger.info("Starting Dimension Reduction & Clustering Validation")
+        try:
+            # We pass the precomputed dtw_matrix if Discovery was enabled, otherwise None
+            val_dtw_matrix = locals().get("dtw_matrix", None)
+
+            validation_metrics = evaluate_dimension_reduction(
+                dynamic_features=dynamic_features,
+                dtw_matrix=val_dtw_matrix,
+                output_dir=out_dir,
+                logger=self.logger,
+            )
+
+            # Print values to stdout
+            self.logger.info(
+                f"Validation Summary:\n"
+                f"  - PCA Cumulative Variance (PC1+PC2): {validation_metrics['pca_cumulative_variance'] * 100:.2f}%\n"
+                f"  - Cophenetic Correlation (Cosine): {validation_metrics['cophenetic_corr_cosine']:.4f}"
+            )
+            if "cophenetic_corr_dtw" in validation_metrics:
+                self.logger.info(
+                    f"  - Cophenetic Correlation (DTW): {validation_metrics['cophenetic_corr_dtw']:.4f}"
+                )
+
+            # Inject validation results into global metrics dict to be saved in metrics.json
+            metrics.update(validation_metrics)
+
+            # Re-save metrics.json if enabled
+            if (
+                getattr(self.cfg.plots, "save_metrics_json", False)
+                or self.cfg.outputs.save_metrics
+            ):
+                with open(
+                    os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8"
+                ) as fh:
+                    json.dump(metrics, fh, indent=2, default=str)
+                self.logger.info("Updated metrics.json with validation metrics")
+
+        except Exception as e:
+            self.logger.warning(f"Dimension Reduction Validation failed: {e}")
+            self.logger.debug(traceback.format_exc())
+
+        # ------------------------------------------------------------------
         # Visualizations (General)
         # ------------------------------------------------------------------
         if not self.cfg.outputs.save_plots:
@@ -1382,13 +1479,17 @@ class NeuralODEPipeline:
                                         go_res_df=go_res,
                                         adata_train=grn_adata,
                                         mean_pred_x=mean_pred_x,
-                                        t_plot=t_continuous.numpy(), # t_plot の変数名に合わせてください
+                                        t_plot=t_continuous.numpy(),  # t_plot の変数名に合わせてください
                                         out_dir=grn_out_dir,
-                                        top_n=5
+                                        top_n=5,
                                     )
-                                    self.logger.info("Saved Kinematic Pathway Velocity plot")
+                                    self.logger.info(
+                                        "Saved Kinematic Pathway Velocity plot"
+                                    )
                                 except Exception as e:
-                                    self.logger.warning(f"Kinematic Pathway Velocity plot failed: {e}")
+                                    self.logger.warning(
+                                        f"Kinematic Pathway Velocity plot failed: {e}"
+                                    )
                         except Exception as e:
                             self.logger.error(
                                 f"GO enrichment failed:\n{traceback.format_exc()}"
@@ -1440,13 +1541,17 @@ class NeuralODEPipeline:
                                     network_df=network_df,
                                     adata_train=grn_adata,
                                     mean_pred_x=mean_pred_x,
-                                    t_plot=t_continuous.numpy(), # t_plot の変数名に合わせてください
+                                    t_plot=t_continuous.numpy(),  # t_plot の変数名に合わせてください
                                     out_dir=grn_out_dir,
-                                    top_n_hubs=4
+                                    top_n_hubs=4,
                                 )
-                                self.logger.info("Saved GRN Phase Portrait visualization")
+                                self.logger.info(
+                                    "Saved GRN Phase Portrait visualization"
+                                )
                             except Exception as e:
-                                self.logger.warning(f"GRN Phase Portrait visualization failed: {e}")
+                                self.logger.warning(
+                                    f"GRN Phase Portrait visualization failed: {e}"
+                                )
                     except Exception as e:
                         self.logger.error(
                             f"GRN visualization failed:\n{traceback.format_exc()}"

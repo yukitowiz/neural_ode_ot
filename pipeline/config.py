@@ -210,6 +210,13 @@ class GAMConfig:
 
 
 @dataclass
+class DiscoveryConfig:
+    enabled: bool = True
+    corr_threshold: float = 0.2
+    top_k: int = 10
+
+
+@dataclass
 class Config:
     data: DataConfig = field(default_factory=DataConfig)
     ae: AutoencoderConfig = field(default_factory=AutoencoderConfig)
@@ -224,6 +231,7 @@ class Config:
     binn: BINNConfig = field(default_factory=BINNConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
+    discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     output_dir: str = "./results_merged"
     method_name: str = "leiden"
     target_name: str = "position"  # "x_gene_features", "NODE_trajectory", "position", "velocity", "acceleration", "integrated", "dynamic_features"

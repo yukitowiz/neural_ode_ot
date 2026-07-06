@@ -9,7 +9,7 @@ def main():
     parser.add_argument("--version", type=str, default="v13", help="Legacy version name (for backward compatibility)")
     parser.add_argument("--config", type=str, default=None, help="YAML config file")
     parser.add_argument("--out_dir", type=str, default=None, help="Output directory")
-    parser.add_argument("--target_name", type=str, default="", help="Target name to run")
+    parser.add_argument("--target_name", type=str, default="", choices=("x_gene_features", "NODE_trajectory", "position", "velocity", "acceleration", "integrated", "dynamic_features"), help="Target name to run")
     args = parser.parse_args()
 
     # Load config with legacy support
