@@ -41,6 +41,8 @@ class DataConfig:
     min_samples_per_gene: int = 1
     drop_all_nan_genes: bool = True
     drop_all_nan_samples: bool = True
+    run_per_region: bool = True
+    region_column: str = "tissue_detail"
 
 
 @dataclass
@@ -56,6 +58,8 @@ class AutoencoderConfig:
     swd_weight: float = 0.05
     ae_pretrain_epochs: int = 30
     ae_finetune_epochs: int = 30
+    use_condition: bool = False
+    condition_columns: list[str] = field(default_factory=lambda: ["tissue_detail"])
 
 
 @dataclass
@@ -89,6 +93,8 @@ class NodeConfig:
     prior_network_mask_path: str | None = None
     prior_penalty_weight: float = 0.1
     inference_time_step: int = t_continuous_steps
+    use_condition: bool = False
+    condition_columns: list[str] = field(default_factory=lambda: ["tissue_detail"])
 
 
 @dataclass

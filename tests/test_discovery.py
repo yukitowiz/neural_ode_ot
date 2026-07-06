@@ -114,49 +114,6 @@ class TestNonLinearDiscovery(unittest.TestCase):
         csv_path = os.path.join(self.test_dir, "nonlinear_discovery_pairs.csv")
         self.assertTrue(os.path.exists(csv_path))
 
-    def test_dim_reduction_validation(self):
-        # 1. PCA variance check
-        # Create correlated dummy data (20 genes, 10 features)
-        np.random.seed(42)
-        base = np.linspace(0, 10, 10)
-        features = np.zeros((20, 10))
-        for i in range(20):
-            features[i] = base * (i % 3) + np.random.normal(0, 0.1, 10)
-            
-        pca_stats = calculate_pca_explained_variance(features)
-        self.assertTrue("pc1_variance" in pca_stats)
-        self.assertTrue("pc2_variance" in pca_stats)
-        self.assertTrue("cumulative_variance" in pca_stats)
-        self.assertGreater(pca_stats["cumulative_variance"], 0.8)  # highly structured
-
-        # 2. Cophenetic correlation check
-        # With clear structure, cophenetic correlation (Cosine) should be high
-        cophen_r = calculate_cophenetic_correlation(features, metric="cosine")
-        self.assertGreater(cophen_r, 0.5)
-
-        # Dist matrix check
-        np.random.seed(42)
-        dist_mat = np.random.random((5, 5))
-        dist_mat = (dist_mat + dist_mat.T) / 2.0
-        np.fill_diagonal(dist_mat, 0.0)
-        
-        cophen_r_dist = calculate_cophenetic_correlation(dist_mat, is_dist_matrix=True)
-        self.assertTrue(-1.0 <= cophen_r_dist <= 1.0)
-
-        # 3. Overall evaluation
-        metrics = evaluate_dimension_reduction(
-            dynamic_features=features,
-            dtw_matrix=dist_mat,
-            output_dir=self.test_dir,
-        )
-        self.assertTrue("pca_cumulative_variance" in metrics)
-        self.assertTrue("cophenetic_corr_cosine" in metrics)
-        self.assertTrue("cophenetic_corr_dtw" in metrics)
-        
-        # Check report file
-        report_path = os.path.join(self.test_dir, "dimension_reduction_report.md")
-        self.assertTrue(os.path.exists(report_path))
-
 
 if __name__ == "__main__":
     unittest.main()

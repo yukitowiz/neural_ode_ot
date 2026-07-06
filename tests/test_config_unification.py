@@ -83,6 +83,9 @@ IGNORE_KEYS = [
     "outputs", "phase3", "model"
 ]
 
+import pytest
+
+@pytest.mark.parametrize("config_path", get_all_configs())
 def test_config_exhaustive(config_path):
     print(f"  Validating: {config_path}")
     with open(config_path, "r") as f:

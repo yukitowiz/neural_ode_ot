@@ -25,7 +25,8 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.metrics.pairwise import pairwise_distances
 from torchdiffeq import odeint
 from tqdm.auto import tqdm
 
@@ -38,6 +39,7 @@ from pipeline.analysis import (
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
+
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
     load_tf_names,
@@ -58,6 +60,8 @@ from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
 from pipeline.utils import Logger
 from pipeline.visualization import (
+    plot_umap_kinematic_clusters,
+    plot_causal_network,
     plot_cluster_markers_multi_gene_boxplot,
     plot_cluster_markers_multi_gene_scatter,
     plot_cluster_markers_multi_gene_violin,
@@ -201,7 +205,66 @@ class NeuralODEPipeline:
         fix_seeds(seed=self.cfg.seed)
 
     def run(self) -> dict:
-        out_dir = self.cfg.output_dir
+        # ------------------------------------------------------------------
+        # 1. Data
+        # ------------------------------------------------------------------
+        self.logger.info("Loading data")
+        adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
+            self.cfg.data
+        )
+        self.logger.info(
+            f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
+        )
+
+        # Load markers globally
+        marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
+        known_markers = marker_data["markers"]
+        gene_to_category = {}
+        if "categories" in marker_data:
+            for category, genes in marker_data["categories"].items():
+                for gene in genes:
+                    gene_to_category[gene] = category
+        self.logger.info(f"Known markers: {known_markers}")
+
+        # Run global
+        global_out_dir = os.path.join(self.cfg.output_dir, "global")
+        global_metrics = self._run_analysis_pipeline(
+            adata_train, adata_test, x_train, t_train, x_test, t_test,
+            global_out_dir, "GLOBAL", known_markers, gene_to_category
+        )
+
+        if self.cfg.data.run_per_region:
+            regions = adata_train.obs[self.cfg.data.region_column].unique()
+            for region in regions:
+                safe_region_name = region.replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_").lower()
+                region_out_dir = os.path.join(self.cfg.output_dir, safe_region_name)
+
+                mask_train = adata_train.obs[self.cfg.data.region_column] == region
+                mask_test = adata_test.obs[self.cfg.data.region_column] == region
+
+                if mask_train.sum() < 10:
+                    self.logger.warning(f"Skipping region {region} due to insufficient samples")
+                    continue
+
+                self.logger.info(f"Running per-region analysis for: {region}")
+                self._run_analysis_pipeline(
+                    adata_train[mask_train].copy(),
+                    adata_test[mask_test].copy(),
+                    x_train[mask_train],
+                    t_train[mask_train],
+                    x_test[mask_test],
+                    t_test[mask_test],
+                    region_out_dir,
+                    region,
+                    known_markers,
+                    gene_to_category
+                )
+        return global_metrics
+
+    def _run_analysis_pipeline(
+        self, adata_train, adata_test, x_train, t_train, x_test, t_test, out_dir, prefix_name, known_markers, gene_to_category
+    ) -> dict:
+        self.logger.info(f"=== Starting Analysis for: {prefix_name} ===")
 
         # Create output subdirectories
         plots_dir = os.path.join(out_dir, "plots")
@@ -216,24 +279,6 @@ class NeuralODEPipeline:
 
         # Print output directory explicitly
         self.logger.info(f"Output directory: {os.path.abspath(out_dir)}")
-
-        # ------------------------------------------------------------------
-        # 1. Data
-        # ------------------------------------------------------------------
-        self.logger.info("Loading data")
-        adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
-            self.cfg.data
-        )
-        self.logger.info(
-            f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
-        )
-        marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
-        gene_to_category = {}
-        for category, genes in marker_data["categories"].items():
-            for gene in genes:
-                gene_to_category[gene] = category
-        known_markers = marker_data["markers"]
-        self.logger.info(f"Known markers: {known_markers}")
 
         # ------------------------------------------------------------------
         # 1.5 TCA Integration (Optional Phase 1)
@@ -275,6 +320,19 @@ class NeuralODEPipeline:
                         )
                 except Exception as e:
                     self.logger.warning(f"TCA integration failed: {e}")
+
+        # 1.5 Condition Vector Extraction
+        conditions_train = None
+        conditions_test = None
+        if self.cfg.ae.use_condition or self.cfg.node.use_condition:
+            cond_cols = list(self.cfg.node.condition_columns)
+
+            enc = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+            train_cond_df = adata_train.obs[cond_cols]
+            test_cond_df = adata_test.obs[cond_cols]
+
+            conditions_train = torch.tensor(enc.fit_transform(train_cond_df), dtype=torch.float32)
+            conditions_test = torch.tensor(enc.transform(test_cond_df), dtype=torch.float32)
 
         # ------------------------------------------------------------------
         # 2. Autoencoder
@@ -563,8 +621,6 @@ class NeuralODEPipeline:
                     # distance_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
                     np.save(distance_matrix_cache_path, distance_matrix)
             else:
-                from sklearn.metrics.pairwise import pairwise_distances
-
                 # x_traj: shape (n_genes, n_time_steps)
                 if target_name == "integrated":
                     distance_matrix = pairwise_distances(
@@ -1133,7 +1189,7 @@ class NeuralODEPipeline:
             # UMAP (Kinematic clusters from Section 8)
             try:
                 if getattr(self.cfg.plots, "kinematic_umap", False):
-                    from pipeline.visualization import plot_umap_kinematic_clusters
+
 
                     plot_umap_kinematic_clusters(
                         pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
@@ -1668,8 +1724,8 @@ class NeuralODEPipeline:
             f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)"
         )
         try:
-            from pipeline.analysis.causal import granger_causality_matrix
-            from pipeline.visualization import plot_causal_network
+
+
 
             # Use top N genes by variance for network analysis
             gene_count = min(self.cfg.causal.top_n_genes, mean_pred_x.shape[1])

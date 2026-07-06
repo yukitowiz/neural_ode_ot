@@ -30,7 +30,7 @@ def test_metrics_have_expected_keys():
     pred = np.random.randn(6, 10, 4)
     target = np.random.randn(10, 4)
     out = compute_all_metrics(pred, target)
-    assert set(out.keys()) == {"emd", "smoothness", "continuity"}
+    assert set(out.keys()) == {"emd", "smoothness", "continuity", "local_continuity"}
 
 
 def test_validation_shape_check():

@@ -1,3 +1,4 @@
+import pandas as pd
 from __future__ import annotations
 
 import warnings
@@ -31,6 +32,29 @@ class RobustCellAutoencoder(nn.Module):
     def decode(self, z: torch.Tensor) -> torch.Tensor:
         return self.decoder(z)
 
+
+
+class ConditionedAutoencoder(nn.Module):
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, hidden_dim)
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, input_dim)
+        )
+
+    def encode(self, x: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.encoder(torch.cat([x, condition], dim=-1))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.decoder(torch.cat([z, condition], dim=-1))
 
 class VariationalAutoencoder(nn.Module):
     def __init__(self, input_dim: int, hidden_dim: int = 64, latent_dim: int = 32):
@@ -96,6 +120,43 @@ class TimeAwareTransformer(nn.Module):
         return self.decoder(z)
 
 
+
+class ConditionedTimeAwareAutoencoder(nn.Module):
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder_linear = nn.Linear(input_dim + condition_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=4, batch_first=True)
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Linear(hidden_dim + condition_dim, input_dim)
+
+    def encode(self, x: torch.Tensor, t: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.transformer(self.encoder_linear(torch.cat([x, condition], dim=-1)) + self.time_embed(t))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.decoder(torch.cat([z, condition], dim=-1))
+
+
+class ConditionedTimeAwareTransformer(nn.Module):
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder = nn.Linear(input_dim + condition_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(d_model=hidden_dim, nhead=4, batch_first=True)
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Linear(hidden_dim + condition_dim, input_dim)
+
+    def forward(self, x: torch.Tensor, t: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        out = self.transformer(self.encoder(torch.cat([x, condition], dim=-1)) + self.time_embed(t))
+        return self.decoder(torch.cat([out, condition], dim=-1))
+
+    def encode(self, x: torch.Tensor, t: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.transformer(self.encoder(torch.cat([x, condition], dim=-1)) + self.time_embed(t))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.decoder(torch.cat([z, condition], dim=-1))
+
+
 class VectorFieldNet(nn.Module):
     """Drift function for Neural ODE."""
     def __init__(self, dim: int, dropout_p: float = 0.1):
@@ -107,6 +168,41 @@ class VectorFieldNet(nn.Module):
     def forward(self, t: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         return self.net(z)
 
+
+
+class ConditionedVectorFieldNet(nn.Module):
+    def __init__(self, latent_dim: int, condition_dim: int, hidden_dim: int = 64, dropout_p: float = 0.1):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(latent_dim + condition_dim, hidden_dim),
+            nn.Tanh(),
+            nn.Dropout(dropout_p),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.Tanh(),
+            nn.Dropout(dropout_p),
+            nn.Linear(hidden_dim, latent_dim)
+        )
+
+    def forward(self, t: torch.Tensor, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        if not torch.is_tensor(t):
+            t = torch.tensor(t, dtype=torch.float32).to(z.device)
+        # Handle shapes properly: condition needs to match z batch size
+        # Condition comes in as [batch_size, condition_dim] usually.
+        # But odeint can pass z of different shapes if not careful.
+        if z.dim() == 3 and condition.dim() == 2:
+            condition = condition.unsqueeze(1).expand(-1, z.size(1), -1)
+        z_c = torch.cat([z, condition], dim=-1)
+        return self.net(z_c)
+
+
+class ConditionedODERunner(nn.Module):
+    def __init__(self, ode_func, condition):
+        super().__init__()
+        self.ode_func = ode_func
+        self.condition = condition
+
+    def forward(self, t, z):
+        return self.ode_func(t, z, self.condition)
 
 class DiffusionNet(nn.Module):
     """Diffusion function for SDE (v11-v13)."""
@@ -149,16 +245,21 @@ class PHOENIX_ODEFunc(nn.Module):
         return production - degradation
 
 
-def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None):
+def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: AutoencoderConfig, device: str = "cpu", x_all: torch.Tensor | None = None, t_all: torch.Tensor | None = None, conditions: torch.Tensor | None = None):
 
     input_dim = x_train.shape[1]
-    if cfg.model_type == "transformer": model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
-    elif cfg.model_type == "time_aware": model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
-    elif cfg.model_type == "vae": model = VariationalAutoencoder(input_dim, cfg.hidden_dim)
-    else: model = RobustCellAutoencoder(input_dim, cfg.hidden_dim)
+    if cfg.use_condition and conditions is not None:
+        if cfg.model_type == "transformer": model = ConditionedTimeAwareTransformer(input_dim, conditions.shape[1], cfg.hidden_dim)
+        elif cfg.model_type == "time_aware": model = ConditionedTimeAwareAutoencoder(input_dim, conditions.shape[1], cfg.hidden_dim)
+        else: model = ConditionedAutoencoder(input_dim, conditions.shape[1], cfg.hidden_dim)
+    else:
+        if cfg.model_type == "transformer": model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
+        elif cfg.model_type == "time_aware": model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
+        elif cfg.model_type == "vae": model = VariationalAutoencoder(input_dim, cfg.hidden_dim)
+        else: model = RobustCellAutoencoder(input_dim, cfg.hidden_dim)
     
     model.to(device)
-    is_transformer = isinstance(model, (TimeAwareAutoencoder, TimeAwareTransformer))
+    is_transformer = isinstance(model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
     
     def prepare_t(t):
         return t.unsqueeze(0).unsqueeze(-1) if is_transformer else t.unsqueeze(1)
@@ -172,8 +273,12 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
         model.train()
         for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
             opt_pre.zero_grad()
-            z = model.encode(xa, ta)
-            recon = model.decode(z)
+            if cfg.use_condition and conditions is not None:
+                if is_transformer: z = model.encode(xa, ta, conditions.to(device))
+                else: z = model.encode(xa, conditions.to(device))
+            else: z = model.encode(xa, ta)
+            if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
+            else: recon = model.decode(z)
             loss = F.smooth_l1_loss(recon, xa)
             loss.backward(); opt_pre.step()
 
@@ -185,8 +290,12 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
     n_epochs = cfg.ae_finetune_epochs if cfg.ae_finetune_epochs > 0 else cfg.epochs
     for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
         opt_ft.zero_grad()
-        z = model.encode(xt, tt)
-        recon = model.decode(z)
+        if cfg.use_condition and conditions is not None:
+            if is_transformer: z = model.encode(xt, tt, conditions.to(device))
+            else: z = model.encode(xt, conditions.to(device))
+        else: z = model.encode(xt, tt)
+        if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
+        else: recon = model.decode(z)
         loss = F.smooth_l1_loss(recon, xt)
         
         if cfg.use_covariance_loss:
@@ -204,13 +313,18 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
 
     model.eval()
     with torch.no_grad():
-        z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
+        if cfg.use_condition and conditions is not None:
+            z_train = model.encode(xt, conditions.to(device)).reshape(-1, cfg.hidden_dim).cpu()
+        else:
+            z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
     return model, z_train
 
 
-def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu"):
+def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cfg: NodeConfig, device: str = "cpu", conditions: torch.Tensor | None = None):
 
-    if cfg.model_type == "phoenix":
+    if cfg.use_condition and conditions is not None:
+        node_vf = ConditionedVectorFieldNet(latent_dim=z0.shape[1], condition_dim=conditions.shape[1], dropout_p=cfg.dropout_p).to(device)
+    elif cfg.model_type == "phoenix":
         node_vf = PHOENIX_ODEFunc(num_genes=z0.shape[1], hill_n=cfg.hill_n, hill_k=cfg.hill_k).to(device)
     else:
         node_vf = VectorFieldNet(dim=z0.shape[1], dropout_p=cfg.dropout_p).to(device)
@@ -221,7 +335,7 @@ def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cf
     prior_mask = None
     if cfg.model_type == "phoenix" and cfg.prior_network_mask_path:
         try:
-            import pandas as pd
+
             mask_df = pd.read_csv(cfg.prior_network_mask_path, index_col=0)
             prior_mask = torch.tensor(mask_df.values, dtype=torch.float32).to(device)
         except Exception as e:
@@ -240,7 +354,11 @@ def train_node(z0: torch.Tensor, t_obs: torch.Tensor, ot_trajs: torch.Tensor, cf
         # Note: torchdiffeq only supports ODE. For SDE, we would need torchsde.
         # Here we follow the logic in modules/pipeline_logic.py which uses odeint even for SDE type 
         # but adds a diffusion penalty.
-        pred_z = odeint(node_vf, z0.to(device), t_obs.to(device), method=cfg.method)
+        if cfg.use_condition and conditions is not None:
+            runner = ConditionedODERunner(node_vf, conditions.to(device))
+            pred_z = odeint(runner, z0.to(device), t_obs.to(device), method=cfg.method)
+        else:
+            pred_z = odeint(node_vf, z0.to(device), t_obs.to(device), method=cfg.method)
         loss = F.smooth_l1_loss(pred_z, ot_trajs.to(device))
         
         if cfg.use_diversity_loss:

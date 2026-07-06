@@ -11,6 +11,7 @@ import ot
 def build_ot_trajectory_highres(
     z: torch.Tensor,
     t: torch.Tensor,
+    c: torch.Tensor | None = None,
     num_bins: int = 30,
     reg_start: float = 0.1,
     reg_end: float = 0.01,
@@ -37,17 +38,32 @@ def build_ot_trajectory_highres(
 
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
     t_binned = [t_np[age_bins == b].mean() for b in unique_bins if np.any(age_bins == b)]
+    c_binned = [c.detach().cpu().numpy()[age_bins == b] for b in unique_bins if np.any(age_bins == b)] if c is not None else None
+
     print(f"Z binned[0].shape: {z_binned[0].shape}")
     print(f"T binned: {t_binned}")
 
     ot_trajs = [z_binned[0]]
     current = z_binned[0]
+    
+    # Optional: Penalty for transporting between different conditions
+    mismatch_penalty = 1e6
 
     # Iterative OT mapping
     for i in range(len(z_binned) - 1):
         z1, z2 = current, z_binned[i + 1]
         a, b = np.ones(len(z1)) / len(z1), np.ones(len(z2)) / len(z2)
         m = cdist(z1, z2, metric="sqeuclidean")
+        
+        # Apply region-aware penalty if conditions are provided
+        if c_binned is not None:
+            c1, c2 = c_binned[0], c_binned[i + 1]
+            # Assumes one-hot vectors or numerical labels. Compare rows for inequality.
+            # If they are one-hot, different classes will have distance > 0.
+            # Let's check exact mismatch using argmax if it's one-hot
+            mismatch_mask = (c1.argmax(axis=-1)[:, None] != c2.argmax(axis=-1)[None, :])
+            m[mismatch_mask] += mismatch_penalty
+
         if m.max() > 0:
             m = m / m.max()
 
