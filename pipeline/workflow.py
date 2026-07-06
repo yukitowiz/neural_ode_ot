@@ -1074,14 +1074,15 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         self.logger.info("Starting Dimension Reduction & Clustering Validation")
         try:
-            # We pass the precomputed dtw_matrix if Discovery was enabled, otherwise None
-            val_dtw_matrix = locals().get("dtw_matrix", None)
-
             validation_metrics = evaluate_dimension_reduction(
-                dynamic_features=dynamic_features,
-                dtw_matrix=val_dtw_matrix,
+                adata=adata_train,
                 output_dir=out_dir,
                 logger=self.logger,
+                known_markers=known_markers,
+                novel_markers=novel_markers,
+                n_dendrogram_clusters=self.cfg.clustering.n_clusters,
+                umap_n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                umap_min_dist=self.cfg.clustering.umap_min_dist,
             )
 
             # Print values to stdout
@@ -1090,10 +1091,6 @@ class NeuralODEPipeline:
                 f"  - PCA Cumulative Variance (PC1+PC2): {validation_metrics['pca_cumulative_variance'] * 100:.2f}%\n"
                 f"  - Cophenetic Correlation (Cosine): {validation_metrics['cophenetic_corr_cosine']:.4f}"
             )
-            if "cophenetic_corr_dtw" in validation_metrics:
-                self.logger.info(
-                    f"  - Cophenetic Correlation (DTW): {validation_metrics['cophenetic_corr_dtw']:.4f}"
-                )
 
             # Inject validation results into global metrics dict to be saved in metrics.json
             metrics.update(validation_metrics)
