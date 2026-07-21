@@ -1809,16 +1809,7 @@ class NeuralODEPipeline:
                     # For simplicity, Genes -> Pathways -> 1 Output (Age)
                     binn_layer2 = nn.Linear(mask_df.shape[0], 1)
 
-                    class SimpleBINN(nn.Module):
-                        def __init__(self, m_layer, o_layer):
-                            super().__init__()
-                            self.m = m_layer
-                            self.o = o_layer
-
-                        def forward(self, x):
-                            return self.o(torch.tanh(self.m(x)))
-
-                    binn_model = SimpleBINN(binn_layer1, binn_layer2).to(
+                    binn_model = BINNPredictor([binn_layer1, binn_layer2]).to(
                         self.cfg.device
                     )
 
@@ -1827,23 +1818,19 @@ class NeuralODEPipeline:
                         adata_train.obs[self.cfg.binn.target_column].values,
                         dtype=torch.float32,
                     ).to(self.cfg.device)
+                    x_train_dev = x_train.to(self.cfg.device)
 
                     # Train
-                    binn_model.train()
-                    optimizer = torch.optim.Adam(
-                        binn_model.parameters(), lr=self.cfg.binn.learning_rate
+                    binn_model = train_binn_model(
+                        model=binn_model,
+                        x_train=x_train_dev,
+                        y_train=y_train,
+                        lr=self.cfg.binn.learning_rate,
+                        epochs=self.cfg.binn.epochs,
                     )
-                    for epoch in range(self.cfg.binn.epochs):
-                        optimizer.zero_grad()
-                        pred = binn_model(x_train.to(self.cfg.device))
-                        loss = F.mse_loss(pred.squeeze(), y_train)
-                        loss.backward()
-                        optimizer.step()
 
-                    self.logger.info(
-                        f"BINN training complete. Final loss: {loss.item():.4f}"
-                    )
-                    binn_results = {"model": binn_model, "final_loss": loss.item()}
+                    self.logger.info("BINN training complete.")
+                    binn_results = {"model": binn_model}
 
                     # Save BINN model
                     torch.save(
