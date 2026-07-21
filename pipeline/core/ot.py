@@ -96,4 +96,11 @@ def build_ot_trajectory_highres(
                 for j in range(ot_np.shape[2]):
                     ot_np[:, i, j] = savgol_filter(ot_np[:, i, j], window_length, 2)
 
-    return torch.tensor(ot_np, dtype=torch.float32), torch.tensor(np.asarray(t_binned, dtype=np.float32))
+    c_out = None
+    if c_binned is not None:
+        c_out_np = c_binned[0]
+        if normalize_cells and len(c_out_np) > max_cells:
+            c_out_np = c_out_np[:max_cells]
+        c_out = torch.tensor(c_out_np, dtype=torch.float32)
+
+    return torch.tensor(ot_np, dtype=torch.float32), torch.tensor(np.asarray(t_binned, dtype=np.float32)), c_out

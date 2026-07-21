@@ -41,6 +41,7 @@ from pipeline.analysis import (
 )
 
 from pipeline.analysis.causal import granger_causality_matrix
+from pipeline.analysis.regional import run_all_regional_analyses
 from pipeline.analysis.grn import (
     load_tf_names,
     run_decoupler_ulm,
@@ -56,6 +57,7 @@ from pipeline.core import (
     train_autoencoder,
     train_node,
 )
+from pipeline.core.models import ConditionedODERunner
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
 from pipeline.utils import Logger
@@ -180,15 +182,21 @@ def _sample_node_predictions(
     t_continuous: torch.Tensor,
     n_samples: int = 30,
     device: str = "cpu",
+    conditions: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """MC-Dropout sampling. Returns [n_samples, T, cells, zdim]."""
     node_vf.train()  # enable dropout
+
+    if conditions is not None:
+        runner = ConditionedODERunner(node_vf, conditions.to(device))
+    else:
+        runner = node_vf
     preds = []
     with torch.no_grad():
         for _ in range(n_samples):
             z0_noisy = z0 + torch.randn_like(z0) * 0.1
             pred_z = odeint(
-                node_vf, z0_noisy.to(device), t_continuous.to(device), method="rk4"
+                runner, z0_noisy.to(device), t_continuous.to(device), method="rk4"
             )
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
@@ -215,6 +223,7 @@ class NeuralODEPipeline:
         self.logger.info(
             f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
         )
+        self.logger.info(f"adata_train.obs.columns: {adata_train.obs.columns}")
 
         # Load markers globally
         marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
@@ -236,14 +245,17 @@ class NeuralODEPipeline:
         if self.cfg.data.run_per_region:
             regions = adata_train.obs[self.cfg.data.region_column].unique()
             for region in regions:
-                safe_region_name = region.replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_").lower()
+                if pd.isna(region):
+                    self.logger.warning(f"Skipping region {region} because it is NaN")
+                    continue
+                safe_region_name = str(region).replace(" ", "_").replace("(", "").replace(")", "").replace("-", "_").lower()
                 region_out_dir = os.path.join(self.cfg.output_dir, safe_region_name)
 
                 mask_train = adata_train.obs[self.cfg.data.region_column] == region
                 mask_test = adata_test.obs[self.cfg.data.region_column] == region
 
                 if mask_train.sum() < 10:
-                    self.logger.warning(f"Skipping region {region} due to insufficient samples")
+                    self.logger.warning(f"Skipping region {region} due to insufficient samples (count: {mask_train.sum()})")
                     continue
 
                 self.logger.info(f"Running per-region analysis for: {region}")
@@ -339,7 +351,7 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
         ae_model, z_train = train_autoencoder(
-            x_train, t_train, self.cfg.ae, self.cfg.device
+            x_train, t_train, self.cfg.ae, self.cfg.device, conditions=conditions_train
         )
         self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
@@ -347,9 +359,10 @@ class NeuralODEPipeline:
         # 3. OT trajectory
         # ------------------------------------------------------------------
         self.logger.info("Building OT trajectory")
-        ot_trajs, t_binned = build_ot_trajectory_highres(
+        ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
             z_train,
             t_train,
+            c=conditions_train,
             num_bins=self.cfg.ot.num_bins,
             reg_start=self.cfg.ot.reg_start,
             reg_end=self.cfg.ot.reg_end,
@@ -366,7 +379,7 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
         node_model = train_node(
-            ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device
+            ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device, c_binned_0
         )
 
         # ------------------------------------------------------------------
@@ -386,6 +399,7 @@ class NeuralODEPipeline:
             t_continuous,
             n_samples=self.cfg.mc_samples,
             device=self.cfg.device,
+            conditions=c_binned_0
         )
         self.logger.info(f"pred_z_samples.shape={pred_z_samples.shape}")
 
@@ -395,7 +409,14 @@ class NeuralODEPipeline:
             n_samp, T, n_cells, zdim = pred_z_samples.shape
             pred_x_list = []
             for s in range(n_samp):
-                decoded = ae_model.decode(pred_z_samples[s].to(self.cfg.device)).cpu()
+                z_tensor = pred_z_samples[s].to(self.cfg.device)
+                if self.cfg.ae.use_condition and c_binned_0 is not None:
+                    # c_binned_0 is [cells, C], z_tensor is [T, cells, zdim]
+                    T_steps = z_tensor.shape[0]
+                    c_expanded = c_binned_0.unsqueeze(0).expand(T_steps, -1, -1).to(self.cfg.device)
+                    decoded = ae_model.decode(z_tensor, c_expanded).cpu()
+                else:
+                    decoded = ae_model.decode(z_tensor).cpu()
                 pred_x_list.append(decoded.unsqueeze(0))
             pred_x_samples = torch.cat(
                 pred_x_list, dim=0
@@ -1917,6 +1938,42 @@ class NeuralODEPipeline:
         with open(summary_path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(summary_lines) + "\n")
         self.logger.info(f"Saved summary at: {summary_path}")
+
+        # ------------------------------------------------------------------
+        # 13. Regional Trajectory and GRN Rewiring Analysis
+        # ------------------------------------------------------------------
+        if self.cfg.node.use_condition and conditions_train is not None:
+            self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
+            try:
+                # Need to map categories to one-hot tensors
+                # enc was fitted on train_cond_df earlier
+                # So the categories are enc.categories_[0] if it was a single column
+                # Let's handle it generically: pass unique conditions from conditions_train
+                # and assume they represent different conditions.
+
+                categories = []
+                cond_tensors_dict = {}
+                # Create one unique tensor per distinct condition found
+                unique_conds = torch.unique(conditions_train, dim=0)
+                for i in range(len(unique_conds)):
+                    cat_name = f"Condition_{i}"
+                    categories.append(cat_name)
+                    cond_tensors_dict[cat_name] = unique_conds[i].unsqueeze(0)
+
+                regional_out_dir = Path(out_dir) / "regional_analysis"
+                run_all_regional_analyses(
+                    ae=ae_model,
+                    vf=node_model,
+                    categories=categories,
+                    cond_tensors=cond_tensors_dict,
+                    z0=z_train.mean(dim=0, keepdim=True), # Use neutral starting point
+                    t_steps=t_train.sort().values.unique(),
+                    output_dir=regional_out_dir,
+                    gene_names=adata_train.var_names.tolist()
+                )
+            except Exception as e:
+                self.logger.warning(f"Regional analyses failed: {e}")
+                self.logger.debug(traceback.format_exc())
 
         self.logger.info("All done.")
 

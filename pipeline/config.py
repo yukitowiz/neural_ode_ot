@@ -42,7 +42,7 @@ class DataConfig:
     drop_all_nan_genes: bool = True
     drop_all_nan_samples: bool = True
     run_per_region: bool = True
-    region_column: str = "tissue_detail"
+    region_column: str = "structure_acronym"
 
 
 @dataclass
@@ -59,7 +59,7 @@ class AutoencoderConfig:
     ae_pretrain_epochs: int = 30
     ae_finetune_epochs: int = 30
     use_condition: bool = False
-    condition_columns: list[str] = field(default_factory=lambda: ["tissue_detail"])
+    condition_columns: list[str] = field(default_factory=lambda: ["structure_acronym"])
 
 
 @dataclass
@@ -94,7 +94,7 @@ class NodeConfig:
     prior_penalty_weight: float = 0.1
     inference_time_step: int = t_continuous_steps
     use_condition: bool = False
-    condition_columns: list[str] = field(default_factory=lambda: ["tissue_detail"])
+    condition_columns: list[str] = field(default_factory=lambda: ["structure_acronym"])
 
 
 @dataclass

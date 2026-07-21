@@ -83,6 +83,43 @@ def load_data(cfg: DataConfig):
     if cfg.use_integrated_data:
         print("Performing batch correction (ComBat)...")
         sc.pp.combat(adata_brain, key='batch')
+        
+        # --- FIX: Unified Region Columns ---
+        # 1. Recover tissue_detail for GTEx from adata_all
+        if 'tissue_detail' not in adata_brain.obs.columns and 'tissue_detail' in adata_all.obs.columns:
+            adata_brain.obs['tissue_detail'] = adata_all.obs['tissue_detail'].reindex(adata_brain.obs.index)
+            
+        # 2. Fill missing tissue_detail for BrainSpan with structure_name
+        if 'tissue_detail' in adata_brain.obs.columns and 'structure_name' in adata_brain.obs.columns:
+            bs_mask = adata_brain.obs['dataset'] == 'BrainSpan'
+            # Convert categorical to string to avoid errors
+            if pd.api.types.is_categorical_dtype(adata_brain.obs['tissue_detail']):
+                adata_brain.obs['tissue_detail'] = adata_brain.obs['tissue_detail'].astype(str)
+                adata_brain.obs['tissue_detail'] = adata_brain.obs['tissue_detail'].replace('nan', np.nan)
+            adata_brain.obs.loc[bs_mask, 'tissue_detail'] = adata_brain.obs.loc[bs_mask, 'structure_name'].astype(str)
+
+        # 3. Map tissue_detail to structure_acronym for GTEx
+        gtex_to_acronym = {
+            'Brain - Frontal Cortex (BA9)': 'DFC',
+            'Brain - Anterior cingulate cortex (BA24)': 'MFC',
+            'Brain - Cerebellum': 'CB',
+            'Brain - Cerebellar Hemisphere': 'CBC',
+            'Brain - Hippocampus': 'HIP',
+            'Brain - Amygdala': 'AMY',
+            'Brain - Putamen (basal ganglia)': 'STR',
+            'Brain - Caudate (basal ganglia)': 'STR',
+            'Brain - Nucleus accumbens (basal ganglia)': 'STR',
+            'Brain - Cortex': 'Ocx'
+        }
+        if 'structure_acronym' in adata_brain.obs.columns:
+            adata_brain.obs['structure_acronym'] = adata_brain.obs['structure_acronym'].astype(str)
+            adata_brain.obs.loc[adata_brain.obs['structure_acronym'] == 'nan', 'structure_acronym'] = None
+            
+            gtex_mask = adata_brain.obs['dataset'] == 'GTEx'
+            mapped_acronyms = adata_brain.obs.loc[gtex_mask, 'tissue_detail'].map(gtex_to_acronym)
+            # Only fill where it is not mapped to NaN
+            valid_map = mapped_acronyms.notna()
+            adata_brain.obs.loc[gtex_mask & valid_map, 'structure_acronym'] = mapped_acronyms[valid_map]
     sc.pp.scale(adata_all, max_value=cfg.scale_max_value)
     sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
     adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
