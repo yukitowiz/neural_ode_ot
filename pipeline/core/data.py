@@ -81,14 +81,12 @@ def load_data(cfg: DataConfig):
     # adata_all = remove_low_variance(adata_all)
     # adata_brain = remove_low_variance(adata_brain)
     if cfg.use_integrated_data:
-        print("Performing batch correction (ComBat)...")
-        sc.pp.combat(adata_brain, key='batch')
-        
         # --- FIX: Unified Region Columns ---
+        # We do this before ComBat so that we can compute region silhouette accurately
         # 1. Recover tissue_detail for GTEx from adata_all
         if 'tissue_detail' not in adata_brain.obs.columns and 'tissue_detail' in adata_all.obs.columns:
             adata_brain.obs['tissue_detail'] = adata_all.obs['tissue_detail'].reindex(adata_brain.obs.index)
-            
+
         # 2. Fill missing tissue_detail for BrainSpan with structure_name
         if 'tissue_detail' in adata_brain.obs.columns and 'structure_name' in adata_brain.obs.columns:
             bs_mask = adata_brain.obs['dataset'] == 'BrainSpan'
@@ -114,12 +112,18 @@ def load_data(cfg: DataConfig):
         if 'structure_acronym' in adata_brain.obs.columns:
             adata_brain.obs['structure_acronym'] = adata_brain.obs['structure_acronym'].astype(str)
             adata_brain.obs.loc[adata_brain.obs['structure_acronym'] == 'nan', 'structure_acronym'] = None
-            
+
             gtex_mask = adata_brain.obs['dataset'] == 'GTEx'
             mapped_acronyms = adata_brain.obs.loc[gtex_mask, 'tissue_detail'].map(gtex_to_acronym)
             # Only fill where it is not mapped to NaN
             valid_map = mapped_acronyms.notna()
             adata_brain.obs.loc[gtex_mask & valid_map, 'structure_acronym'] = mapped_acronyms[valid_map]
+
+        print("Performing batch correction (ComBat)...")
+        # Capture raw data before ComBat for rigorous evaluation later
+        adata_brain_before_combat = adata_brain.copy()
+
+        sc.pp.combat(adata_brain, key='batch')
     sc.pp.scale(adata_all, max_value=cfg.scale_max_value)
     sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
     adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
@@ -164,5 +168,74 @@ def load_data(cfg: DataConfig):
     t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)
     x_train = torch.tensor(x_tr_sc, dtype=torch.float32)
     x_test = torch.tensor(x_te_sc, dtype=torch.float32)
+
+    # --- EVALUATE COMBAT EFFECT ON EXACT WORKFLOW DATA ---
+    if cfg.use_integrated_data and 'adata_brain_before_combat' in locals():
+        try:
+            print("Evaluating ComBat effect on final workflow data...")
+            import matplotlib.pyplot as plt
+            from sklearn.metrics import silhouette_score
+            import logging
+            logger = logging.getLogger(__name__)
+
+            # Push the before-combat data through the exact same workflow transformations
+            # sc.pp.scale(adata_brain_before_combat, max_value=cfg.scale_max_value)
+            # adata_brain_before_combat = adata_brain_before_combat[adata_brain.obs.index].copy() # Ensure identical sort
+
+            if cfg.are_all_data_used_for_train:
+                adata_train_bef = adata_brain_before_combat.copy()
+            else:
+                adata_train_bef = adata_brain_before_combat[~test_mask].copy()
+
+            # Filter genes EXACTLY as they were filtered in the workflow (retaining identical var_names)
+            adata_train_bef = adata_train_bef[:, adata_train.var_names].copy()
+            x_tr_raw_bef = adata_train_bef.X.toarray() if hasattr(adata_train_bef.X, "toarray") else adata_train_bef.X
+
+            # Apply standard scaler to before-combat data
+            scaler_bef = StandardScaler()
+            x_tr_sc_bef = scaler_bef.fit_transform(x_tr_raw_bef)
+
+            # Create temporary AnnData objects for PCA/UMAP
+            tmp_bef = ad.AnnData(X=x_tr_sc_bef, obs=adata_train.obs.copy())
+            tmp_aft = ad.AnnData(X=x_tr_sc, obs=adata_train.obs.copy())
+
+            # PCA & UMAP for Before
+            sc.tl.pca(tmp_bef, svd_solver='arpack', n_comps=20)
+            sc.pp.neighbors(tmp_bef, n_neighbors=10, n_pcs=20)
+            sc.tl.umap(tmp_bef)
+
+            # PCA & UMAP for After
+            sc.tl.pca(tmp_aft, svd_solver='arpack', n_comps=20)
+            sc.pp.neighbors(tmp_aft, n_neighbors=10, n_pcs=20)
+            sc.tl.umap(tmp_aft)
+
+            def _calc_sil(t_adata, col):
+                m = t_adata.obs[col].notna() & (t_adata.obs[col] != "nan") & (t_adata.obs[col] != "None")
+                s = t_adata[m]
+                if s.obs[col].nunique() < 2: return np.nan
+                return silhouette_score(s.obsm['X_pca'], s.obs[col])
+
+            sil_batch_bef = _calc_sil(tmp_bef, 'batch')
+            sil_region_bef = _calc_sil(tmp_bef, cfg.region_column)
+            sil_batch_aft = _calc_sil(tmp_aft, 'batch')
+            sil_region_aft = _calc_sil(tmp_aft, cfg.region_column)
+
+            logger.info(f"[ComBat Eval] Before - Batch Silhouette: {sil_batch_bef:.4f}, Region Silhouette: {sil_region_bef:.4f}")
+            logger.info(f"[ComBat Eval] After  - Batch Silhouette: {sil_batch_aft:.4f}, Region Silhouette: {sil_region_aft:.4f}")
+
+            fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+            sc.pl.umap(tmp_bef, color='batch', ax=axes[0], show=False, title=f'Before ComBat (Batch Sil: {sil_batch_bef:.3f})')
+            sc.pl.umap(tmp_aft, color='batch', ax=axes[1], show=False, title=f'After ComBat (Batch Sil: {sil_batch_aft:.3f})')
+            import os
+            out_path = os.path.join(cfg.data_root, "combat_evaluation_plot_exact.png")
+            plt.tight_layout()
+            plt.savefig(out_path, dpi=300)
+            plt.close(fig)
+            logger.info(f"Saved EXACT ComBat evaluation plot to {out_path}")
+
+            del tmp_bef, tmp_aft, adata_brain_before_combat, adata_train_bef
+        except Exception as e:
+            print(f"Failed exact post-combat eval: {e}")
+    # --- END EVALUATE ---
 
     return adata_train, adata_test, x_train, t_train, x_test, t_test
