@@ -321,7 +321,7 @@ def plot_marker_cluster_summary(
 
     # 横軸を時間(T)、縦軸をマーカー遺伝子にしてヒートマップを描画
     fig, ax = plt.subplots(figsize=(10, max(4, len(marker_indices) * 0.3)))
-    im = ax.imshow(heatmap_data, cmap='RdBu_r', aspect='auto', vmin=-2, vmax=2)
+    im = ax.imshow(heatmap_data, cmap='RdBu_r', aspect='auto', vmin=-1, vmax=1)
     ax.set_xlabel('Time Step', fontsize=11)
     ax.set_ylabel('Marker Gene (and its Cluster Mean)', fontsize=11)
     ax.set_yticks(range(len(marker_indices)))

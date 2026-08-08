@@ -343,8 +343,8 @@ def plot_umap_with_dendrogram_labels(
         c=cluster_labels, cmap="Spectral", s=30, alpha=0.7,
         edgecolors="none",
     )
-    cbar = plt.colorbar(sc, ax=ax, label="Dendrogram Cluster")
-    cbar.ax.tick_params(labelsize=8)
+    handles, labels_list = sc.legend_elements()
+    ax.legend(handles, labels_list, title="Dendrogram Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
 
     if gene_names is not None:
         gene_list = list(gene_names)

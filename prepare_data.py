@@ -272,13 +272,13 @@ print(f"Found {len(common_genes)} common genes.")
 
 # 共通遺伝子のみに絞り込み
 adata_bs = adata_bs[:, common_genes]
-adata_gtex = adata_gtex[:, common_genes]
+adata_gtex_brain = adata_gtex_brain[:, common_genes]
 
 # 3. データの結合（修正箇所）
 # label="batch": 結合後のデータに "batch" という列を作成し、データの由来を記録する
 # keys=: その "batch" 列に入る具体的な値のリスト
 adata = ad.concat(
-    [adata_bs, adata_gtex], 
+    [adata_bs, adata_gtex_brain], 
     label="batch", 
     keys=["BrainSpan", "GTEx"],
     join="outer", # 念のためouterにしておくが、上で共通遺伝子に絞っているのでinnerでも同じ

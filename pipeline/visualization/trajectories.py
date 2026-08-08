@@ -176,7 +176,8 @@ def plot_umap_gene_trajectories(
     )
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
-    plt.colorbar(sc, ax=ax, label="Gene Cluster")
+    handles, labels_list = sc.legend_elements()
+    ax.legend(handles, labels_list, title="Gene Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_auto.png"))
     return cluster_labels_full
 
@@ -252,7 +253,8 @@ def plot_umap_kinematic_clusters(
     )
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
-    plt.colorbar(sc, ax=ax, label="Kinematic Cluster")
+    handles, labels_list = sc.legend_elements()
+    ax.legend(handles, labels_list, title="Kinematic Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_kinematic.png"))
 
 
@@ -317,7 +319,8 @@ def plot_umap_gene_trajectories_tier3_stratified(
         ax.set_title(f"{name}\n({n} genes)", fontsize=11, fontweight="bold")
         ax.set_xlabel("UMAP 1")
         ax.set_ylabel("UMAP 2")
-        plt.colorbar(sc, ax=ax, label="Cluster")
+        handles, labels_list = sc.legend_elements()
+        ax.legend(handles, labels_list, title="Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
     plt.tight_layout()
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_tier3_stratified.png"))
 

@@ -9,7 +9,6 @@ import pandas as pd
 import anndata as ad
 import numpy as np
 import torch
-from sklearn.preprocessing import StandardScaler
 
 from pipeline.config import DataConfig
 
@@ -137,32 +136,28 @@ def load_data(cfg: DataConfig):
         adata_train = adata_brain[~test_mask].copy()
     adata_test = adata_brain[test_mask].copy()
 
-    # Scaling and Filtering
-    x_tr_raw = (
+    # Filtering
+    x_tr_sc = (
         adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
     )
 
     # If requested, filter low-variance genes BEFORE fitting the scaler so transform shapes match
     if cfg.filtering.filter_low_variance:
-        mask, _ = filter_low_variance_genes(x_tr_raw, cfg.filtering.variance_percentile)
+        mask, _ = filter_low_variance_genes(x_tr_sc, cfg.filtering.variance_percentile)
         adata_train = adata_train[:, mask].copy()
         adata_test = adata_test[:, mask].copy()
-        x_tr_raw = x_tr_raw[:, mask]
+        x_tr_sc = x_tr_sc[:, mask]
     if cfg.filtering.filter_protein_coding_genes_file_path:
         adata_train = filter_protein_coding_genes(adata_train, cfg.filtering.filter_protein_coding_genes_file_path)
         if adata_test:
             adata_test = filter_protein_coding_genes(adata_test, cfg.filtering.filter_protein_coding_genes_file_path)
-        x_tr_raw = (
+        x_tr_sc = (
             adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
         )
 
-    scaler = StandardScaler()
-    x_tr_sc = scaler.fit_transform(x_tr_raw)
-
-    x_te_raw = (
+    x_te_sc = (
         adata_test.X.toarray() if hasattr(adata_test.X, "toarray") else adata_test.X
     )
-    x_te_sc = scaler.transform(x_te_raw)
 
     t_train = torch.tensor(adata_train.obs["age_numerical"].values, dtype=torch.float32)
     t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)
@@ -189,11 +184,7 @@ def load_data(cfg: DataConfig):
 
             # Filter genes EXACTLY as they were filtered in the workflow (retaining identical var_names)
             adata_train_bef = adata_train_bef[:, adata_train.var_names].copy()
-            x_tr_raw_bef = adata_train_bef.X.toarray() if hasattr(adata_train_bef.X, "toarray") else adata_train_bef.X
-
-            # Apply standard scaler to before-combat data
-            scaler_bef = StandardScaler()
-            x_tr_sc_bef = scaler_bef.fit_transform(x_tr_raw_bef)
+            x_tr_sc_bef = adata_train_bef.X.toarray() if hasattr(adata_train_bef.X, "toarray") else adata_train_bef.X
 
             # Create temporary AnnData objects for PCA/UMAP
             tmp_bef = ad.AnnData(X=x_tr_sc_bef, obs=adata_train.obs.copy())

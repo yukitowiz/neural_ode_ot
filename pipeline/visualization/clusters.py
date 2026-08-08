@@ -231,10 +231,14 @@ def plot_cluster_top_trajectories_with_violin(
 
     gene_names = [adata_train.var_names[i] for i in top_indices]
     n_genes = min(len(top_indices), n_top)
-
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -274,10 +278,14 @@ def plot_cluster_top_trajectories_with_violin(
             fontweight="bold",
             fontsize=12,
         )
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3)
+        
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Top Trajectories with Data Distribution (Violin)",
@@ -314,9 +322,14 @@ def plot_cluster_top_trajectories_with_boxplot(
     bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
     n_genes = min(len(top_indices), n_top)
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -362,10 +375,14 @@ def plot_cluster_top_trajectories_with_boxplot(
             fontweight="bold",
             fontsize=12,
         )
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3, axis="y")
+
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Top Trajectories with Data Distribution (Box Plot)",
@@ -396,9 +413,14 @@ def plot_cluster_top_trajectories_scatter_overlay(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     n_genes = min(len(top_indices), n_top)
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -426,10 +448,14 @@ def plot_cluster_top_trajectories_scatter_overlay(
             fontweight="bold",
             fontsize=12,
         )
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3)
+
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Top Trajectories with Scatter Data Overlay",
@@ -483,9 +509,14 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
     bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
     n_genes = min(len(top_indices), n_top)
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -517,11 +548,16 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
         ax.plot(t_pred, trajectory, "r-", linewidth=3, label="Predicted", zorder=10)
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=12)
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        # 最後の行周辺でなくてもXラベルをつけておくか、一律でつける
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.set_ylim(y_limits)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3)
+
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Unified Y-Axis Violin Plots (Top {n_genes})",
@@ -569,9 +605,14 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
     bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
     n_genes = min(len(top_indices), n_top)
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -610,11 +651,15 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=12)
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.set_ylim(y_limits)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3, axis="y")
+
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Unified Y-Axis Box Plots (Top {n_genes})",
@@ -658,9 +703,14 @@ def plot_cluster_top_trajectories_scatter_unified_yaxis(
         y_limits = (y_min - y_margin, y_max + y_margin)
 
     n_genes = min(len(top_indices), n_top)
-    fig, axes = plt.subplots(n_genes, 1, figsize=(14, 4 * n_genes))
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
+    n_rows = (n_genes + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
+    
     if n_genes == 1:
         axes = [axes]
+    else:
+        axes = axes.flatten()
 
     for ax_idx, (gene_idx, ax) in enumerate(zip(top_indices[:n_top], axes)):
         gene_name = adata_train.var_names[gene_idx]
@@ -682,11 +732,15 @@ def plot_cluster_top_trajectories_scatter_unified_yaxis(
         )
 
         ax.set_title(f"{gene_name}", fontweight="bold", fontsize=12)
-        ax.set_xlabel("Time" if ax_idx == n_genes - 1 else "", fontsize=10)
+        ax.set_xlabel("Time", fontsize=10)
         ax.set_ylabel("Expression (scaled)", fontsize=10)
         ax.set_ylim(y_limits)
         ax.legend(loc="upper left", fontsize=9)
         ax.grid(True, alpha=0.3)
+        
+    # Hide extra subplots
+    for i in range(n_genes, len(axes)):
+        axes[i].axis("off")
 
     fig.suptitle(
         f"Cluster {c_label}: Unified Y-Axis Scatter Plots (Top {n_genes})",
@@ -740,7 +794,7 @@ def plot_cluster_markers_multi_gene_violin(
     bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
     # Create grid layout (2 rows x 3 cols typically for 5 genes)
-    n_cols = min(3, n_genes)
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
 
@@ -833,7 +887,7 @@ def plot_cluster_markers_multi_gene_boxplot(
     t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
     bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
-    n_cols = min(3, n_genes)
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
 
@@ -929,7 +983,7 @@ def plot_cluster_markers_multi_gene_scatter(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    n_cols = min(3, n_genes)
+    n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(5.5 * n_cols, 4 * n_rows))
 

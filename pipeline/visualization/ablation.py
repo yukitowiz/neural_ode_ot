@@ -67,7 +67,8 @@ def plot_umap(
         ax.set_title(title, fontsize=12, fontweight="bold")
         ax.set_xlabel("UMAP 1")
         ax.set_ylabel("UMAP 2")
-        plt.colorbar(sc, ax=ax, label="Dynamic Cluster")
+        handles, labels_list = sc.legend_elements()
+        ax.legend(handles, labels_list, title="Dynamic Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
         ax.grid(True, alpha=0.3)
         save_plot(fig, os.path.join(out_dir, filename))
 
