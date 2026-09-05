@@ -12,7 +12,7 @@ from sklearn.preprocessing import StandardScaler
 import cuml.manifold.umap as umap
 
 from .base import save_plot
-from target_gene_sets import genes_in_data
+from misc.target_gene_sets import genes_in_data
 
 def plot_umap(
     adata_train, emb, labels, title: str, filename: str, out_dir: str,

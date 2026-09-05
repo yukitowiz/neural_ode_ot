@@ -1,0 +1,32 @@
+data:
+  gtex_brain_h5ad: "data/gtex_brain.h5ad"
+  known_plasticity_markers: "data/known_plasticity_markers.json"
+  use_integrated_data: false
+  run_per_region: false
+
+ae:
+  model_type: "robust"
+  hidden_dim: 16
+  epochs: 2
+  lr: 0.001
+  ae_pretrain_epochs: 1
+  ae_finetune_epochs: 1
+  use_condition: true
+  condition_columns: ["tissue_detail"]
+
+ot:
+  epsilon: 0.1
+  n_bins: 5
+
+node:
+  model_type: "cnode"
+  epochs: 2
+  lr: 0.005
+  method: "euler"
+  t_continuous_steps: 10
+  use_condition: true
+  condition_columns: ["tissue_detail"]
+
+output_dir: "results/test_condition"
+seed: 42
+verbose: true

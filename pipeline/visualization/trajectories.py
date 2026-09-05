@@ -12,7 +12,7 @@ from sklearn.decomposition import PCA
 from sklearn.metrics import davies_bouldin_score, silhouette_score
 from sklearn.preprocessing import StandardScaler
 
-from target_gene_sets import genes_in_data
+from misc.target_gene_sets import genes_in_data
 
 from .base import save_plot
 

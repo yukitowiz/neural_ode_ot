@@ -23,6 +23,13 @@ class GeneFilteringConfig:
 @dataclass
 class DataConfig:
     data_root: str = "./data"
+    
+    # Raw Data Paths
+    raw_gtex_expr_file: str = "GTEx/data/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_tpm.gct.gz"
+    raw_gtex_sample_meta_file: str = "GTEx/data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt"
+    raw_gtex_subject_meta_file: str = "GTEx/data/GTEx_Analysis_v8_Annotations_SubjectPhenotypesDS.txt"
+    raw_brainspan_dir: str = "BrainSpan_Analysis/genes_matrix_csv"
+
     use_integrated_data: bool = True
     scale_max_value: float = 10.0
     brain_integrated_h5ad: str = f"{data_root}/brain_aging_integrated.h5ad"
@@ -43,6 +50,7 @@ class DataConfig:
     drop_all_nan_samples: bool = True
     run_per_region: bool = True
     region_column: str = "structure_acronym"
+    target_region: str | None = None
 
 
 @dataclass
@@ -223,7 +231,19 @@ class DiscoveryConfig:
 
 
 @dataclass
+class StagesConfig:
+    train_models: bool = True     # AE & NODE training + decoding
+    evaluate_metrics: bool = True # Base metrics
+    clustering: bool = True       # Kinematic clustering & markers
+    sindy: bool = True            # SINDy analysis
+    grn: bool = True              # GRN/TF analysis
+    causal: bool = True           # Granger Causality
+    visualization: bool = True    # UMAP and other plots
+    downstream: bool = True       # Downstream Analysis
+
+@dataclass
 class Config:
+    stages: StagesConfig = field(default_factory=StagesConfig)
     data: DataConfig = field(default_factory=DataConfig)
     ae: AutoencoderConfig = field(default_factory=AutoencoderConfig)
     node: NodeConfig = field(default_factory=NodeConfig)

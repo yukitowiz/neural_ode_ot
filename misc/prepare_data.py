@@ -257,11 +257,31 @@ BRAINSPAN_DIR = "BrainSpan_Analysis/genes_matrix_csv"
 adata_bs = load_brainspan(BRAINSPAN_DIR)
 adata_gtex = load_gtex(GTEX_EXPR_FILE, GTEX_SAMPLE_META_FILE, GTEX_META_FILE)
 
-adata_bs.write("brainspan.h5ad")
-adata_gtex.write("gtex.h5ad")
+def compute_embeddings_and_save(adata, filename):
+    print(f"Computing embeddings for {filename}...")
+    tmp = adata.copy()
+    sc.pp.log1p(tmp)
+    try:
+        sc.pp.highly_variable_genes(tmp, n_top_genes=2000)
+        tmp = tmp[:, tmp.var.highly_variable]
+    except Exception as e:
+        print(f"Skipping HVG selection for {filename}: {e}")
+    
+    sc.tl.pca(tmp, svd_solver='arpack')
+    sc.pp.neighbors(tmp, n_neighbors=10, n_pcs=40)
+    sc.tl.umap(tmp)
+    
+    adata.obsm['X_pca'] = tmp.obsm['X_pca']
+    adata.obsm['X_umap'] = tmp.obsm['X_umap']
+    
+    adata.write(filename)
+    print(f"Saved {filename} with UMAP layout.")
+
+compute_embeddings_and_save(adata_bs, "brainspan.h5ad")
+compute_embeddings_and_save(adata_gtex, "gtex.h5ad")
 
 adata_gtex_brain = filter_adata_by_tissue(adata_gtex, target_tissues="Brain", use_detail=False)
-adata_gtex_brain.write("gtex_brain.h5ad")
+compute_embeddings_and_save(adata_gtex_brain, "gtex_brain.h5ad")
 
 print("BrainSpan genes unique?", adata_bs.var_names.is_unique)
 print("GTEx genes unique?", adata_gtex.var_names.is_unique)
@@ -290,12 +310,7 @@ sc.pp.log1p(adata) # log(x+1)変換
 # 高変動遺伝子の抽出（Neural ODEの計算負荷を下げるため重要）
 sc.pp.highly_variable_genes(adata, min_mean=0.0125, max_mean=3, min_disp=0.5, batch_key="batch")
 
-# 5. 保存
-adata.write("brain_aging_integrated.h5ad")
-print("Done! Saved to 'brain_aging_integrated.h5ad'")
-
-import scanpy as sc
-adata = sc.read_h5ad("brain_aging_integrated.h5ad")
+print("Done integrating data!")
 
 # PCAとUMAPの計算
 sc.tl.pca(adata, svd_solver='arpack')
@@ -304,3 +319,7 @@ sc.tl.umap(adata)
 
 # 可視化：データセットごとの分布と、年齢（BrainSpanのみ）の分布を確認
 sc.pl.umap(adata, color=["dataset", "age_numerical"], save="_integration_check.png")
+
+# 5. 保存 (UMAP計算後に保存することでCellxgeneで可視化可能になります)
+adata.write("brain_aging_integrated.h5ad")
+print("Done! Saved to 'brain_aging_integrated.h5ad' with UMAP layout.")

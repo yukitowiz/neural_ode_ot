@@ -32,6 +32,23 @@ python unified_pipeline_runner.py \
   --out_dir ./results
 ```
 
+#### Partial Execution / Resuming
+You can easily skip heavy parts of the pipeline (like model training) or run only specific analyses without modifying the YAML configs:
+
+```bash
+# Skip model training (will automatically load checkpoints from out_dir)
+python unified_pipeline_runner.py --config config.yaml --skip_stages train_models
+
+# Run ONLY clustering and visualizations
+python unified_pipeline_runner.py --config config.yaml --only_stages clustering visualization
+
+# Run ONLY the data generation step (skip everything else)
+python unified_pipeline_runner.py --config config.yaml --only_stages none
+```
+
+*Available stages: `train_models`, `evaluate_metrics`, `clustering`, `sindy`, `grn`, `causal`, `visualization`*
+
+
 ### 3. Expected Output
 ```
 [2026-05-06 HH:MM:SS] [INFO] Loading data [0/221]

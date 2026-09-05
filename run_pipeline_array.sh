@@ -51,7 +51,7 @@ exec > >(tee -a "$log_file") 2>&1
 echo "[INFO] Running config: $cfg"
 echo "[INFO] Output dir: $out_dir"
 
-/home/tony/.pixi/bin/pixi run python unified_pipeline_runner.py \
+/home/tony/.pixi/bin/pixi run python runners/unified_pipeline_runner.py \
   --config "$cfg" \
   --out_dir "$out_dir" \
   --target_name "$TARGET_NAME"
