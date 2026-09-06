@@ -225,9 +225,7 @@ def plot_cluster_top_trajectories_with_violin(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     # Bin time points into ~20 bins for data distribution
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     gene_names = [adata_train.var_names[i] for i in top_indices]
     n_genes = min(len(top_indices), n_top)
@@ -263,7 +261,7 @@ def plot_cluster_top_trajectories_with_violin(
             ax.violinplot(
                 parts,
                 positions=positions,
-                widths=0.7,
+                widths=3.0,
                 showmeans=False,
                 showmedians=False,
                 showextrema=False,
@@ -317,9 +315,7 @@ def plot_cluster_top_trajectories_with_boxplot(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     # Bin time points
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -337,23 +333,20 @@ def plot_cluster_top_trajectories_with_boxplot(
 
         # Prepare box plot data
         gene_data = x_train_np[:, gene_idx]
-        bin_indices = np.digitize(t_train_np, t_bins) - 1
-        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
-
         parts = []
         positions = []
-        for b_idx in range(len(bin_centers)):
-            mask = bin_indices == b_idx
+        for a in uniq_train_ages:
+            mask = t_train_np == a
             if np.sum(mask) > 0:
                 parts.append(gene_data[mask])
-                positions.append(bin_centers[b_idx])
+                positions.append(a)
 
         # Plot box plot
         if len(parts) > 1:
             ax.boxplot(
                 parts,
                 positions=positions,
-                widths=0.6,
+                widths=3.0,
                 patch_artist=True,
                 boxprops=dict(facecolor="lightblue", alpha=0.7),
                 medianprops=dict(color="blue", linewidth=2),
@@ -504,9 +497,7 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
         y_limits = (y_min - y_margin, y_max + y_margin)
 
     # Bin time points
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -523,22 +514,19 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
         trajectory = mean_pred_x[:, gene_idx]
 
         gene_data = x_train_np[:, gene_idx]
-        bin_indices = np.digitize(t_train_np, t_bins) - 1
-        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
-
         parts = []
         positions = []
-        for b_idx in range(len(bin_centers)):
-            mask = bin_indices == b_idx
+        for a in uniq_train_ages:
+            mask = t_train_np == a
             if np.sum(mask) > 0:
                 parts.append(gene_data[mask])
-                positions.append(bin_centers[b_idx])
+                positions.append(a)
 
         if len(parts) > 1:
             ax.violinplot(
                 parts,
                 positions=positions,
-                widths=0.7,
+                widths=3.0,
                 showmeans=False,
                 showmedians=False,
                 showextrema=False,
@@ -600,9 +588,7 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -619,22 +605,19 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
         trajectory = mean_pred_x[:, gene_idx]
 
         gene_data = x_train_np[:, gene_idx]
-        bin_indices = np.digitize(t_train_np, t_bins) - 1
-        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
-
         parts = []
         positions = []
-        for b_idx in range(len(bin_centers)):
-            mask = bin_indices == b_idx
+        for a in uniq_train_ages:
+            mask = t_train_np == a
             if np.sum(mask) > 0:
                 parts.append(gene_data[mask])
-                positions.append(bin_centers[b_idx])
+                positions.append(a)
 
         if len(parts) > 1:
             ax.boxplot(
                 parts,
                 positions=positions,
-                widths=0.6,
+                widths=3.0,
                 patch_artist=True,
                 boxprops=dict(facecolor="lightblue", alpha=0.7),
                 medianprops=dict(color="blue", linewidth=2),
@@ -789,9 +772,7 @@ def plot_cluster_markers_multi_gene_violin(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     # Create grid layout (2 rows x 3 cols typically for 5 genes)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -809,22 +790,19 @@ def plot_cluster_markers_multi_gene_violin(
         trajectory = mean_pred_x[:, gene_idx]
 
         gene_data = x_train_np[:, gene_idx]
-        bin_indices = np.digitize(t_train_np, t_bins) - 1
-        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
-
         parts = []
         positions = []
-        for b_idx in range(len(bin_centers)):
-            mask = bin_indices == b_idx
+        for a in uniq_train_ages:
+            mask = t_train_np == a
             if np.sum(mask) > 0:
                 parts.append(gene_data[mask])
-                positions.append(bin_centers[b_idx])
+                positions.append(a)
 
         if len(parts) > 1:
             ax.violinplot(
                 parts,
                 positions=positions,
-                widths=0.7,
+                widths=3.0,
                 showmeans=False,
                 showmedians=False,
                 showextrema=False,
@@ -883,9 +861,7 @@ def plot_cluster_markers_multi_gene_boxplot(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    n_bins = min(20, int(mean_pred_x.shape[0]))
-    t_bins = np.linspace(t_train_np.min(), t_train_np.max(), n_bins + 1)
-    bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
+    uniq_train_ages = np.unique(t_train_np)
 
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols
@@ -902,22 +878,19 @@ def plot_cluster_markers_multi_gene_boxplot(
         trajectory = mean_pred_x[:, gene_idx]
 
         gene_data = x_train_np[:, gene_idx]
-        bin_indices = np.digitize(t_train_np, t_bins) - 1
-        bin_indices = np.clip(bin_indices, 0, len(bin_centers) - 1)
-
         parts = []
         positions = []
-        for b_idx in range(len(bin_centers)):
-            mask = bin_indices == b_idx
+        for a in uniq_train_ages:
+            mask = t_train_np == a
             if np.sum(mask) > 0:
                 parts.append(gene_data[mask])
-                positions.append(bin_centers[b_idx])
+                positions.append(a)
 
         if len(parts) > 1:
             ax.boxplot(
                 parts,
                 positions=positions,
-                widths=0.6,
+                widths=3.0,
                 patch_artist=True,
                 boxprops=dict(facecolor="lightblue", alpha=0.7),
                 medianprops=dict(color="blue", linewidth=2),
