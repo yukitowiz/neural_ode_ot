@@ -260,6 +260,7 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
     
     model.to(device)
     is_transformer = isinstance(model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
+    is_vae = isinstance(model, VariationalAutoencoder)
     
     def prepare_t(t):
         return t.unsqueeze(0).unsqueeze(-1) if is_transformer else t.unsqueeze(1)
@@ -273,13 +274,19 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
         model.train()
         for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
             opt_pre.zero_grad()
-            if cfg.use_condition and conditions is not None:
-                if is_transformer: z = model.encode(xa, ta, conditions.to(device))
-                else: z = model.encode(xa, conditions.to(device))
-            else: z = model.encode(xa, ta)
-            if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
-            else: recon = model.decode(z)
-            loss = F.smooth_l1_loss(recon, xa)
+            if is_vae:
+                recon, mu, logvar, z = model(xa)
+                loss_recon = F.smooth_l1_loss(recon, xa)
+                loss_kl = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xa.size(0)
+                loss = loss_recon + 0.01 * loss_kl
+            else:
+                if cfg.use_condition and conditions is not None:
+                    if is_transformer: z = model.encode(xa, ta, conditions.to(device))
+                    else: z = model.encode(xa, conditions.to(device))
+                else: z = model.encode(xa, ta)
+                if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
+                else: recon = model.decode(z)
+                loss = F.smooth_l1_loss(recon, xa)
             loss.backward(); opt_pre.step()
 
     # 2. Fine-tuning
@@ -290,13 +297,19 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
     n_epochs = cfg.ae_finetune_epochs if cfg.ae_finetune_epochs > 0 else cfg.epochs
     for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
         opt_ft.zero_grad()
-        if cfg.use_condition and conditions is not None:
-            if is_transformer: z = model.encode(xt, tt, conditions.to(device))
-            else: z = model.encode(xt, conditions.to(device))
-        else: z = model.encode(xt, tt)
-        if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
-        else: recon = model.decode(z)
-        loss = F.smooth_l1_loss(recon, xt)
+        if is_vae:
+            recon, mu, logvar, z = model(xt)
+            loss = F.smooth_l1_loss(recon, xt)
+            loss_kl = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xt.size(0)
+            loss = loss + 0.01 * loss_kl
+        else:
+            if cfg.use_condition and conditions is not None:
+                if is_transformer: z = model.encode(xt, tt, conditions.to(device))
+                else: z = model.encode(xt, conditions.to(device))
+            else: z = model.encode(xt, tt)
+            if cfg.use_condition and conditions is not None: recon = model.decode(z, conditions.to(device))
+            else: recon = model.decode(z)
+            loss = F.smooth_l1_loss(recon, xt)
         
         if cfg.use_covariance_loss:
             # Using the optimized version in losses.py
@@ -304,7 +317,7 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
                                                        xt.squeeze(0) if is_transformer else xt, 
                                                        cfg.cov_loss_weight)
         
-        if cfg.use_distribution_matching:
+        if cfg.use_distribution_matching and not is_vae:
             z_flat = z.reshape(-1, z.shape[-1])
             z_target = torch.randn_like(z_flat)
             loss = loss + combined_distribution_matching_loss(z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight)
@@ -313,8 +326,12 @@ def train_autoencoder(x_train: torch.Tensor, t_train: torch.Tensor, cfg: Autoenc
 
     model.eval()
     with torch.no_grad():
-        if cfg.use_condition and conditions is not None:
-            z_train = model.encode(xt, conditions.to(device)).reshape(-1, cfg.hidden_dim).cpu()
+        if is_vae:
+            mu, _ = model.encode(xt)
+            z_train = mu.reshape(-1, cfg.hidden_dim).cpu()
+        elif cfg.use_condition and conditions is not None:
+            if is_transformer: z_train = model.encode(xt, tt, conditions.to(device)).reshape(-1, cfg.hidden_dim).cpu()
+            else: z_train = model.encode(xt, conditions.to(device)).reshape(-1, cfg.hidden_dim).cpu()
         else:
             z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
     return model, z_train
