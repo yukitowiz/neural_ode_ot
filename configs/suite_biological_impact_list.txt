@@ -16,3 +16,5 @@ experiments/configs/exp_suite8_model_node.yaml
 experiments/configs/exp_suite8_model_phoenix.yaml
 experiments/configs/exp_suite9_ot_standard.yaml
 experiments/configs/exp_suite9_ot_smooth.yaml
+experiments/configs/exp_suite10_binn_disabled.yaml
+experiments/configs/exp_suite10_binn_reactome.yaml

@@ -43,6 +43,11 @@ class DataConfig:
     filtering: GeneFilteringConfig = field(default_factory=GeneFilteringConfig)
     # Extra preprocessing settings from GAM/Legacy
     age_column: str = "age_numerical"
+
+    @property
+    def h5ad_path(self) -> str:
+        base = self.brain_integrated_h5ad if self.use_integrated_data else self.gtex_brain_h5ad
+        return base.replace(".h5ad", "_filtered.h5ad")
     standardize_on_train_only: bool = True
     min_genes_per_sample: int = 1
     min_samples_per_gene: int = 1
