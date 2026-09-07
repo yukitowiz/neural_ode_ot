@@ -97,6 +97,7 @@ def plot_hierarchical_clustermap(
     # Generate Clustermap
     g = sns.clustermap(
         df,
+        metric=metric,
         cmap="RdBu_r",
         center=0,
         z_score=None,  # Already normalized
@@ -202,6 +203,8 @@ def plot_hierarchical_clustermap_time_ordered(
     adata_train,
     out_dir: str,
     n_genes_show: int = 100,
+    metric: str = "euclidean",
+    filename_suffix: str = "",
 ) -> None:
     """Hierarchical clustermap with time axis preserved in chronological order."""
     if not _HAVE_SNS:
@@ -211,6 +214,7 @@ def plot_hierarchical_clustermap_time_ordered(
 
     g = sns.clustermap(
         df,
+        metric=metric,
         cmap="vlag",
         center=0,
         z_score=None,
@@ -230,7 +234,7 @@ def plot_hierarchical_clustermap_time_ordered(
         fontweight="bold",
         y=1.02,
     )
-    g.savefig(os.path.join(out_dir, "hierarchical_clustermap_time_ordered.png"), dpi=300, bbox_inches="tight")
+    g.savefig(os.path.join(out_dir, f"hierarchical_clustermap_time_ordered{filename_suffix}.png"), dpi=300, bbox_inches="tight")
     plt.close(g.fig)
 
 
@@ -241,6 +245,8 @@ def plot_hierarchical_clustermap_sindy_annotated(
     cluster_labels: np.ndarray | None = None,
     sindy_cluster_results: dict | None = None,
     n_genes_show: int = 100,
+    metric: str = "euclidean",
+    filename_suffix: str = "",
 ) -> None:
     """Hierarchical clustermap with time preserved, row colors, and SINDy summary annotations."""
     if not _HAVE_SNS:
@@ -266,6 +272,7 @@ def plot_hierarchical_clustermap_sindy_annotated(
 
     g = sns.clustermap(
         df,
+        metric=metric,
         cmap="vlag",
         center=0,
         z_score=None,
@@ -328,5 +335,5 @@ def plot_hierarchical_clustermap_sindy_annotated(
         fontweight="bold",
         y=1.02,
     )
-    g.savefig(os.path.join(out_dir, "hierarchical_clustermap_sindy_annotated.png"), dpi=300, bbox_inches="tight")
+    g.savefig(os.path.join(out_dir, f"hierarchical_clustermap_sindy_annotated{filename_suffix}.png"), dpi=300, bbox_inches="tight")
     plt.close(g.fig)

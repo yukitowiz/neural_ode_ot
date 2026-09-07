@@ -202,6 +202,7 @@ class PlotConfig:
     hierarchical_clustermap: bool = True
     hierarchical_clustermap_time_ordered: bool = True
     hierarchical_clustermap_sindy_annotated: bool = True
+    clustermap_metric: str = "cityblock"  # L1 distance for clustering in heatmaps
     top_trajectories_unified: bool = True
     top_n_markers: int = 30
     top_n_heatmap: int = 100

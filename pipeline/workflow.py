@@ -1485,6 +1485,7 @@ class NeuralODEPipeline:
                         sindy_cluster_results=sindy_cluster_results
                         if "sindy_cluster_results" in locals()
                         else None,
+                        metric=self.cfg.plots.clustermap_metric,
                     )
                     self.logger.info(
                         "Saved hierarchical_clustermap.png and custom-ticks variant"
@@ -1501,6 +1502,7 @@ class NeuralODEPipeline:
                         adata_train,
                         kinematics_dir,
                         n_genes_show=self.cfg.plots.top_n_heatmap,
+                        metric=self.cfg.plots.clustermap_metric,
                     )
                     self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
                 else:
@@ -1832,6 +1834,7 @@ class NeuralODEPipeline:
                         cluster_labels=cluster_labels_dyn,
                         sindy_cluster_results=sindy_cluster_results,
                         n_genes_show=self.cfg.plots.top_n_heatmap,
+                        metric=self.cfg.plots.clustermap_metric,
                     )
                     self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
                 else:
