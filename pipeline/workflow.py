@@ -2080,8 +2080,26 @@ class NeuralODEPipeline:
                 categories = []
                 cond_tensors_dict = {}
                 unique_conds = torch.unique(conditions_train, dim=0)
+                # Try to load condition encoder to get real string names
+                cond_encoder_path = os.path.join(self.cfg.data.data_root, "condition_encoder.pkl")
+                if not os.path.exists(cond_encoder_path):
+                    cond_encoder_path = os.path.join(checkpoint_dir, "condition_encoder.pkl")
+                
+                real_names = None
+                try:
+                    import pickle
+                    if os.path.exists(cond_encoder_path):
+                        with open(cond_encoder_path, "rb") as f:
+                            enc = pickle.load(f)
+                            real_names = enc.categories_[0]
+                except Exception as e:
+                    self.logger.warning(f"Could not load condition encoder for names: {e}")
+
                 for i in range(len(unique_conds)):
-                    cat_name = f"Condition_{i}"
+                    if real_names is not None and i < len(real_names):
+                        cat_name = str(real_names[i])
+                    else:
+                        cat_name = f"Condition_{i}"
                     categories.append(cat_name)
                     cond_tensors_dict[cat_name] = unique_conds[i].unsqueeze(0)
 

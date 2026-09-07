@@ -43,7 +43,7 @@ def run_divergence_simulation(
         # 4. Compute difference
         delta_x = x_hat_a - x_hat_b
         
-    return z_traj_a, z_traj_b, delta_x
+    return z_traj_a, z_traj_b, x_hat_a, x_hat_b, delta_x
 
 
 def compute_regional_grn_rewiring(
@@ -105,7 +105,7 @@ def run_all_regional_analyses(
         c_b = cond_tensors[cat_b].to(z0.device)
         
         # --- A. Regional Divergence Simulation ---
-        z_a, z_b, delta_x = run_divergence_simulation(ae, vf, z0, t_steps, c_a, c_b)
+        z_a, z_b, x_a, x_b, delta_x = run_divergence_simulation(ae, vf, z0, t_steps, c_a, c_b)
         
         # Compute mean absolute divergence across time for each gene
         mean_abs_div = torch.abs(delta_x).mean(dim=0).cpu().numpy()
@@ -122,7 +122,7 @@ def run_all_regional_analyses(
         }).sort_values('Mean_Abs_Divergence', ascending=False)
         divergence_df.to_csv(output_dir / f"divergence_{pair_name}.csv", index=False)
         
-        # Plot top divergent genes over time
+        # Plot top divergent genes over time (Difference)
         plt.figure(figsize=(10, 6))
         for idx in top_indices[:5]: # Plot top 5
             plt.plot(t_steps.cpu().numpy(), delta_x[:, idx].cpu().numpy(), label=gene_names[idx])
@@ -132,6 +132,22 @@ def run_all_regional_analyses(
         plt.legend()
         plt.tight_layout()
         plt.savefig(output_dir / f"divergence_plot_{pair_name}.png")
+        plt.close()
+        
+        # Plot top divergent genes over time (Absolute Expression Overlay)
+        plt.figure(figsize=(10, 6))
+        colors = plt.cm.tab10.colors
+        for i, idx in enumerate(top_indices[:5]): # Plot top 5
+            c = colors[i % len(colors)]
+            gene = gene_names[idx]
+            plt.plot(t_steps.cpu().numpy(), x_a[:, idx].cpu().numpy(), label=f"{gene} ({cat_a})", color=c, linestyle='-')
+            plt.plot(t_steps.cpu().numpy(), x_b[:, idx].cpu().numpy(), label=f"{gene} ({cat_b})", color=c, linestyle='--')
+        plt.title(f"Absolute Expression Trajectories ({cat_a} vs {cat_b})")
+        plt.xlabel("Age")
+        plt.ylabel("Expression Level (Normalized)")
+        plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.tight_layout()
+        plt.savefig(output_dir / f"absolute_expression_plot_{pair_name}.png")
         plt.close()
         
         # --- B. Regional Jacobian Rewiring ---
