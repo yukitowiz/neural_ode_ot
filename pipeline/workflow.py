@@ -40,7 +40,6 @@ from pipeline.analysis import (
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
-from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
     load_tf_names,
     run_decoupler_ulm,
@@ -62,6 +61,12 @@ from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
 from pipeline.utils import Logger
+from pipeline.core.models import train_autoencoder, train_node, TimeAwareTransformer, TimeAwareAutoencoder, VariationalAutoencoder, RobustCellAutoencoder, ConditionedTimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedAutoencoder, VectorFieldNet, ConditionedVectorFieldNet, ConditionedODERunner
+from scipy.interpolate import interp1d
+from sklearn.metrics.pairwise import pairwise_distances
+from pipeline.visualization import plot_umap_kinematic_clusters, plot_causal_network
+from pipeline.analysis.regional import run_all_regional_analyses
+
 from pipeline.visualization import (
     plot_cluster_markers_multi_gene_boxplot,
     plot_cluster_markers_multi_gene_scatter,
@@ -355,7 +360,6 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         if self.cfg.stages.train_models:
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
-            from pipeline.core.models import train_autoencoder, train_node
             ae_model, z_train = train_autoencoder(
                 x_train, t_train, self.cfg.ae, self.cfg.device, conditions=conditions_train
             )
@@ -381,9 +385,6 @@ class NeuralODEPipeline:
                 torch.save(node_model.state_dict(), os.path.join(checkpoint_dir, "node_model.pt"))
         else:
             self.logger.info("Skipping model training, loading models...")
-            from pipeline.core.models import TimeAwareTransformer, TimeAwareAutoencoder, VariationalAutoencoder, RobustCellAutoencoder
-            from pipeline.core.models import ConditionedTimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedAutoencoder
-            from pipeline.core.models import VectorFieldNet, ConditionedVectorFieldNet, ConditionedODERunner
             
             load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else checkpoint_dir
             
@@ -428,7 +429,6 @@ class NeuralODEPipeline:
             if getattr(self.cfg.stages, "run_inference", True):
                 self.logger.info("Building initial state for inference from current dataset...")
                 with torch.no_grad():
-                    from pipeline.core.models import VariationalAutoencoder, TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer
                     is_vae = isinstance(ae_model, VariationalAutoencoder)
                     is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
                     xt = x_train.to(self.cfg.device)
@@ -557,17 +557,22 @@ class NeuralODEPipeline:
         # 6. Metrics
         # ------------------------------------------------------------------
         if self.cfg.stages.evaluate_metrics:
-            self.logger.info("Evaluating metrics")
-            # We now evaluate against x_train (the full lifespan) instead of x_test (the historical 30-40 holdout)
+            self.logger.info("Evaluating metrics on training data")
             metrics = compute_all_metrics(pred_x_node, x_train.numpy())
             
             if mean_pred_x is not None:
-                from scipy.interpolate import interp1d
                 # Interpolate the predicted continuous trajectory to the exact ages of the full cell population
                 f_interp = interp1d(t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate")
-                pred_at_test = f_interp(t_train.numpy())  # [cells, genes]
-                traj_metrics = compute_trajectory_metrics(pred_at_test, x_train.numpy())
+                pred_at_train = f_interp(t_train.numpy())  # [cells, genes]
+                traj_metrics = compute_trajectory_metrics(pred_at_train, x_train.numpy())
                 metrics.update(traj_metrics)
+                
+                # If the user explicitly held out data for evaluation (are_all_data_used_for_train=False)
+                if not getattr(self.cfg.data, "are_all_data_used_for_train", True) and len(x_test) > 0:
+                    self.logger.info("Evaluating metrics on test (hold-out) data")
+                    pred_at_test = f_interp(t_test.numpy())
+                    test_traj_metrics = compute_trajectory_metrics(pred_at_test, x_test.numpy())
+                    metrics.update({f"test_{k}": v for k, v in test_traj_metrics.items()})
             
             self.logger.info(
                 f"EMD: {metrics.get('emd', 0.0):.6f} | "
@@ -764,7 +769,6 @@ class NeuralODEPipeline:
                                     np.save(distance_matrix_cache_path, distance_matrix)
 
                 else:
-                    from sklearn.metrics.pairwise import pairwise_distances
 
                     # x_traj: shape (n_genes, n_time_steps)
                     if target_name == "integrated":
@@ -1340,7 +1344,6 @@ class NeuralODEPipeline:
                 # UMAP (Kinematic clusters from Section 8)
                 try:
                     if getattr(self.cfg.plots, "kinematic_umap", False):
-                        from pipeline.visualization import plot_umap_kinematic_clusters
 
                         plot_umap_kinematic_clusters(
                             pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
@@ -1879,8 +1882,6 @@ class NeuralODEPipeline:
                 f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)"
             )
             try:
-                from pipeline.analysis.causal import granger_causality_matrix
-                from pipeline.visualization import plot_causal_network
 
                 # Use top N genes by variance for network analysis
                 gene_count = min(self.cfg.causal.top_n_genes, mean_pred_x.shape[1])
@@ -2072,7 +2073,6 @@ class NeuralODEPipeline:
         if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
             self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
             try:
-                from pipeline.analysis.regional import run_all_regional_analyses
                 
                 categories = []
                 cond_tensors_dict = {}
