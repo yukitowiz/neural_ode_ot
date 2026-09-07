@@ -423,34 +423,34 @@ class NeuralODEPipeline:
             node_model.eval()
             
             # Also we need ot_trajs[0] and t_continuous for inference. 
-            # If we didn't train, we need to rebuild the initial state (z0) from the current region's test set or train set.
-            # To get accurate zero-shot inference for this region, we'll encode x_test to get z0.
+            # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
+            # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
             if getattr(self.cfg.stages, "run_inference", True):
                 self.logger.info("Building initial state for inference from current dataset...")
                 with torch.no_grad():
                     from pipeline.core.models import VariationalAutoencoder, TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer
                     is_vae = isinstance(ae_model, VariationalAutoencoder)
                     is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
-                    xt = x_test.to(self.cfg.device)
-                    tt = t_test.unsqueeze(-1).to(self.cfg.device) if not is_transformer else t_test.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
+                    xt = x_train.to(self.cfg.device)
+                    tt = t_train.unsqueeze(-1).to(self.cfg.device) if not is_transformer else t_train.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
                     
                     if is_vae:
                         mu, _ = ae_model.encode(xt)
-                        z_test = mu.cpu()
-                    elif getattr(self.cfg.ae, "use_condition", False) and conditions_test is not None:
-                        c = conditions_test.to(self.cfg.device)
+                        z_train = mu.cpu()
+                    elif getattr(self.cfg.ae, "use_condition", False) and conditions_train is not None:
+                        c = conditions_train.to(self.cfg.device)
                         if is_transformer:
-                            z_test = ae_model.encode(xt, tt, c).cpu()
+                            z_train = ae_model.encode(xt, tt, c).cpu()
                         else:
-                            z_test = ae_model.encode(xt, c).cpu()
+                            z_train = ae_model.encode(xt, c).cpu()
                     else:
-                        z_test = ae_model.encode(xt, tt).cpu()
+                        z_train = ae_model.encode(xt, tt).cpu()
                 
-                # We use z_test as the starting point for this region's simulation. 
-                # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_test.
-                # Simplest robust approach: build OT on the subset!
+                # We use z_train as the starting point for this region's simulation to cover the full lifespan.
+                # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_train.
+                # Simplest robust approach: build OT on the full subset!
                 ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
-                    z_test, t_test, c=conditions_test, num_bins=self.cfg.ot.num_bins,
+                    z_train, t_train, c=conditions_train, num_bins=self.cfg.ot.num_bins,
                     reg_start=self.cfg.ot.reg_start, reg_end=self.cfg.ot.reg_end,
                     sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
                     reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
@@ -462,8 +462,8 @@ class NeuralODEPipeline:
         if getattr(self.cfg.stages, "run_inference", True):
             self.logger.info("Running NODE inference")
             t_continuous = torch.linspace(
-                t_test.min().item() if 't_test' in locals() else t_train.min().item(),
-                t_test.max().item() if 't_test' in locals() else t_train.max().item(),
+                t_train.min().item(),
+                t_train.max().item(),
                 steps=self.cfg.node.inference_time_step,
             )
             
@@ -558,14 +558,15 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         if self.cfg.stages.evaluate_metrics:
             self.logger.info("Evaluating metrics")
-            metrics = compute_all_metrics(pred_x_node, x_test.numpy())
+            # We now evaluate against x_train (the full lifespan) instead of x_test (the historical 30-40 holdout)
+            metrics = compute_all_metrics(pred_x_node, x_train.numpy())
             
             if mean_pred_x is not None:
                 from scipy.interpolate import interp1d
-                # Interpolate the predicted continuous trajectory to the exact ages of test cells
+                # Interpolate the predicted continuous trajectory to the exact ages of the full cell population
                 f_interp = interp1d(t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate")
-                pred_at_test = f_interp(t_test.numpy())  # [cells, genes]
-                traj_metrics = compute_trajectory_metrics(pred_at_test, x_test.numpy())
+                pred_at_test = f_interp(t_train.numpy())  # [cells, genes]
+                traj_metrics = compute_trajectory_metrics(pred_at_test, x_train.numpy())
                 metrics.update(traj_metrics)
             
             self.logger.info(
