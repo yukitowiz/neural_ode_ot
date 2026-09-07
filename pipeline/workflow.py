@@ -1,3 +1,4 @@
+import matplotlib.pyplot as plt
 from __future__ import annotations
 
 import threading
@@ -2074,6 +2075,7 @@ class NeuralODEPipeline:
             except Exception as e:
                 self.logger.error(f"Downstream Analysis failed: {e}")
 
+        plt.close("all")
         return {
             "metrics": metrics,
             "autoencoder": ae_model,
