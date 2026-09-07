@@ -45,11 +45,11 @@ def main():
         cfg.output_dir = f"./{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{pid}"
 
     # Pre-append the model and data suffix to base_out_dir so that regional subfolders are created inside it
-    suffix = f"_{cfg.target_name}_{cfg.method_name}"
-    if cfg.data.use_integrated_data:
-        suffix += "_integrated"
-    
-    cfg.output_dir += suffix
+    if not args.out_dir:
+        suffix = f"_{cfg.target_name}_{cfg.method_name}"
+        if cfg.data.use_integrated_data:
+            suffix += "_integrated"
+        cfg.output_dir += suffix
     base_out_dir = cfg.output_dir
     print(f"[INFO] Base output directory will be: {os.path.abspath(base_out_dir)}")
 
@@ -62,7 +62,7 @@ def main():
         cfg_global = copy.deepcopy(cfg)
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
-        cfg_global.stages.train_models = True
+        cfg_global.stages.train_models = cfg.stages.train_models
         cfg_global.stages.run_inference = True
         print(f"\n{'='*50}\n[INFO] Starting GLOBAL Model Training\n{'='*50}")
         NeuralODEPipeline(cfg_global).run()
@@ -71,7 +71,7 @@ def main():
         print("[INFO] Extracting unique regions for region-specific zero-shot inference...")
         h5ad_path = cfg.data.brain_integrated_h5ad if cfg.data.use_integrated_data else cfg.data.gtex_brain_h5ad
         adata_tmp = sc.read_h5ad(h5ad_path, backed='r')
-        regions = adata_tmp.obs[cfg.data.region_column].unique()
+        regions = [r for r in adata_tmp.obs[cfg.data.region_column].unique() if str(r).lower() != 'nan' and r is not None]
         
         for region in regions:
             safe_region = str(region).replace(" ", "_").replace("(", "").replace(")", "").replace("/", "_").lower()
@@ -104,7 +104,7 @@ def main():
         print("[INFO] Extracting unique regions for region-specific runs...")
         h5ad_path = cfg.data.brain_integrated_h5ad if cfg.data.use_integrated_data else cfg.data.gtex_brain_h5ad
         adata_tmp = sc.read_h5ad(h5ad_path, backed='r')
-        regions = adata_tmp.obs[cfg.data.region_column].unique()
+        regions = [r for r in adata_tmp.obs[cfg.data.region_column].unique() if str(r).lower() != 'nan' and r is not None]
         
         for region in regions:
             safe_region = str(region).replace(" ", "_").replace("(", "").replace(")", "").replace("/", "_").lower()

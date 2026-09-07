@@ -1,5 +1,5 @@
-import matplotlib.pyplot as plt
 from __future__ import annotations
+import matplotlib.pyplot as plt
 
 import threading
 
@@ -384,11 +384,9 @@ class NeuralODEPipeline:
             # Reconstruct NODE
             latent_dim = self.cfg.ae.latent_dim if hasattr(self.cfg.ae, 'latent_dim') else self.cfg.ae.hidden_dim
             if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
-                node_vf = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], self.cfg.node.hidden_dim, self.cfg.node.dropout_p)
-                node_model = ConditionedODERunner(node_vf, conditions_train[0:1]) # Dummy condition, overridden later
+                node_model = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], dropout_p=self.cfg.node.dropout_p)
             else:
-                node_vf = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
-                node_model = node_vf
+                node_model = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
                 
             node_pt = os.path.join(load_dir, "node_model.pt")
             if os.path.exists(node_pt):
@@ -404,14 +402,23 @@ class NeuralODEPipeline:
             if getattr(self.cfg.stages, "run_inference", True):
                 self.logger.info("Building initial state for inference from current dataset...")
                 with torch.no_grad():
-                    if getattr(self.cfg.ae, "use_condition", False) and conditions_test is not None:
-                        z_test = ae_model.encode(x_test.to(self.cfg.device), conditions_test.to(self.cfg.device)).cpu()
-                    else:
-                        is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
+                    from pipeline.core.models import VariationalAutoencoder, TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer
+                    is_vae = isinstance(ae_model, VariationalAutoencoder)
+                    is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
+                    xt = x_test.to(self.cfg.device)
+                    tt = t_test.unsqueeze(-1).to(self.cfg.device) if not is_transformer else t_test.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
+                    
+                    if is_vae:
+                        mu, _ = ae_model.encode(xt)
+                        z_test = mu.cpu()
+                    elif getattr(self.cfg.ae, "use_condition", False) and conditions_test is not None:
+                        c = conditions_test.to(self.cfg.device)
                         if is_transformer:
-                            z_test = ae_model.encode(x_test.to(self.cfg.device), t_test.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)).cpu()
+                            z_test = ae_model.encode(xt, tt, c).cpu()
                         else:
-                            z_test = ae_model.encode(x_test.to(self.cfg.device)).cpu()
+                            z_test = ae_model.encode(xt, c).cpu()
+                    else:
+                        z_test = ae_model.encode(xt, tt).cpu()
                 
                 # We use z_test as the starting point for this region's simulation. 
                 # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_test.
