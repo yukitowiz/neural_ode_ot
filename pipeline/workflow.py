@@ -255,9 +255,30 @@ class NeuralODEPipeline:
             cond_cols = list(self.cfg.node.condition_columns)
             if all(col in adata_train.obs.columns for col in cond_cols):
                 enc = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+                
+                # If we are doing regional zero-shot inference, we MUST fit the encoder on the FULL dataset
+                # so the condition dimension matches the global model.
+                # Check if a pre-fitted encoder exists in the checkpoint directory
+                load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else None
+                enc_path = os.path.join(load_dir, "condition_encoder.pkl") if load_dir else None
+                
+                if not getattr(self.cfg.stages, "train_models", True) and enc_path and os.path.exists(enc_path):
+                    with open(enc_path, "rb") as enc_file:
+                        enc = pickle.load(enc_file)
+                else:
+                    # If we are doing regional zero-shot inference without a saved encoder, we MUST fit the encoder on the FULL dataset
+                    # so the condition dimension matches the global model.
+                    if getattr(self.cfg.data, "target_region", None) is not None and not getattr(self.cfg.stages, "train_models", True) and getattr(self.cfg.data, "global_model_regional_inference", False):
+                        h5ad_path = self.cfg.data.brain_integrated_h5ad if self.cfg.data.use_integrated_data else self.cfg.data.gtex_brain_h5ad
+                        adata_full = sc.read_h5ad(h5ad_path, backed='r')
+                        enc.fit(adata_full.obs[cond_cols])
+                    else:
+                        enc.fit(adata_train.obs[cond_cols])
+                    self.enc_to_save = enc
+                    
                 train_cond_df = adata_train.obs[cond_cols]
                 test_cond_df = adata_test.obs[cond_cols]
-                conditions_train = torch.tensor(enc.fit_transform(train_cond_df), dtype=torch.float32)
+                conditions_train = torch.tensor(enc.transform(train_cond_df), dtype=torch.float32)
                 conditions_test = torch.tensor(enc.transform(test_cond_df), dtype=torch.float32)
 
         # Initialize default return variables
@@ -315,6 +336,11 @@ class NeuralODEPipeline:
         Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
         pred_x_file = os.path.join(checkpoint_dir, "pred_x_samples.pt")
         t_cont_file = os.path.join(checkpoint_dir, "t_continuous.pt")
+        
+        # Save condition encoder if fitted
+        if hasattr(self, "enc_to_save"):
+            with open(os.path.join(checkpoint_dir, "condition_encoder.pkl"), "wb") as enc_file:
+                pickle.dump(self.enc_to_save, enc_file)
 
         
         ae_model = None
