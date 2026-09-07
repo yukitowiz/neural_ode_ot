@@ -54,6 +54,7 @@ class DataConfig:
     drop_all_nan_genes: bool = True
     drop_all_nan_samples: bool = True
     run_per_region: bool = True
+    global_model_regional_inference: bool = False
     region_column: str = "structure_acronym"
     target_region: str | None = None
 
@@ -187,6 +188,7 @@ class OutputConfig:
     save_plots: bool = True
     save_metrics: bool = True
     save_diagnostics: bool = False
+    cache_distance_matrix: bool = False
     keep_code_snapshot: bool = True
     dpi: int = 300
     plot_dir_name: str = "plots"
@@ -238,6 +240,7 @@ class DiscoveryConfig:
 @dataclass
 class StagesConfig:
     train_models: bool = True     # AE & NODE training + decoding
+    run_inference: bool = True    # Run ODE integration and generation
     evaluate_metrics: bool = True # Base metrics
     clustering: bool = True       # Kinematic clustering & markers
     sindy: bool = True            # SINDy analysis
@@ -264,6 +267,7 @@ class Config:
     causal: CausalConfig = field(default_factory=CausalConfig)
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     output_dir: str = "./results_merged"
+    model_load_dir: str | None = None
     method_name: str = "leiden"
     target_name: str = "position"  # "x_gene_features", "NODE_trajectory", "position", "velocity", "acceleration", "integrated", "dynamic_features"
     device: str = "cpu"

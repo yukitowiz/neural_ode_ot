@@ -10,6 +10,7 @@ def test_stages_config_default():
     cfg = Config()
     assert isinstance(cfg.stages, StagesConfig)
     assert cfg.stages.train_models is True
+    assert cfg.stages.run_inference is True
     assert cfg.stages.evaluate_metrics is True
     assert cfg.stages.clustering is True
     assert cfg.stages.sindy is True
@@ -42,6 +43,7 @@ def test_pipeline_dry_run_with_stage_flags(tmp_path):
     cfg.output_dir = str(tmp_path / "test_run")
     cfg.device = "cpu"
     cfg.stages.train_models = False
+    cfg.stages.run_inference = False
     cfg.stages.evaluate_metrics = False
     cfg.stages.clustering = False
     cfg.stages.sindy = False

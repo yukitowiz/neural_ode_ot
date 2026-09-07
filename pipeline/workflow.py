@@ -7,6 +7,7 @@ save_lock = threading.Lock()
 import itertools
 import json
 import os
+from sklearn.preprocessing import OneHotEncoder
 import pickle
 import random
 import subprocess
@@ -314,54 +315,125 @@ class NeuralODEPipeline:
         pred_x_file = os.path.join(checkpoint_dir, "pred_x_samples.pt")
         t_cont_file = os.path.join(checkpoint_dir, "t_continuous.pt")
 
+        
+        ae_model = None
+        node_model = None
+        z_train = None
+        ot_trajs = None
+        t_binned = None
+        c_binned_0 = None
+        
+        # ------------------------------------------------------------------
+        # Model Training / Loading
+        # ------------------------------------------------------------------
         if self.cfg.stages.train_models:
-            # ------------------------------------------------------------------
-            # 2. Autoencoder
-            # ------------------------------------------------------------------
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
+            from pipeline.core.models import train_autoencoder, train_node
             ae_model, z_train = train_autoencoder(
                 x_train, t_train, self.cfg.ae, self.cfg.device, conditions=conditions_train
             )
             self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
-            # ------------------------------------------------------------------
-            # 3. OT trajectory
-            # ------------------------------------------------------------------
             self.logger.info("Building OT trajectory")
             ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
-                z_train,
-                t_train,
-                c=conditions_train,
-                num_bins=self.cfg.ot.num_bins,
-                reg_start=self.cfg.ot.reg_start,
-                reg_end=self.cfg.ot.reg_end,
-                sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
-                unbalanced=self.cfg.ot.unbalanced,
-                reg_m=self.cfg.ot.reg_m,
-                normalize_cells=self.cfg.ot.normalize_cells,
-                smooth=self.cfg.ot.smooth,
+                z_train, t_train, c=conditions_train, num_bins=self.cfg.ot.num_bins,
+                reg_start=self.cfg.ot.reg_start, reg_end=self.cfg.ot.reg_end,
+                sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
+                reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
             )
-            self.logger.info(f"OT trajectory shape: {ot_trajs.shape}")
-
-            # ------------------------------------------------------------------
-            # 4. Neural ODE / SDE
-            # ------------------------------------------------------------------
+            
             self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
             node_model = train_node(
-                ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device, c_binned_0
+                ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device, conditions=c_binned_0
             )
+            
+            # Save model checkpoints
+            if hasattr(ae_model, "state_dict"):
+                torch.save(ae_model.state_dict(), os.path.join(checkpoint_dir, "ae_model.pt"))
+            if hasattr(node_model, "state_dict"):
+                torch.save(node_model.state_dict(), os.path.join(checkpoint_dir, "node_model.pt"))
+        else:
+            self.logger.info("Skipping model training, loading models...")
+            from pipeline.core.models import TimeAwareTransformer, TimeAwareAutoencoder, VariationalAutoencoder, RobustCellAutoencoder
+            from pipeline.core.models import ConditionedTimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedAutoencoder
+            from pipeline.core.models import VectorFieldNet, ConditionedVectorFieldNet, ConditionedODERunner
+            
+            load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else checkpoint_dir
+            
+            # Reconstruct AE
+            input_dim = x_train.shape[1]
+            if getattr(self.cfg.ae, "use_condition", False) and conditions_train is not None:
+                if self.cfg.ae.model_type == "transformer": ae_model = ConditionedTimeAwareTransformer(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
+                elif self.cfg.ae.model_type == "time_aware": ae_model = ConditionedTimeAwareAutoencoder(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
+                else: ae_model = ConditionedAutoencoder(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
+            else:
+                if self.cfg.ae.model_type == "transformer": ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
+                elif self.cfg.ae.model_type == "time_aware": ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                elif self.cfg.ae.model_type == "vae": ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                else: ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+            
+            ae_pt = os.path.join(load_dir, "ae_model.pt")
+            if os.path.exists(ae_pt):
+                ae_model.load_state_dict(torch.load(ae_pt, map_location=self.cfg.device, weights_only=False))
+            else:
+                self.logger.warning(f"Could not find {ae_pt}")
+            ae_model.to(self.cfg.device)
+            ae_model.eval()
+            
+            # Reconstruct NODE
+            latent_dim = self.cfg.ae.latent_dim if hasattr(self.cfg.ae, 'latent_dim') else self.cfg.ae.hidden_dim
+            if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
+                node_vf = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], self.cfg.node.hidden_dim, self.cfg.node.dropout_p)
+                node_model = ConditionedODERunner(node_vf, conditions_train[0:1]) # Dummy condition, overridden later
+            else:
+                node_vf = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
+                node_model = node_vf
+                
+            node_pt = os.path.join(load_dir, "node_model.pt")
+            if os.path.exists(node_pt):
+                node_model.load_state_dict(torch.load(node_pt, map_location=self.cfg.device, weights_only=False))
+            else:
+                self.logger.warning(f"Could not find {node_pt}")
+            node_model.to(self.cfg.device)
+            node_model.eval()
+            
+            # Also we need ot_trajs[0] and t_continuous for inference. 
+            # If we didn't train, we need to rebuild the initial state (z0) from the current region's test set or train set.
+            # To get accurate zero-shot inference for this region, we'll encode x_test to get z0.
+            if getattr(self.cfg.stages, "run_inference", True):
+                self.logger.info("Building initial state for inference from current dataset...")
+                with torch.no_grad():
+                    if getattr(self.cfg.ae, "use_condition", False) and conditions_test is not None:
+                        z_test = ae_model.encode(x_test.to(self.cfg.device), conditions_test.to(self.cfg.device)).cpu()
+                    else:
+                        is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
+                        if is_transformer:
+                            z_test = ae_model.encode(x_test.to(self.cfg.device), t_test.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)).cpu()
+                        else:
+                            z_test = ae_model.encode(x_test.to(self.cfg.device)).cpu()
+                
+                # We use z_test as the starting point for this region's simulation. 
+                # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_test.
+                # Simplest robust approach: build OT on the subset!
+                ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
+                    z_test, t_test, c=conditions_test, num_bins=self.cfg.ot.num_bins,
+                    reg_start=self.cfg.ot.reg_start, reg_end=self.cfg.ot.reg_end,
+                    sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
+                    reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
+                )
 
-            # ------------------------------------------------------------------
-            # 5. MC-Dropout inference -> expression space
-            # ------------------------------------------------------------------
-            self.logger.info(
-                f"Running MC-Dropout inference (self.cfg.mc_samples={self.cfg.mc_samples})"
-            )
+        # ------------------------------------------------------------------
+        # Trajectory Inference
+        # ------------------------------------------------------------------
+        if getattr(self.cfg.stages, "run_inference", True):
+            self.logger.info("Running NODE inference")
             t_continuous = torch.linspace(
-                t_train.min().item(),
-                t_train.max().item(),
+                t_test.min().item() if 't_test' in locals() else t_train.min().item(),
+                t_test.max().item() if 't_test' in locals() else t_train.max().item(),
                 steps=self.cfg.node.inference_time_step,
             )
+            
+            # c_binned_0 comes from OT. 
             pred_z_samples = _sample_node_predictions(
                 node_model,
                 ot_trajs[0],
@@ -370,7 +442,6 @@ class NeuralODEPipeline:
                 device=self.cfg.device,
                 conditions=c_binned_0
             )
-            self.logger.info(f"pred_z_samples.shape={pred_z_samples.shape}")
 
             self.logger.info("Decoding to expression space")
             ae_model.eval()
@@ -379,18 +450,15 @@ class NeuralODEPipeline:
                 pred_x_list = []
                 for s in range(n_samp):
                     z_tensor = pred_z_samples[s].to(self.cfg.device)
-                    if self.cfg.ae.use_condition and c_binned_0 is not None:
+                    if getattr(self.cfg.ae, "use_condition", False) and c_binned_0 is not None:
                         T_steps = z_tensor.shape[0]
                         c_expanded = c_binned_0.unsqueeze(0).expand(T_steps, -1, -1).to(self.cfg.device)
                         decoded = ae_model.decode(z_tensor, c_expanded).cpu()
                     else:
                         decoded = ae_model.decode(z_tensor).cpu()
                     pred_x_list.append(decoded.unsqueeze(0))
-                pred_x_samples = torch.cat(
-                    pred_x_list, dim=0
-                )  # [n_samples, T, cells, genes]
+                pred_x_samples = torch.cat(pred_x_list, dim=0)
 
-            # Compute required aggregations BEFORE saving to save disk space
             checkpoint_data = {
                 "mean_pred_x": pred_x_samples.mean(dim=(0, 2)).cpu(),
                 "std_pred_x": pred_x_samples.std(dim=(0, 2)).cpu(),
@@ -399,24 +467,17 @@ class NeuralODEPipeline:
                 "num_genes": pred_x_samples.size(-1),
                 "mc_samples": self.cfg.mc_samples
             }
-            del pred_x_samples # Free massive tensor
-
-            # Save checkpoints
+            del pred_x_samples
+            
             torch.save(checkpoint_data, pred_x_file)
             torch.save(t_continuous, t_cont_file)
-            if hasattr(ae_model, "state_dict"):
-                torch.save(ae_model.state_dict(), os.path.join(checkpoint_dir, "ae_model.pt"))
-            if hasattr(node_model, "state_dict"):
-                torch.save(node_model.state_dict(), os.path.join(checkpoint_dir, "node_model.pt"))
-            self.logger.info(f"Checkpoints saved to {checkpoint_dir}")
+            self.logger.info(f"Predictions saved to {checkpoint_dir}")
         else:
-            self.logger.info("Skipping model training...")
+            self.logger.info("Skipping inference, loading pred_x_samples.pt...")
             if os.path.exists(pred_x_file) and os.path.exists(t_cont_file):
-                self.logger.info("Loading checkpoints...")
                 checkpoint_data = torch.load(pred_x_file, map_location="cpu", weights_only=False)
-                t_continuous = torch.load(t_cont_file, map_location="cpu")
-                
-                # Support legacy massive tensors backward compatibility
+                t_continuous = torch.load(t_cont_file, map_location="cpu", weights_only=False)
+                # Legacy check
                 if not isinstance(checkpoint_data, dict):
                     pred_x_samples = checkpoint_data
                     checkpoint_data = {
@@ -427,15 +488,12 @@ class NeuralODEPipeline:
                         "num_genes": pred_x_samples.size(-1),
                         "mc_samples": pred_x_samples.shape[0]
                     }
-                    del pred_x_samples
-                
-                pred_z_samples = None # Will not be available if skipping
             else:
                 self.logger.warning(f"Checkpoints not found in {checkpoint_dir}. Setting predictions to None.")
                 checkpoint_data = None
                 t_continuous = None
 
-        if checkpoint_data is not None:
+        if checkpoint_data is not None and "pred_z_samples" in locals():
             mean_pred_x = checkpoint_data["mean_pred_x"].numpy()  # [T, genes]
             std_pred_x = checkpoint_data["std_pred_x"].numpy() / np.sqrt(
                 checkpoint_data["mc_samples"]
@@ -449,8 +507,9 @@ class NeuralODEPipeline:
             pred_x_samples_viz = list(checkpoint_data["pred_x_samples_viz"].numpy())
         else:
             mean_pred_x = std_pred_x = pred_x_node = num_genes = x_gene_features = pred_x_samples_viz = None
+            self.logger.warning("No trajectory predictions available. Skipping downstream evaluation stages."); return
 
-        if checkpoint_data is not None:
+        if checkpoint_data is not None and "pred_z_samples" in locals():
             plot_high_kinematic_score_genes(
                 adata_train,
                 pred_z_samples,
@@ -605,74 +664,70 @@ class NeuralODEPipeline:
                     f"Processing target_name: {target_name}, distance: {distance}"
                 )
                 # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
-                self.logger.info(f"Computing distance matrix for {target_name}...")
+                self.logger.info(f"Computing/Loading distance matrix for {target_name}...")
+                
+                safe_region = str(self.cfg.data.target_region).replace(" ", "_").replace("/", "_").lower() if self.cfg.data.target_region else "global"
+                region_suffix = f"_{safe_region}"
+
                 if distance == "l1":
                     if target_name == "integrated":
                         x_traj, v_traj, a_traj = target_trajectory
                         distance_matrix_cache_pos_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_position.npy"
+                            self.cfg.data.data_root, f"distance_matrix_position{region_suffix}.npy"
                         )
                         distance_matrix_cache_vel_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_velocity.npy"
+                            self.cfg.data.data_root, f"distance_matrix_velocity{region_suffix}.npy"
                         )
                         distance_matrix_cache_acc_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_acceleration.npy"
+                            self.cfg.data.data_root, f"distance_matrix_acceleration{region_suffix}.npy"
                         )
-                        self.logger.info(f"Compute distance matrix for position...")
-                        self.logger.info(
-                            f"Computing {distance_matrix_cache_pos_path} for position..."
-                        )
-                        distance_matrix_pos = (
-                            analyzer.compute_integrated_kinematic_distance_closed(x_traj)
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_pos_path} for position to cache..."
+                        
+                        if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_pos_path) and os.path.exists(distance_matrix_cache_vel_path) and os.path.exists(distance_matrix_cache_acc_path):
+                            self.logger.info(f"Loading cached distance matrices for position, velocity, and acceleration...")
+                            distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
+                            distance_matrix_vel = np.load(distance_matrix_cache_vel_path)
+                            distance_matrix_acc = np.load(distance_matrix_cache_acc_path)
+                        else:
+                            self.logger.info(f"Computing distance matrix for position...")
+                            distance_matrix_pos = (
+                                analyzer.compute_integrated_kinematic_distance_closed(x_traj)
                             )
-                            np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_pos_path} for position to cache."
+                            self.logger.info(f"Computing distance matrix for velocity...")
+                            distance_matrix_vel = (
+                                analyzer.compute_integrated_kinematic_distance_closed(v_traj)
                             )
-                        self.logger.info(f"Compute distance matrix for velocity...")
-                        self.logger.info(f"Computing distance matrix for velocity...")
-                        distance_matrix_vel = (
-                            analyzer.compute_integrated_kinematic_distance_closed(v_traj)
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_vel_path} for velocity to cache..."
+                            self.logger.info(f"Computing distance matrix for acceleration...")
+                            distance_matrix_acc = (
+                                analyzer.compute_integrated_kinematic_distance_closed(a_traj)
                             )
-                            np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_vel_path} for velocity to cache."
-                            )
-                        self.logger.info(f"Compute distance matrix for acceleration...")
-                        self.logger.info(f"Computing distance matrix for acceleration...")
-                        distance_matrix_acc = (
-                            analyzer.compute_integrated_kinematic_distance_closed(a_traj)
-                        )
-                        with save_lock:
-                            self.logger.info(
-                                f"Saving {distance_matrix_cache_acc_path} for acceleration to cache..."
-                            )
-                            np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
-                            self.logger.info(
-                                f"Saved {distance_matrix_cache_acc_path} for acceleration to cache."
-                            )
+                            
+                            if self.cfg.outputs.cache_distance_matrix:
+                                with save_lock:
+                                    np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
+                                    np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
+                                    np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
+                                    self.logger.info(f"Saved distance matrices to cache.")
+
                         distance_matrix = (
                             distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
                         )
                     else:
                         distance_matrix_cache_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_{target_name}.npy"
+                            self.cfg.data.data_root, f"distance_matrix_{target_name}{region_suffix}.npy"
                         )
-                        distance_matrix = (
-                            analyzer.compute_integrated_kinematic_distance_closed(
-                                target_trajectory
+                        if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_path):
+                            self.logger.info(f"Loading cached distance matrix for {target_name}...")
+                            distance_matrix = np.load(distance_matrix_cache_path)
+                        else:
+                            distance_matrix = (
+                                analyzer.compute_integrated_kinematic_distance_closed(
+                                    target_trajectory
+                                )
                             )
-                        )
-                        # distance_matrix = analyzer.compute_integrated_kinematic_distance(target_trajectory, reg=0.1, method="batched")
-                        np.save(distance_matrix_cache_path, distance_matrix)
+                            if self.cfg.outputs.cache_distance_matrix:
+                                with save_lock:
+                                    np.save(distance_matrix_cache_path, distance_matrix)
+
                 else:
                     from sklearn.metrics.pairwise import pairwise_distances
 
