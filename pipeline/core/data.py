@@ -303,15 +303,6 @@ def load_data(cfg: DataConfig):
         # 2. Z-score スケーリング (外れ値クリップ込み)
         sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
         
-        # [NEW] Subset by target_region if specified
-        if getattr(cfg, "target_region", None) is not None:
-            region_col = getattr(cfg, "region_column", "structure_acronym")
-            print(f"Subsetting data for region: {cfg.target_region}")
-            mask = adata_brain.obs[region_col] == cfg.target_region
-            adata_brain = adata_brain[mask].copy()
-            if len(adata_brain) == 0:
-                print(f"Warning: No data found for region {cfg.target_region}")
-
         # 3. タンパク質コード遺伝子フィルタリング
         if cfg.filtering.filter_protein_coding_genes_file_path:
             adata_brain = filter_protein_coding_genes(adata_brain, cfg.filtering.filter_protein_coding_genes_file_path)
@@ -327,6 +318,16 @@ def load_data(cfg: DataConfig):
         
         print(f"Saving filtered dataset to {filtered_brain_path}")
         adata_brain.write(str(filtered_brain_path))
+
+
+    # [FIX] Subset by target_region if specified (Moved outside cache block)
+    if getattr(cfg, "target_region", None) is not None:
+        region_col = getattr(cfg, "region_column", "structure_acronym")
+        print(f"Subsetting data for region: {cfg.target_region}")
+        mask = adata_brain.obs[region_col] == cfg.target_region
+        adata_brain = adata_brain[mask].copy()
+        if len(adata_brain) == 0:
+            print(f"Warning: No data found for region {cfg.target_region}")
 
     # --- Train / Test 分割 ---
     test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (
