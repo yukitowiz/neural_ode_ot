@@ -24,7 +24,7 @@ class GeneFilteringConfig:
 @dataclass
 class DataConfig:
     data_root: str = "./data"
-    
+
     # Raw Data Paths
     raw_gtex_expr_file: str = "GTEx/data/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_tpm.gct.gz"
     raw_gtex_sample_meta_file: str = "GTEx/data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt"

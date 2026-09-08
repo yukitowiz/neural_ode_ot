@@ -21,11 +21,16 @@ def plot_kinematic_pathways(go_res_df, adata_train, mean_pred_x, t_plot, out_dir
     if go_res_df is None or go_res_df.empty:
         return
 
-    # Genesカラムの特定
-    possible_cols = [c for c in go_res_df.columns if c.lower() in ("genes", "gene_set", "geneset")]
-    if not possible_cols:
-        return
-    genes_col = possible_cols[0]
+    # Genesカラムの特定（"Gene_set"はデータベース名なので除外）
+    if "Genes" in go_res_df.columns:
+        genes_col = "Genes"
+    elif "genes" in go_res_df.columns:
+        genes_col = "genes"
+    else:
+        possible_cols = [c for c in go_res_df.columns if "gene" in c.lower() and "set" not in c.lower()]
+        if not possible_cols:
+            return
+        genes_col = possible_cols[0]
 
     # Adjusted P-valueでソートして上位を取得
     p_col = "Adjusted P-value" if "Adjusted P-value" in go_res_df.columns else "P-value"
