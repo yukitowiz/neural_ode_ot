@@ -16,6 +16,7 @@ except ImportError as exc:
 class GeneFilteringConfig:
     filter_low_variance: bool = True
     variance_percentile: float = 30.0
+    filter_mitochondrial_genes: bool = True
     filter_protein_coding_genes_file_path: str | None = "data/protein-coding_gene.txt"
     n_hvg: int | None = None
 
@@ -31,6 +32,9 @@ class DataConfig:
     raw_brainspan_dir: str = "BrainSpan_Analysis/genes_matrix_csv"
 
     use_integrated_data: bool = True
+    batch_correction_method: str = "combat"
+    batch_correction_scope: str = "global"
+    combat_covariates: list[str] = field(default_factory=list)
     scale_max_value: float = 10.0
     brain_integrated_h5ad: str = f"{data_root}/brain_aging_integrated.h5ad"
     gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
@@ -45,9 +49,17 @@ class DataConfig:
     age_column: str = "age_numerical"
 
     @property
+    def suffix(self) -> str:
+        method = getattr(self, "batch_correction_method", "combat")
+        scope = getattr(self, "batch_correction_scope", "global")
+        covs = "_".join(getattr(self, "combat_covariates", [])) if getattr(self, "combat_covariates", []) else "none"
+        return f"{method}_{scope}_cov_{covs}"
+
+    @property
     def h5ad_path(self) -> str:
         base = self.brain_integrated_h5ad if self.use_integrated_data else self.gtex_brain_h5ad
-        return base.replace(".h5ad", "_filtered.h5ad")
+        return base.replace(".h5ad", f"_filtered_{self.suffix}.h5ad")
+
     standardize_on_train_only: bool = True
     min_genes_per_sample: int = 1
     min_samples_per_gene: int = 1

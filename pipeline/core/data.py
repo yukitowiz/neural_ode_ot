@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import os
 import logging
+import anndata as ad
 from dataclasses import dataclass
 from pathlib import Path
 
 import scanpy as sc
 import pandas as pd
-import anndata as ad
+
 import numpy as np
 import torch
 from sklearn.preprocessing import StandardScaler
@@ -224,6 +225,39 @@ def filter_protein_coding_genes(adata, hgnc_protein_coding_file="data/protein-co
         print(f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}")
         return adata
 
+
+def evaluate_combat_artifacts(adata_pre, adata_post, suffix, cfg):
+    import pandas as pd
+    import numpy as np
+    import os
+    
+    gtex_mask = adata_pre.obs['batch'] == 'GTEx'
+    if not gtex_mask.any(): return
+    
+    x_pre = adata_pre.X[gtex_mask].toarray() if hasattr(adata_pre.X, "toarray") else adata_pre.X[gtex_mask]
+    x_post = adata_post.X[gtex_mask].toarray() if hasattr(adata_post.X, "toarray") else adata_post.X[gtex_mask]
+    
+    var_pre = np.var(x_pre, axis=0)
+    var_post = np.var(x_post, axis=0)
+    
+    epsilon = 1e-6
+    vif = (var_post + epsilon) / (var_pre + epsilon)
+    
+    df = pd.DataFrame({
+        'Gene': adata_pre.var_names,
+        'GTEx_Var_Pre': var_pre,
+        'GTEx_Var_Post': var_post,
+        'Variance_Inflation_Factor': vif
+    })
+    
+    df = df[df['GTEx_Var_Pre'] > 0.05]
+    df = df.sort_values('Variance_Inflation_Factor', ascending=False)
+    
+    out_csv = os.path.join(cfg.data_root, f"combat_artifact_report_{suffix}.csv")
+    df.to_csv(out_csv, index=False)
+    print(f"[{suffix}] Artifact report saved to {out_csv}. Top destroyed genes:")
+    print(df.head(5))
+
 def load_data(cfg: DataConfig):
     if cfg.use_integrated_data:
         brain_path = Path(cfg.brain_integrated_h5ad)
@@ -231,7 +265,7 @@ def load_data(cfg: DataConfig):
         brain_path = Path(cfg.gtex_brain_h5ad)
     all_path = Path(cfg.gtex_all_h5ad)
 
-    filtered_brain_path = Path(str(brain_path).replace('.h5ad', '_filtered.h5ad'))
+    filtered_brain_path = Path(cfg.h5ad_path)
 
     # データが存在しない場合は新規作成
     if not all_path.exists() or not brain_path.exists():
@@ -246,15 +280,69 @@ def load_data(cfg: DataConfig):
         print(f"Loading base dataset from {brain_path} and applying filters...")
         adata_brain = ad.read_h5ad(str(brain_path))
         
-        # 1. ComBat (バッチ補正)
-        if cfg.use_integrated_data:
-            print("Performing batch correction (ComBat)...")
-            adata_brain_before_combat = adata_brain.copy()
-            sc.pp.combat(adata_brain, key='batch')
+
+
+        # === 1. 事前フィルタリング ===
+        if getattr(cfg.filtering, "filter_protein_coding_genes_file_path", None):
+            print("Filtering protein coding genes BEFORE ComBat...")
+            adata_brain = filter_protein_coding_genes(adata_brain, cfg.filtering.filter_protein_coding_genes_file_path)
             
-            # --- EVALUATE COMBAT EFFECT ON EXACT WORKFLOW DATA ---
+            
+        if getattr(cfg.filtering, "filter_mitochondrial_genes", True):
+            print("Filtering mitochondrial genes (MT-) BEFORE ComBat...")
+            mt_mask = ~adata_brain.var_names.str.startswith('MT-')
+            adata_brain = adata_brain[:, mt_mask].copy()
+
+        if getattr(cfg.filtering, "filter_low_variance", True):
+            print("Filtering low variance genes BEFORE ComBat...")
+            x_np = adata_brain.X.toarray() if hasattr(adata_brain.X, "toarray") else adata_brain.X
+            mask, _ = filter_low_variance_genes(x_np, cfg.filtering.variance_percentile)
+            adata_brain = adata_brain[:, mask].copy()
+
+        # 共通領野（GTExとBrainSpan両方に存在する領野）のみに絞り込む
+        import pandas as pd
+        cross_tab = pd.crosstab(adata_brain.obs[cfg.region_column], adata_brain.obs['batch'])
+        valid_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
+        adata_brain = adata_brain[adata_brain.obs[cfg.region_column].isin(valid_regions)].copy()
+
+        # 1. Batch Correction
+        if cfg.use_integrated_data:
+            correction_method = getattr(cfg, "batch_correction_method", "combat")
+            adata_brain_before_combat = adata_brain.copy()
+            
+            if correction_method == "combat":
+                scope = getattr(cfg, "batch_correction_scope", "global")
+                
+                if scope == "global":
+                    covariates = getattr(cfg, "combat_covariates", [])
+                    print(f"Global ComBat with covariates: {covariates}")
+                    if not covariates: covariates = None
+                    sc.pp.combat(adata_brain, key='batch', covariates=covariates)
+                    
+                elif scope == "regional":
+                    covariates = [c for c in getattr(cfg, "combat_covariates", []) if c != "structure_acronym"]
+                    print(f"Regional ComBat with covariates: {covariates}")
+                    if not covariates: covariates = None
+                    
+                    corrected_adatas = []
+                    for region in valid_regions:
+                        print(f"  Running ComBat for region: {region}")
+                        adata_reg = adata_brain[adata_brain.obs[cfg.region_column] == region].copy()
+                        sc.pp.combat(adata_reg, key='batch', covariates=covariates)
+                        corrected_adatas.append(adata_reg)
+                    
+                    
+                    adata_brain = ad.concat(corrected_adatas)
+                    adata_brain = adata_brain[adata_brain_before_combat.obs_names].copy()
+            elif correction_method == "none":
+                print("Skipping preprocessing batch correction. Relying on downstream models.")
+            else:
+                raise ValueError(f"Unknown batch_correction_method: {correction_method}")
+            
+            # --- EVALUATE BATCH CORRECTION EFFECT ON EXACT WORKFLOW DATA ---
             try:
-                print("Evaluating ComBat effect on final workflow data...")
+                suffix = getattr(cfg, "suffix", "unknown")
+                print(f"Evaluating {correction_method} effect on final workflow data...")
                 if cfg.are_all_data_used_for_train:
                     adata_train_bef = adata_brain_before_combat.copy()
                 else:
@@ -276,6 +364,7 @@ def load_data(cfg: DataConfig):
                 sc.tl.umap(tmp_aft)
 
                 def _calc_sil(t_adata, col):
+                    from sklearn.metrics import silhouette_score
                     m = t_adata.obs[col].notna() & (t_adata.obs[col] != "nan") & (t_adata.obs[col] != "None")
                     s = t_adata[m]
                     if s.obs[col].nunique() < 2: return np.nan
@@ -286,32 +375,30 @@ def load_data(cfg: DataConfig):
                 sil_batch_aft = _calc_sil(tmp_aft, 'batch')
                 sil_region_aft = _calc_sil(tmp_aft, cfg.region_column)
 
-                logger.info(f"[ComBat Eval] Before - Batch Silhouette: {sil_batch_bef:.4f}, Region Silhouette: {sil_region_bef:.4f}")
-                logger.info(f"[ComBat Eval] After  - Batch Silhouette: {sil_batch_aft:.4f}, Region Silhouette: {sil_region_aft:.4f}")
+                logger.info(f"[{suffix} Eval] Before - Batch Silhouette: {sil_batch_bef:.4f}, Region Silhouette: {sil_region_bef:.4f}")
+                logger.info(f"[{suffix} Eval] After  - Batch Silhouette: {sil_batch_aft:.4f}, Region Silhouette: {sil_region_aft:.4f}")
 
                 fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-                sc.pl.umap(tmp_bef, color='batch', ax=axes[0], show=False, title=f'Before ComBat (Batch Sil: {sil_batch_bef:.3f})')
-                sc.pl.umap(tmp_aft, color='batch', ax=axes[1], show=False, title=f'After ComBat (Batch Sil: {sil_batch_aft:.3f})')
-                out_path = os.path.join(cfg.data_root, "combat_evaluation_plot_exact.png")
+                sc.pl.umap(tmp_bef, color='batch', ax=axes[0], show=False, title=f'Before {correction_method} (Batch Sil: {sil_batch_bef:.3f})')
+                sc.pl.umap(tmp_aft, color='batch', ax=axes[1], show=False, title=f'After {correction_method} (Batch Sil: {sil_batch_aft:.3f})')
+                out_path = os.path.join(cfg.data_root, f"batch_correction_eval_{suffix}.png")
                 plt.tight_layout()
                 plt.savefig(out_path, dpi=300)
                 plt.close(fig)
-                logger.info(f"Saved EXACT ComBat evaluation plot to {out_path}")
+                logger.info(f"Saved EXACT evaluation plot to {out_path}")
+                
+                # VIF Evaluation
+                evaluate_combat_artifacts(adata_brain_before_combat, adata_brain, suffix, cfg)
+                
             except Exception as e:
-                print(f"Failed exact post-combat eval: {e}")
-        
+                import traceback
+                traceback.print_exc()
+                print(f"Failed exact post-correction eval: {e}")
+
         # 2. Z-score スケーリング (外れ値クリップ込み)
         sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
         
-        # 3. タンパク質コード遺伝子フィルタリング
-        if cfg.filtering.filter_protein_coding_genes_file_path:
-            adata_brain = filter_protein_coding_genes(adata_brain, cfg.filtering.filter_protein_coding_genes_file_path)
-            
-        # 4. 低分散遺伝子の除外（データ全体で実行）
-        if cfg.filtering.filter_low_variance:
-            x_np = adata_brain.X.toarray() if hasattr(adata_brain.X, "toarray") else adata_brain.X
-            mask, _ = filter_low_variance_genes(x_np, cfg.filtering.variance_percentile)
-            adata_brain = adata_brain[:, mask].copy()
+
 
         # ソートして保存
         adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
