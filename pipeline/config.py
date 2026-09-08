@@ -33,8 +33,8 @@ class DataConfig:
 
     use_integrated_data: bool = True
     batch_correction_method: str = "combat"
-    batch_correction_scope: str = "global"
-    combat_covariates: list[str] = field(default_factory=list)
+    batch_correction_scope: str = "regional"
+    combat_covariates: list[str] = field(default_factory=lambda: ["age_numerical"])
     scale_max_value: float = 10.0
     brain_integrated_h5ad: str = f"{data_root}/brain_aging_integrated.h5ad"
     gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
