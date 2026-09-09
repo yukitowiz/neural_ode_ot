@@ -206,6 +206,7 @@ class ClusteringConfig:
     random_state: int = 42
     ablation_min_clusters: int = 4
     ablation_max_clusters: int = 8
+    novel_marker_criterion: str = "variance"  # "variance", "peak", "tv", "accel"
 
 
 @dataclass

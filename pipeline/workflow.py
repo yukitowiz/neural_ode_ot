@@ -763,13 +763,43 @@ class NeuralODEPipeline:
         # 7. Gene Ranking & Ranking Summary (from legacy modules)
         # ------------------------------------------------------------------
         if self.cfg.stages.clustering:
-            self.logger.info("Generating gene rankings")
-            gene_rank_scores = np.var(mean_pred_x, axis=0)
+            criterion = getattr(self.cfg.clustering, "novel_marker_criterion", "variance")
+            self.logger.info(f"Generating gene rankings using criterion: {criterion}")
+
+            if criterion == "variance":
+                gene_rank_scores = np.var(mean_pred_x, axis=0)
+            elif criterion in ["peak", "tv", "accel"]:
+                if "pred_z_samples" in locals() and pred_z_samples is not None:
+                    z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
+                    t_vals = t_continuous.cpu().numpy() if hasattr(t_continuous, "cpu") else t_continuous.numpy()
+                    dt = np.diff(t_vals)
+                    dz = np.diff(z_mean_traj, axis=0)
+                    system_velocity = np.linalg.norm(dz, axis=1) / dt
+                    peak_idx = np.argmax(system_velocity)
+                    dx = np.diff(mean_pred_x, axis=0)
+                    gene_velocity = dx / dt[:, None]
+                    
+                    if criterion == "peak":
+                        gene_rank_scores = np.abs(gene_velocity[peak_idx, :])
+                    elif criterion == "tv":
+                        gene_rank_scores = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
+                    elif criterion == "accel":
+                        dv = np.diff(gene_velocity, axis=0)
+                        gene_rank_scores = np.max(np.abs(dv), axis=0)
+                else:
+                    self.logger.warning(f"Kinematic data not available for criterion '{criterion}', falling back to variance.")
+                    gene_rank_scores = np.var(mean_pred_x, axis=0)
+                    criterion = "variance"
+            else:
+                self.logger.warning(f"Unknown criterion '{criterion}', using 'variance'.")
+                gene_rank_scores = np.var(mean_pred_x, axis=0)
+                criterion = "variance"
+
             gene_rank_order = np.argsort(gene_rank_scores)[::-1]
             gene_ranked_names = [adata_train.var_names[i] for i in gene_rank_order]
 
             ranking_lines = [
-                f"Top {self.cfg.plots.top_n_markers} genes by trajectory variance:"
+                f"Top {self.cfg.plots.top_n_markers} genes by {criterion}:"
             ]
             for i, gene in enumerate(
                 gene_ranked_names[: self.cfg.plots.top_n_markers], start=1
@@ -782,9 +812,9 @@ class NeuralODEPipeline:
             try:
                 for top_n in [30, 50, 100]:
                     save_top_gene_ranks_text(
-                        adata_train, mean_pred_x, out_dir, top_n=top_n
+                        adata_train, gene_rank_scores, out_dir, top_n=top_n, criterion=criterion
                     )
-                    self.logger.info(f"Saved top{top_n}_gene_ranks.txt")
+                    self.logger.info(f"Saved top{top_n}_gene_ranks_{criterion}.txt")
             except Exception as e:
                 self.logger.warning(f"Gene ranking export failed: {e}")
 
@@ -793,6 +823,13 @@ class NeuralODEPipeline:
                 np.std(gene_rank_scores) + 1e-8
             )
             novel_marker_indices = np.where(np.abs(gene_zscore) > 3)[0]
+            
+            # Sort by the score
+            novel_marker_indices = sorted(
+                novel_marker_indices.tolist(), 
+                key=lambda idx: gene_rank_scores[idx], 
+                reverse=True
+            )
             novel_markers = [
                 adata_train.var_names[i]
                 for i in novel_marker_indices[: self.cfg.plots.top_n_markers]
