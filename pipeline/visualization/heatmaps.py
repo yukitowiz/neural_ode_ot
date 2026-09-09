@@ -67,6 +67,7 @@ def plot_hierarchical_clustermap(
     adata_train,
     out_dir: str,
     n_genes_show: int = 100,
+    metric: str = "euclidean",
     novel_markers: list | None = None,
     sindy_cluster_results: dict | None = None,
 ) -> None:
@@ -172,9 +173,9 @@ def plot_hierarchical_clustermap(
         g.fig.subplots_adjust(right=0.80)
         custom_path = os.path.join(out_dir, "hierarchical_clustermap_customticks.png")
         g.savefig(custom_path, dpi=300, bbox_inches='tight')
-    except Exception:
+    except Exception as e:
         # Don't let failure of custom ticks break the pipeline
-        pass
+        print(f"[WARN] Failed to apply custom ticks to heatmap: {e}")
 
     plt.close(g.fig)
 

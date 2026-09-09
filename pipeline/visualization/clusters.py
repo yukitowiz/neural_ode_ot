@@ -226,6 +226,13 @@ def plot_cluster_top_trajectories_with_violin(
 
     # Bin time points into ~20 bins for data distribution
     uniq_train_ages = np.unique(t_train_np)
+    t_min, t_max = t_train_np.min(), t_train_np.max()
+    if t_min == t_max:
+        t_bins = np.array([t_min - 1, t_max + 1])
+        bin_centers = np.array([t_min])
+    else:
+        t_bins = np.linspace(t_min, t_max, 21)
+        bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
     gene_names = [adata_train.var_names[i] for i in top_indices]
     n_genes = min(len(top_indices), n_top)

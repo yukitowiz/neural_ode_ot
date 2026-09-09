@@ -43,7 +43,7 @@ def load_brainspan(data_dir):
             if "pcw" in age_str: return -0.5 
             if "mos" in age_str: return float(age_str.replace(" mos", "")) / 12
             if "yrs" in age_str: return float(age_str.replace(" yrs", ""))
-        except: pass
+        except ValueError: pass
         return 0.0
 
     obs["age_numerical"] = obs["age"].apply(parse_age)
@@ -78,7 +78,7 @@ def load_gtex(gtex_expr_path, sample_meta_path, subject_meta_path):
         try:
             start, end = map(int, str(age_str).split('-'))
             return (start + end) / 2.0
-        except: return np.nan
+        except ValueError: return np.nan
     obs["age_numerical"] = obs["age_range"].apply(parse_age)
 
     adata = sc.AnnData(X=expr.values, obs=obs, var=pd.DataFrame(index=expr.columns))

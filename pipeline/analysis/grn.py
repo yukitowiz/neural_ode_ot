@@ -8,6 +8,8 @@ from typing import List
 
 import pandas as pd
 import matplotlib.pyplot as plt
+import networkx as nx
+import pickle
 
 logger = logging.getLogger(__name__)
 
@@ -36,9 +38,6 @@ except Exception:
     grnboost2 = None
     arboreto_load_tf_names = None
 
-import networkx as nx
-
-
 def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
@@ -48,8 +47,8 @@ def load_tf_names(path: str) -> List[str]:
     if arboreto_load_tf_names is not None:
         try:
             return arboreto_load_tf_names(path)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"arboreto_load_tf_names failed: {e}")
     # Fallback
     names = []
     with open(path, "r", encoding="utf-8") as fh:
@@ -143,8 +142,6 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
         logger.error(f"decoupler analysis ({net_source}) failed:\n{traceback.format_exc()}")
         return None
 
-
-import pickle
 
 def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42,
                            importance_quantile: float = 0.95, client_kwargs: dict | None = None) -> dict | None:
@@ -243,8 +240,8 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             plt.tight_layout()
             plt.savefig(os.path.join(out_dir, "grn_top_hub_subnetwork.png"), dpi=300)
             plt.close()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Plotting GRN top hub subnetwork failed: {e}")
 
         return {
             "network_df": network_df,
@@ -258,5 +255,5 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
                 client.close()
             if cluster is not None:
                 cluster.close()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Failed to close dask client/cluster: {e}")

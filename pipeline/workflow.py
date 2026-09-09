@@ -2,7 +2,6 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 
 import threading
-
 save_lock = threading.Lock()
 
 import itertools
@@ -16,11 +15,12 @@ import traceback
 from pathlib import Path
 
 import cuml.accel
+cuml.accel.install()
+
 import einops
 from scipy.spatial.distance import cdist
 
-cuml.accel.install()
-
+import scanpy as sc
 import anndata as ad
 import numpy as np
 import pandas as pd
@@ -39,6 +39,7 @@ from pipeline.analysis import (
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
+from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
     run_decoupler_ulm,
     run_full_grn_inference,
@@ -116,7 +117,6 @@ from misc.target_gene_sets import (
     iter_target_genes_within_data,
     summary_header_lines,
 )
-
 
 def fix_seeds(seed=42):
     random.seed(seed)
@@ -209,7 +209,7 @@ class NeuralODEPipeline:
         expected_suffix = f"_{self.cfg.target_name}_{self.cfg.method_name}"
         if cfg.data.use_integrated_data:
             expected_suffix += "_integrated"
-        
+
         if expected_suffix not in self.cfg.output_dir:
             self.cfg.output_dir += expected_suffix
         Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
@@ -258,13 +258,13 @@ class NeuralODEPipeline:
             cond_cols = list(self.cfg.node.condition_columns)
             if all(col in adata_train.obs.columns for col in cond_cols):
                 enc = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
-                
+
                 # If we are doing regional zero-shot inference, we MUST fit the encoder on the FULL dataset
                 # so the condition dimension matches the global model.
                 # Check if a pre-fitted encoder exists in the checkpoint directory
                 load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else None
                 enc_path = os.path.join(load_dir, "condition_encoder.pkl") if load_dir else None
-                
+
                 if not getattr(self.cfg.stages, "train_models", True) and enc_path and os.path.exists(enc_path):
                     with open(enc_path, "rb") as enc_file:
                         enc = pickle.load(enc_file)
@@ -278,7 +278,7 @@ class NeuralODEPipeline:
                     else:
                         enc.fit(adata_train.obs[cond_cols])
                     self.enc_to_save = enc
-                    
+
                 train_cond_df = adata_train.obs[cond_cols]
                 test_cond_df = adata_test.obs[cond_cols]
                 conditions_train = torch.tensor(enc.transform(train_cond_df), dtype=torch.float32)
@@ -339,20 +339,20 @@ class NeuralODEPipeline:
         Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
         pred_x_file = os.path.join(checkpoint_dir, "pred_x_samples.pt")
         t_cont_file = os.path.join(checkpoint_dir, "t_continuous.pt")
-        
+
         # Save condition encoder if fitted
         if hasattr(self, "enc_to_save"):
             with open(os.path.join(checkpoint_dir, "condition_encoder.pkl"), "wb") as enc_file:
                 pickle.dump(self.enc_to_save, enc_file)
 
-        
+
         ae_model = None
         node_model = None
         z_train = None
         ot_trajs = None
         t_binned = None
         c_binned_0 = None
-        
+
         # ------------------------------------------------------------------
         # Model Training / Loading
         # ------------------------------------------------------------------
@@ -370,12 +370,12 @@ class NeuralODEPipeline:
                 sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
                 reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
             )
-            
+
             self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
             node_model = train_node(
                 ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device, conditions=c_binned_0
             )
-            
+
             # Save model checkpoints
             if hasattr(ae_model, "state_dict"):
                 torch.save(ae_model.state_dict(), os.path.join(checkpoint_dir, "ae_model.pt"))
@@ -383,9 +383,9 @@ class NeuralODEPipeline:
                 torch.save(node_model.state_dict(), os.path.join(checkpoint_dir, "node_model.pt"))
         else:
             self.logger.info("Skipping model training, loading models...")
-            
+
             load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else checkpoint_dir
-            
+
             # Reconstruct AE
             input_dim = x_train.shape[1]
             if getattr(self.cfg.ae, "use_condition", False) and conditions_train is not None:
@@ -397,7 +397,7 @@ class NeuralODEPipeline:
                 elif self.cfg.ae.model_type == "time_aware": ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
                 elif self.cfg.ae.model_type == "vae": ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
                 else: ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
-            
+
             ae_pt = os.path.join(load_dir, "ae_model.pt")
             if os.path.exists(ae_pt):
                 ae_model.load_state_dict(torch.load(ae_pt, map_location=self.cfg.device, weights_only=False))
@@ -405,14 +405,14 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Could not find {ae_pt}")
             ae_model.to(self.cfg.device)
             ae_model.eval()
-            
+
             # Reconstruct NODE
             latent_dim = self.cfg.ae.latent_dim if hasattr(self.cfg.ae, 'latent_dim') else self.cfg.ae.hidden_dim
             if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
                 node_model = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], dropout_p=self.cfg.node.dropout_p)
             else:
                 node_model = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
-                
+
             node_pt = os.path.join(load_dir, "node_model.pt")
             if os.path.exists(node_pt):
                 node_model.load_state_dict(torch.load(node_pt, map_location=self.cfg.device, weights_only=False))
@@ -420,8 +420,8 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Could not find {node_pt}")
             node_model.to(self.cfg.device)
             node_model.eval()
-            
-            # Also we need ot_trajs[0] and t_continuous for inference. 
+
+            # Also we need ot_trajs[0] and t_continuous for inference.
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
             # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
             if getattr(self.cfg.stages, "run_inference", True):
@@ -431,7 +431,7 @@ class NeuralODEPipeline:
                     is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
                     xt = x_train.to(self.cfg.device)
                     tt = t_train.unsqueeze(-1).to(self.cfg.device) if not is_transformer else t_train.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
-                    
+
                     if is_vae:
                         mu, _ = ae_model.encode(xt)
                         z_train = mu.cpu()
@@ -443,7 +443,7 @@ class NeuralODEPipeline:
                             z_train = ae_model.encode(xt, c).cpu()
                     else:
                         z_train = ae_model.encode(xt, tt).cpu()
-                
+
                 # We use z_train as the starting point for this region's simulation to cover the full lifespan.
                 # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_train.
                 # Simplest robust approach: build OT on the full subset!
@@ -464,8 +464,8 @@ class NeuralODEPipeline:
                 t_train.max().item(),
                 steps=self.cfg.node.inference_time_step,
             )
-            
-            # c_binned_0 comes from OT. 
+
+            # c_binned_0 comes from OT.
             pred_z_samples = _sample_node_predictions(
                 node_model,
                 ot_trajs[0],
@@ -500,7 +500,7 @@ class NeuralODEPipeline:
                 "mc_samples": self.cfg.mc_samples
             }
             del pred_x_samples
-            
+
             torch.save(checkpoint_data, pred_x_file)
             torch.save(t_continuous, t_cont_file)
             self.logger.info(f"Predictions saved to {checkpoint_dir}")
@@ -557,21 +557,21 @@ class NeuralODEPipeline:
         if self.cfg.stages.evaluate_metrics:
             self.logger.info("Evaluating metrics on training data")
             metrics = compute_all_metrics(pred_x_node, x_train.numpy())
-            
+
             if mean_pred_x is not None:
                 # Interpolate the predicted continuous trajectory to the exact ages of the full cell population
                 f_interp = interp1d(t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate")
                 pred_at_train = f_interp(t_train.numpy())  # [cells, genes]
                 traj_metrics = compute_trajectory_metrics(pred_at_train, x_train.numpy())
                 metrics.update(traj_metrics)
-                
+
                 # If the user explicitly held out data for evaluation (are_all_data_used_for_train=False)
                 if not getattr(self.cfg.data, "are_all_data_used_for_train", True) and len(x_test) > 0:
                     self.logger.info("Evaluating metrics on test (hold-out) data")
                     pred_at_test = f_interp(t_test.numpy())
                     test_traj_metrics = compute_trajectory_metrics(pred_at_test, x_test.numpy())
                     metrics.update({f"test_{k}": v for k, v in test_traj_metrics.items()})
-            
+
             self.logger.info(
                 f"EMD: {metrics.get('emd', 0.0):.6f} | "
                 f"Smoothness: {metrics.get('smoothness', 0.0):.6f} | "
@@ -703,7 +703,7 @@ class NeuralODEPipeline:
                 )
                 # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
                 self.logger.info(f"Computing/Loading distance matrix for {target_name}...")
-                
+
                 safe_region = str(self.cfg.data.target_region).replace(" ", "_").replace("/", "_").lower() if self.cfg.data.target_region else "global"
                 region_suffix = f"_{safe_region}"
 
@@ -719,7 +719,7 @@ class NeuralODEPipeline:
                         distance_matrix_cache_acc_path = os.path.join(
                             self.cfg.data.data_root, f"distance_matrix_acceleration{region_suffix}.npy"
                         )
-                        
+
                         if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_pos_path) and os.path.exists(distance_matrix_cache_vel_path) and os.path.exists(distance_matrix_cache_acc_path):
                             self.logger.info("Loading cached distance matrices for position, velocity, and acceleration...")
                             distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
@@ -738,7 +738,7 @@ class NeuralODEPipeline:
                             distance_matrix_acc = (
                                 analyzer.compute_integrated_kinematic_distance_closed(a_traj)
                             )
-                            
+
                             if self.cfg.outputs.cache_distance_matrix:
                                 with save_lock:
                                     np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
@@ -2027,8 +2027,8 @@ class NeuralODEPipeline:
                         self.logger.info("Saved git_info.json")
                     except Exception as e:
                         self.logger.debug(f"Saving git_info.json failed: {e}")
-            except Exception:
-                pass
+            except Exception as e:
+                self.logger.warning(f"Failed to extract git info: {e}")
 
             summary_lines += [
                 f"EMD (Neural ODE): {metrics['emd']:.6f}",
@@ -2074,7 +2074,7 @@ class NeuralODEPipeline:
         if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
             self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
             try:
-                
+
                 categories = []
                 cond_tensors_dict = {}
                 unique_conds = torch.unique(conditions_train, dim=0)
@@ -2082,7 +2082,7 @@ class NeuralODEPipeline:
                 cond_encoder_path = os.path.join(self.cfg.data.data_root, "condition_encoder.pkl")
                 if not os.path.exists(cond_encoder_path):
                     cond_encoder_path = os.path.join(checkpoint_dir, "condition_encoder.pkl")
-                
+
                 real_names = None
                 try:
                     if os.path.exists(cond_encoder_path):
@@ -2102,7 +2102,7 @@ class NeuralODEPipeline:
 
                 regional_out_dir = Path(out_dir) / "regional_analysis"
                 z0 = torch.zeros(1, self.cfg.ae.hidden_dim, device=self.cfg.device)
-                
+
                 run_all_regional_analyses(
                     ae=ae_model,
                     vf=node_model,

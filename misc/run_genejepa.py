@@ -62,7 +62,7 @@ def extract_embeddings(adata, device):
     # バッチ処理で埋め込みを作成
     print("Extracting embeddings (Latent Representation)...")
     batch_size = 128
-    embeddings =
+    embeddings = []
     
     # 簡易的なバッチループ
     X_data = torch.tensor(adata.X if isinstance(adata.X, np.ndarray) else adata.X.toarray()).float()

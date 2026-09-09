@@ -219,8 +219,8 @@ def generate_report(directories, output_file="model_comparison_report.md"):
                 try:
                     with open(traj_files[0], 'rb') as f:
                         trajectory_matrix = pickle.load(f)
-                except:
-                    pass
+                except Exception as e:
+                    print(f"[WARN] Failed to load trajectory matrix: {e}")
                     
             def get_gene_shape(gene):
                 if trajectory_matrix is not None and gene in gene_to_idx:
@@ -250,7 +250,7 @@ def generate_report(directories, output_file="model_comparison_report.md"):
                 markers_str = row['Plasticity_Markers']
                 try:
                     markers = ast.literal_eval(markers_str)
-                except:
+                except (SyntaxError, ValueError):
                     markers = [markers_str]
                     
                 term = row['Top_GO_Term']

@@ -4,6 +4,7 @@ import os
 import warnings
 import logging
 import re
+import pickle
 from typing import Optional
 
 import matplotlib.pyplot as plt
@@ -162,8 +163,6 @@ def plot_grn_top_hubs_table(top_hubs: list[tuple[str, float]], out_dir: str, fna
     except Exception as e:
         warnings.warn(f"Failed to draw top hubs barplot: {e}")
 
-
-import pickle
 
 def plot_grn_top_hub_subnetwork(graph_path: Optional[str], network_df: Optional[pd.DataFrame], out_dir: str, top_n: int = 30) -> None:
     """Plot subnetwork around top hubs. Accepts either a pkl graph_path or a filtered network_df.

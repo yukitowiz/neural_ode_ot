@@ -110,7 +110,7 @@ def plot_kinematic_ablation_umap(
         ax.grid(True, alpha=0.3)
 
         age_umap_filename = f"{os.path.basename(filename)}_colored_by_peak_age.png"
-        save_plot(fig, os.path.join(kinematics_dir, age_umap_filename))
+        save_plot(fig, os.path.join(out_dir, age_umap_filename))
         logger.info("Saved Gene UMAP colored by Peak Age")
 
     except Exception as e:

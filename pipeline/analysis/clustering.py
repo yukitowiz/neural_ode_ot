@@ -13,7 +13,7 @@ import ot
 import seaborn as sns
 import torch
 from scipy.spatial.distance import pdist, squareform
-from sklearn.cluster import KMeans, SpectralClustering
+from sklearn.cluster import KMeans, SpectralClustering, AgglomerativeClustering
 from sklearn.metrics import silhouette_score
 from sklearn.neighbors import kneighbors_graph
 from sklearn.preprocessing import StandardScaler
@@ -329,11 +329,10 @@ class KinematicTrajectoryAnalyzer:
                 for i in tqdm(range(n_samples), desc="Computing batched OT"):
                     source_dist = data_dist_T[:, i]
 
-                    # ターゲット側を target_chunk_step のチャンクに分割して計算し、VRAMを極小に抑える
-                    if target_chunk_step is None:
-                        target_chunk_step = n_samples
-                    for j_start in range(i, n_samples, target_chunk_step):
-                        j_end = min(j_start + target_chunk_step, n_samples)
+                    # ターゲット側を chunk_step のチャンクに分割して計算し、VRAMを極小に抑える
+                    chunk_step = target_chunk_step if target_chunk_step is not None else n_samples
+                    for j_start in range(i, n_samples, chunk_step):
+                        j_end = min(j_start + chunk_step, n_samples)
                         target_batch = data_dist_T[:, j_start:j_end]
 
                         # GPUでチャンク単位のOT計算を実行
