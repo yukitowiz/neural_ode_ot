@@ -246,8 +246,12 @@ class NeuralODEPipeline:
         # Print output directory explicitly
         self.logger.info(f"Output directory: {os.path.abspath(out_dir)}")
 
+        # ==================================================================
+        # Phase 1: Trajectory Generation (Core Pipeline)
+        # ==================================================================
+
         # ------------------------------------------------------------------
-        # 1. Data
+        # Step 1.1: Data Encoding (Dimensionality Reduction)
         # ------------------------------------------------------------------
         self.logger.info("Loading data")
         adata_train, adata_test, x_train, t_train, x_test, t_test = load_data(
@@ -290,7 +294,7 @@ class NeuralODEPipeline:
                 )
 
                 if (
-                    not getattr(self.cfg.stages, "train_models", True)
+                    not getattr(self.cfg.stages, "core", True)
                     and enc_path
                     and os.path.exists(enc_path)
                 ):
@@ -301,7 +305,7 @@ class NeuralODEPipeline:
                     # so the condition dimension matches the global model.
                     if (
                         getattr(self.cfg.data, "target_region", None) is not None
-                        and not getattr(self.cfg.stages, "train_models", True)
+                        and not getattr(self.cfg.stages, "core", True)
                         and getattr(
                             self.cfg.data, "global_model_regional_inference", False
                         )
@@ -336,9 +340,7 @@ class NeuralODEPipeline:
         sindy_diag = None
         ranking_lines = []
 
-        # ------------------------------------------------------------------
-        # 1.5 TCA Integration (Optional Phase 1)
-        # ------------------------------------------------------------------
+        # --- TCA Integration (Optional part of Data Encoding) ---
         if self.cfg.tca.enabled:
             self.logger.info("Running TCA (Tensor Composition Analysis)")
             if not self.cfg.tca.w_prop_path:
@@ -397,9 +399,10 @@ class NeuralODEPipeline:
         c_binned_0 = None
 
         # ------------------------------------------------------------------
-        # Model Training / Loading
+        # Step 1.2: Optimal Transport (OT) Alignment & Step 1.3: Neural ODE (NODE) Training
+        # (Autoencoder training is also wrapped here)
         # ------------------------------------------------------------------
-        if self.cfg.stages.train_models:
+        if self.cfg.stages.core:
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
             ae_model, z_train = train_autoencoder(
                 x_train,
@@ -525,7 +528,7 @@ class NeuralODEPipeline:
             # Also we need ot_trajs[0] and t_continuous for inference.
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
             # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
-            if getattr(self.cfg.stages, "run_inference", True):
+            if getattr(self.cfg.stages, "core", True):
                 self.logger.info(
                     "Building initial state for inference from current dataset..."
                 )
@@ -580,9 +583,9 @@ class NeuralODEPipeline:
                 )
 
         # ------------------------------------------------------------------
-        # Trajectory Inference
+        # Step 1.4: Trajectory Simulation
         # ------------------------------------------------------------------
-        if getattr(self.cfg.stages, "run_inference", True):
+        if getattr(self.cfg.stages, "core", True):
             self.logger.info("Running NODE inference")
             t_continuous = torch.linspace(
                 t_train.min().item(),
@@ -600,6 +603,9 @@ class NeuralODEPipeline:
                 conditions=c_binned_0,
             )
 
+            # ------------------------------------------------------------------
+            # Step 1.5: Decoding
+            # ------------------------------------------------------------------
             self.logger.info("Decoding to expression space")
             ae_model.eval()
             with torch.no_grad():
@@ -624,6 +630,7 @@ class NeuralODEPipeline:
                 pred_x_samples = torch.cat(pred_x_list, dim=0)
 
             checkpoint_data = {
+                "pred_z_samples": pred_z_samples.cpu(),
                 "mean_pred_x": pred_x_samples.mean(dim=(0, 2)).cpu(),
                 "std_pred_x": pred_x_samples.std(dim=(0, 2)).cpu(),
                 "pred_x_node": pred_x_samples.mean(dim=0).cpu(),
@@ -666,6 +673,8 @@ class NeuralODEPipeline:
                         "num_genes": pred_x_samples.size(-1),
                         "mc_samples": pred_x_samples.shape[0],
                     }
+                if "pred_z_samples" in checkpoint_data:
+                    pred_z_samples = checkpoint_data["pred_z_samples"]
             else:
                 self.logger.warning(
                     f"Checkpoints not found in {checkpoint_dir}. Setting predictions to None."
@@ -673,7 +682,10 @@ class NeuralODEPipeline:
                 checkpoint_data = None
                 t_continuous = None
 
-        if checkpoint_data is not None and "pred_z_samples" in locals():
+        # ------------------------------------------------------------------
+        # Step 1.6: Aggregation & Visualization
+        # ------------------------------------------------------------------
+        if checkpoint_data is not None and "mean_pred_x" in checkpoint_data:
             mean_pred_x = checkpoint_data["mean_pred_x"].numpy()  # [T, genes]
             std_pred_x = checkpoint_data["std_pred_x"].numpy() / np.sqrt(
                 checkpoint_data["mc_samples"]
@@ -692,7 +704,18 @@ class NeuralODEPipeline:
             self.logger.warning(
                 "No trajectory predictions available. Skipping downstream evaluation stages."
             )
-            return
+            return {
+                "metrics": metrics,
+                "autoencoder": ae_model,
+                "node": node_model,
+                "adata_train": adata_train,
+                "adata_test": adata_test,
+                "mean_pred_x": None,
+                "std_pred_x": None,
+                "pred_x_node": None,
+                "cluster_labels": None,
+                "binn_results": None,
+            }
 
         if getattr(self.cfg.plots, "kinematic_score", True) and "pred_z_samples" in locals() and pred_z_samples is not None:
             for method in ["peak", "tv", "accel"]:
@@ -706,10 +729,7 @@ class NeuralODEPipeline:
                     scoring_method=method,
                 )
 
-        # ------------------------------------------------------------------
-        # 6. Metrics
-        # ------------------------------------------------------------------
-        if self.cfg.stages.evaluate_metrics:
+        if self.cfg.stages.core:
             self.logger.info("Evaluating metrics on training data")
             metrics = compute_all_metrics(pred_x_node, x_train.numpy())
 
@@ -759,9 +779,7 @@ class NeuralODEPipeline:
             except Exception as e:
                 self.logger.debug(f"Saving metrics.json failed: {e}")
 
-        # ------------------------------------------------------------------
-        # 7. Gene Ranking & Ranking Summary (from legacy modules)
-        # ------------------------------------------------------------------
+
         if self.cfg.stages.clustering:
             criterion = getattr(self.cfg.clustering, "novel_marker_criterion", "variance")
             self.logger.info(f"Generating gene rankings using criterion: {criterion}")
@@ -839,8 +857,28 @@ class NeuralODEPipeline:
                     f"Identified {len(novel_markers)} novel markers (|Z|>3)"
                 )
 
-            # ------------------------------------------------------------------
-        # 8. Kinematic Analysis & Clustering
+        # ==================================================================
+        # Phase 2: Downstream Analysis & Biological Interpretation
+        # ==================================================================
+
+        if not getattr(self.cfg.stages, "downstream", True):
+            self.logger.info("Skipping Phase 2 (downstream=False).")
+            plt.close("all")
+            return {
+                "metrics": metrics,
+                "autoencoder": ae_model,
+                "node": node_model,
+                "adata_train": adata_train,
+                "adata_test": adata_test,
+                "mean_pred_x": mean_pred_x if 'mean_pred_x' in locals() else None,
+                "std_pred_x": std_pred_x if 'std_pred_x' in locals() else None,
+                "pred_x_node": pred_x_node if 'pred_x_node' in locals() else None,
+                "cluster_labels": cluster_labels_dyn,
+                "binn_results": binn_results,
+            }
+
+        # ------------------------------------------------------------------
+        # Step 2.1: Kinematic Clustering
         # ------------------------------------------------------------------
         if self.cfg.stages.clustering:
             self.logger.info("Performing kinematic analysis and clustering")
@@ -1502,11 +1540,10 @@ class NeuralODEPipeline:
                             f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}"
                         )
                 except Exception as e:
-                    self.logger.warning(f"Cluster {i} visualization failed: {e}")
+                    self.logger.error(f"Cluster {i} visualization failed: {e}")
+                    raise
 
-            # ------------------------------------------------------------------
-        # 9.5 Non-linear Co-expression Discovery
-        # ------------------------------------------------------------------
+
         if self.cfg.stages.clustering:
             if getattr(self.cfg, "discovery", None) and self.cfg.discovery.enabled:
                 self.logger.info("Starting Non-linear Co-expression Discovery")
@@ -1564,9 +1601,7 @@ class NeuralODEPipeline:
                     )
                     self.logger.debug(traceback.format_exc())
 
-            # ------------------------------------------------------------------
-        # 9.6 Dimension Reduction Validation (PCA & Cophenetic Correlation)
-        # ------------------------------------------------------------------
+
         if self.cfg.stages.clustering:
             self.logger.info("Starting Dimension Reduction & Clustering Validation")
             try:
@@ -1616,9 +1651,7 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Dimension Reduction Validation failed: {e}")
                 self.logger.debug(traceback.format_exc())
 
-            # ------------------------------------------------------------------
-            # Visualizations (General)
-            # ------------------------------------------------------------------
+
             if not self.cfg.outputs.save_plots:
                 self.logger.info(
                     "Skipping visualizations (outputs.save_plots is False)"
@@ -1930,8 +1963,8 @@ class NeuralODEPipeline:
             except Exception as e:
                 self.logger.warning(f"save_marker_plots failed: {e}")
 
-            # ------------------------------------------------------------------
-        # GRN & Functional Enrichment
+        # ------------------------------------------------------------------
+        # Step 2.2: Functional Annotation of Trajectory Clusters
         # ------------------------------------------------------------------
         if self.cfg.stages.grn:
             if getattr(self.cfg, "grn", None) and self.cfg.grn.enabled:
@@ -2111,7 +2144,67 @@ class NeuralODEPipeline:
                         f"GRN inference pipeline failed:\n{traceback.format_exc()}"
                     )
 
+        # ------------------------------------------------------------------
+        # Step 2.3: Regional Trajectory Divergence
+        # ------------------------------------------------------------------
+        if (
+            getattr(self.cfg.node, "use_condition", False)
+            and conditions_train is not None
+        ):
+            self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
+            try:
+                categories = []
+                cond_tensors_dict = {}
+                unique_conds = torch.unique(conditions_train, dim=0)
+                # Try to load condition encoder to get real string names
+                cond_encoder_path = os.path.join(
+                    self.cfg.data.data_root, "condition_encoder.pkl"
+                )
+                if not os.path.exists(cond_encoder_path):
+                    cond_encoder_path = os.path.join(
+                        checkpoint_dir, "condition_encoder.pkl"
+                    )
+
+                real_names = None
+                try:
+                    if os.path.exists(cond_encoder_path):
+                        with open(cond_encoder_path, "rb") as f:
+                            enc = pickle.load(f)
+                            real_names = enc.categories_[0]
+                except Exception as e:
+                    self.logger.warning(
+                        f"Could not load condition encoder for names: {e}"
+                    )
+
+                for i in range(len(unique_conds)):
+                    if real_names is not None and i < len(real_names):
+                        cat_name = str(real_names[i])
+                    else:
+                        cat_name = f"Condition_{i}"
+                    categories.append(cat_name)
+                    cond_tensors_dict[cat_name] = unique_conds[i].unsqueeze(0)
+
+                regional_out_dir = Path(out_dir) / "regional_analysis"
+                z0 = torch.zeros(1, self.cfg.ae.hidden_dim, device=self.cfg.device)
+
+                run_all_regional_analyses(
+                    ae=ae_model,
+                    vf=node_model,
+                    categories=categories,
+                    cond_tensors=cond_tensors_dict,
+                    z0=z0,
+                    t_steps=t_train.sort().values.unique(),
+                    output_dir=regional_out_dir,
+                    gene_names=adata_train.var_names.tolist(),
+                )
+            except Exception as e:
+                self.logger.error(f"Regional analyses failed: {e}")
+                raise
+
+
             # ------------------------------------------------------------------
+        # Step 2.4: Equation Extraction & Dynamic GRN Inference (SINDy)
+        # ------------------------------------------------------------------
         # SINDy Cluster Analysis
         # ------------------------------------------------------------------
         if self.cfg.stages.sindy:
@@ -2150,7 +2243,8 @@ class NeuralODEPipeline:
                     for c, eq_str in all_equations:
                         f.write(f"Cluster {c}:\n{eq_str}\n\n")
             except Exception as e:
-                self.logger.warning(f"Cluster SINDy analysis failed: {e}")
+                self.logger.error(f"Cluster SINDy analysis failed: {e}")
+                raise
 
             try:
                 if self.cfg.plots.hierarchical_clustermap_sindy_annotated:
@@ -2207,7 +2301,7 @@ class NeuralODEPipeline:
                 )
 
             # ------------------------------------------------------------------
-        # 12. Causal analysis
+        # Causal analysis
         # ------------------------------------------------------------------
         if self.cfg.stages.causal:
             self.logger.info(
@@ -2246,7 +2340,7 @@ class NeuralODEPipeline:
                 self.logger.warning(f"Granger causality failed: {e}")
 
             # ------------------------------------------------------------------
-        # 12.5 BINN Downstream Prediction (Phase 3)
+        # Step 2.5: BINN Pathway-Based Age Prediction
         # ------------------------------------------------------------------
         if self.cfg.stages.visualization:
             binn_results = None
@@ -2313,10 +2407,13 @@ class NeuralODEPipeline:
                             os.path.join(out_dir, "binn_model.pth"),
                         )
                 except Exception as e:
-                    self.logger.warning(f"BINN analysis failed: {e}")
+                    self.logger.error(f"BINN analysis failed: {e}")
+                    raise
 
             # ------------------------------------------------------------------
-        # 13. summary.txt
+        # Step 2.6: Comprehensive Benchmarking & Reporting
+        # ------------------------------------------------------------------
+        # summary.txt
         # ------------------------------------------------------------------
         if self.cfg.stages.visualization:
             try:
@@ -2407,72 +2504,12 @@ class NeuralODEPipeline:
 
         self.logger.info("All done.")
 
-        # ------------------------------------------------------------------
-        # 13.5 Regional Trajectory and GRN Rewiring Analysis
-        # ------------------------------------------------------------------
-        if (
-            getattr(self.cfg.node, "use_condition", False)
-            and conditions_train is not None
-        ):
-            self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
-            try:
-                categories = []
-                cond_tensors_dict = {}
-                unique_conds = torch.unique(conditions_train, dim=0)
-                # Try to load condition encoder to get real string names
-                cond_encoder_path = os.path.join(
-                    self.cfg.data.data_root, "condition_encoder.pkl"
-                )
-                if not os.path.exists(cond_encoder_path):
-                    cond_encoder_path = os.path.join(
-                        checkpoint_dir, "condition_encoder.pkl"
-                    )
-
-                real_names = None
-                try:
-                    if os.path.exists(cond_encoder_path):
-                        with open(cond_encoder_path, "rb") as f:
-                            enc = pickle.load(f)
-                            real_names = enc.categories_[0]
-                except Exception as e:
-                    self.logger.warning(
-                        f"Could not load condition encoder for names: {e}"
-                    )
-
-                for i in range(len(unique_conds)):
-                    if real_names is not None and i < len(real_names):
-                        cat_name = str(real_names[i])
-                    else:
-                        cat_name = f"Condition_{i}"
-                    categories.append(cat_name)
-                    cond_tensors_dict[cat_name] = unique_conds[i].unsqueeze(0)
-
-                regional_out_dir = Path(out_dir) / "regional_analysis"
-                z0 = torch.zeros(1, self.cfg.ae.hidden_dim, device=self.cfg.device)
-
-                run_all_regional_analyses(
-                    ae=ae_model,
-                    vf=node_model,
-                    categories=categories,
-                    cond_tensors=cond_tensors_dict,
-                    z0=z0,
-                    t_steps=t_train.sort().values.unique(),
-                    output_dir=regional_out_dir,
-                    gene_names=adata_train.var_names.tolist(),
-                )
-            except Exception as e:
-                self.logger.warning(f"Regional analyses failed: {e}")
-
-        # ------------------------------------------------------------------
-        # 14. Downstream Analysis
-        # ------------------------------------------------------------------
-        if getattr(self.cfg.stages, "downstream", True):
-            self.logger.info("Starting Downstream Analysis...")
-            try:
-                run_downstream_analysis(out_dir, self.cfg.data.h5ad_path)
-                self.logger.info("Downstream Analysis completed.")
-            except Exception as e:
-                self.logger.error(f"Downstream Analysis failed: {e}")
+        self.logger.info("Starting Downstream Analysis script...")
+        try:
+            run_downstream_analysis(out_dir, self.cfg.data.h5ad_path)
+            self.logger.info("Downstream Analysis script completed.")
+        except Exception as e:
+            self.logger.error(f"Downstream Analysis script failed: {e}")
 
         plt.close("all")
         return {

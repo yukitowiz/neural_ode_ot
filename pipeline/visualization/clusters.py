@@ -19,7 +19,7 @@ def plot_cluster_summary_panel(
     out_dir: str,
 ) -> None:
     """Detailed analysis panel for a single gene cluster."""
-    # gene_names = [adata_train.var_names[i] for i in top_indices]
+    gene_names = [adata_train.var_names[i] for i in top_indices]
     ref_genes_formatted = [
         f"{gene} ({cat})"
         for gene, (cluster_id, cat) in cluster_to_target.items()
@@ -103,7 +103,7 @@ def plot_cluster_ranked_genes_table(
     adata_train,
     out_dir: str,
 ) -> None:
-    # gene_names = [adata_train.var_names[i] for i in top_indices]
+    gene_names = [adata_train.var_names[i] for i in top_indices]
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.axis("off")
     cell_text = [
@@ -175,7 +175,6 @@ def plot_cluster_top_trajectories(
     """
     fig, ax = plt.subplots(figsize=(14, 7))
 
-    # gene_names = [adata_train.var_names[i] for i in top_indices]
     colors = plt.cm.tab10(np.linspace(0, 1, len(top_indices)))
 
     # Plot all cluster genes, highlight top n_top
@@ -230,7 +229,6 @@ def plot_cluster_top_trajectories_with_violin(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     # Bin time points into ~20 bins for data distribution
-    # uniq_train_ages = np.unique(t_train_np)
     t_min, t_max = t_train_np.min(), t_train_np.max()
     if t_min == t_max:
         t_bins = np.array([t_min - 1, t_max + 1])
@@ -239,7 +237,6 @@ def plot_cluster_top_trajectories_with_violin(
         t_bins = np.linspace(t_min, t_max, 21)
         bin_centers = (t_bins[:-1] + t_bins[1:]) / 2
 
-    # gene_names = [adata_train.var_names[i] for i in top_indices]
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols
@@ -327,7 +324,7 @@ def plot_cluster_top_trajectories_with_boxplot(
     t_train_np = t_train.numpy() if hasattr(t_train, "numpy") else t_train
 
     # Bin time points
-    # uniq_train_ages = np.unique(t_train_np)
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -513,7 +510,7 @@ def plot_cluster_top_trajectories_with_violin_unified_yaxis(
         y_limits = (y_min - y_margin, y_max + y_margin)
 
     # Bin time points
-    # uniq_train_ages = np.unique(t_train_np)
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -608,7 +605,7 @@ def plot_cluster_top_trajectories_with_boxplot_unified_yaxis(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    # uniq_train_ages = np.unique(t_train_np)
+    uniq_train_ages = np.unique(t_train_np)
 
     n_genes = min(len(top_indices), n_top)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -800,7 +797,7 @@ def plot_cluster_markers_multi_gene_violin(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    # uniq_train_ages = np.unique(t_train_np)
+    uniq_train_ages = np.unique(t_train_np)
 
     # Create grid layout (2 rows x 3 cols typically for 5 genes)
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
@@ -893,7 +890,7 @@ def plot_cluster_markers_multi_gene_boxplot(
         y_margin = (y_max - y_min) * 0.1
         y_limits = (y_min - y_margin, y_max + y_margin)
 
-    # uniq_train_ages = np.unique(t_train_np)
+    uniq_train_ages = np.unique(t_train_np)
 
     n_cols = max(1, int(np.ceil(np.sqrt(n_genes * 1.5))))
     n_rows = (n_genes + n_cols - 1) // n_cols

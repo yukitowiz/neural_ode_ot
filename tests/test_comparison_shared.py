@@ -5,7 +5,6 @@ Progress notes
 --------------
 These tests print lightweight progress markers so it is easier to see which
 real-data parity check is running when the suite takes time.
-"""
 
 Goal
 ----

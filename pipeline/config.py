@@ -267,15 +267,14 @@ class DiscoveryConfig:
 
 @dataclass
 class StagesConfig:
-    train_models: bool = True  # AE & NODE training + decoding
-    run_inference: bool = True  # Run ODE integration and generation
-    evaluate_metrics: bool = True  # Base metrics
-    clustering: bool = True  # Kinematic clustering & markers
-    sindy: bool = True  # SINDy analysis
-    grn: bool = True  # GRN/TF analysis
-    causal: bool = True  # Granger Causality
-    visualization: bool = True  # UMAP and other plots
-    downstream: bool = True  # Downstream Analysis
+    core: bool = True  # Phase 1: Data, OT, NODE, Trajectory Simulation & Decoding
+    downstream: bool = True  # Phase 2: Downstream Analysis (Kinematics, SINDy, GRN, BINN, etc.)
+    # Fine-grained controls for downstream
+    clustering: bool = True
+    sindy: bool = True
+    grn: bool = True
+    causal: bool = True
+    visualization: bool = True
 
 
 @dataclass

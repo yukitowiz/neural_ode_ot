@@ -5,7 +5,7 @@ from pipeline.workflow import NeuralODEPipeline
 cfg = Config.from_yaml("experiments/configs/exp_033_conditional_node.yaml")
 cfg.output_dir = "./exp_033_conditional_node_20260907_171542_1909643_position_leiden_integrated/cbc"
 cfg.data.target_region = "CBC"
-cfg.stages.train_models = False
+cfg.stages.core = False
 
 try:
     pipeline = NeuralODEPipeline(cfg)

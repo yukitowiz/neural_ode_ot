@@ -9,9 +9,9 @@ from pipeline.workflow import NeuralODEPipeline
 cfg = Config.from_yaml("experiments/configs/exp_032_global_base.yaml")
 cfg.output_dir = "./exp_032_global_base_20260907_171257_1900679_position_leiden_integrated/cbc"
 cfg.data.target_region = "CBC"
-cfg.stages.train_models = False
+cfg.stages.core = False
 
-# We want to just see what exception happens when it reaches run_inference!
+# We want to just see what exception happens when it reaches core!
 try:
     pipeline = NeuralODEPipeline(cfg)
     pipeline.run()
