@@ -26,9 +26,15 @@ class DataConfig:
     data_root: str = "./data"
 
     # Raw Data Paths
-    raw_gtex_expr_file: str = "GTEx/data/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_tpm.gct.gz"
-    raw_gtex_sample_meta_file: str = "GTEx/data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt"
-    raw_gtex_subject_meta_file: str = "GTEx/data/GTEx_Analysis_v8_Annotations_SubjectPhenotypesDS.txt"
+    raw_gtex_expr_file: str = (
+        "GTEx/data/GTEx_Analysis_2017-06-05_v8_RNASeQCv1.1.9_gene_tpm.gct.gz"
+    )
+    raw_gtex_sample_meta_file: str = (
+        "GTEx/data/GTEx_Analysis_v8_Annotations_SampleAttributesDS.txt"
+    )
+    raw_gtex_subject_meta_file: str = (
+        "GTEx/data/GTEx_Analysis_v8_Annotations_SubjectPhenotypesDS.txt"
+    )
     raw_brainspan_dir: str = "BrainSpan_Analysis/genes_matrix_csv"
 
     use_integrated_data: bool = True
@@ -52,12 +58,20 @@ class DataConfig:
     def suffix(self) -> str:
         method = getattr(self, "batch_correction_method", "combat")
         scope = getattr(self, "batch_correction_scope", "global")
-        covs = "_".join(getattr(self, "combat_covariates", [])) if getattr(self, "combat_covariates", []) else "none"
+        covs = (
+            "_".join(getattr(self, "combat_covariates", []))
+            if getattr(self, "combat_covariates", [])
+            else "none"
+        )
         return f"{method}_{scope}_cov_{covs}"
 
     @property
     def h5ad_path(self) -> str:
-        base = self.brain_integrated_h5ad if self.use_integrated_data else self.gtex_brain_h5ad
+        base = (
+            self.brain_integrated_h5ad
+            if self.use_integrated_data
+            else self.gtex_brain_h5ad
+        )
         return base.replace(".h5ad", f"_filtered_{self.suffix}.h5ad")
 
     standardize_on_train_only: bool = True
@@ -252,15 +266,16 @@ class DiscoveryConfig:
 
 @dataclass
 class StagesConfig:
-    train_models: bool = True     # AE & NODE training + decoding
-    run_inference: bool = True    # Run ODE integration and generation
-    evaluate_metrics: bool = True # Base metrics
-    clustering: bool = True       # Kinematic clustering & markers
-    sindy: bool = True            # SINDy analysis
-    grn: bool = True              # GRN/TF analysis
-    causal: bool = True           # Granger Causality
-    visualization: bool = True    # UMAP and other plots
-    downstream: bool = True       # Downstream Analysis
+    train_models: bool = True  # AE & NODE training + decoding
+    run_inference: bool = True  # Run ODE integration and generation
+    evaluate_metrics: bool = True  # Base metrics
+    clustering: bool = True  # Kinematic clustering & markers
+    sindy: bool = True  # SINDy analysis
+    grn: bool = True  # GRN/TF analysis
+    causal: bool = True  # Granger Causality
+    visualization: bool = True  # UMAP and other plots
+    downstream: bool = True  # Downstream Analysis
+
 
 @dataclass
 class Config:

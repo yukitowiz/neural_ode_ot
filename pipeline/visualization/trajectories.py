@@ -5,6 +5,7 @@ import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
+
 # import umap.umap_ as umap
 import cuml.manifold.umap as umap
 from sklearn.cluster import KMeans
@@ -93,7 +94,9 @@ def _optimize_umap_parameters(features: np.ndarray):
         except Exception as exc:
             warnings.warn(f"UMAP parameter search failed for params={params!r}: {exc}")
     if best_embedding is None:
-        best_embedding = umap.UMAP(random_state=42, verbose=True).fit_transform(features)
+        best_embedding = umap.UMAP(random_state=42, verbose=True).fit_transform(
+            features
+        )
     return best_params, best_embedding
 
 
@@ -177,7 +180,13 @@ def plot_umap_gene_trajectories(
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
     handles, labels_list = sc.legend_elements()
-    ax.legend(handles, labels_list, title="Gene Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
+    ax.legend(
+        handles,
+        labels_list,
+        title="Gene Cluster",
+        loc="center left",
+        bbox_to_anchor=(1.05, 0.5),
+    )
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_auto.png"))
     return cluster_labels_full
 
@@ -254,7 +263,13 @@ def plot_umap_kinematic_clusters(
     ax.set_xlabel("UMAP 1", fontsize=11)
     ax.set_ylabel("UMAP 2", fontsize=11)
     handles, labels_list = sc.legend_elements()
-    ax.legend(handles, labels_list, title="Kinematic Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
+    ax.legend(
+        handles,
+        labels_list,
+        title="Kinematic Cluster",
+        loc="center left",
+        bbox_to_anchor=(1.05, 0.5),
+    )
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_kinematic.png"))
 
 
@@ -320,7 +335,13 @@ def plot_umap_gene_trajectories_tier3_stratified(
         ax.set_xlabel("UMAP 1")
         ax.set_ylabel("UMAP 2")
         handles, labels_list = sc.legend_elements()
-        ax.legend(handles, labels_list, title="Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
+        ax.legend(
+            handles,
+            labels_list,
+            title="Cluster",
+            loc="center left",
+            bbox_to_anchor=(1.05, 0.5),
+        )
     plt.tight_layout()
     save_plot(fig, os.path.join(out_dir, "umap_gene_clusters_tier3_stratified.png"))
 
@@ -376,7 +397,11 @@ def plot_umap_trajectory_with_arrows(pred_x_node: np.ndarray, out_dir: str) -> N
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs)
     emb = umap.UMAP(
-        n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=42, verbose=True,
+        n_neighbors=15,
+        min_dist=0.1,
+        metric="euclidean",
+        random_state=42,
+        verbose=True,
     ).fit_transform(gene_norm)
 
     fig, ax = plt.subplots(figsize=(10, 8))

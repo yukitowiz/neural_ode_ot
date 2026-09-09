@@ -21,45 +21,59 @@ logger = logging.getLogger(__name__)
 # Helper functions for data creation
 # ==============================================================================
 
+
 def load_brainspan(data_dir):
     print("Loading BrainSpan data...")
     rows = pd.read_csv(os.path.join(data_dir, "rows_metadata.csv"))
     cols = pd.read_csv(os.path.join(data_dir, "columns_metadata.csv"))
     expr_path = os.path.join(data_dir, "expression_matrix.csv")
     expr = pd.read_csv(expr_path, header=None, index_col=0)
-    
+
     rows = rows.set_index("row_num")
     gene_names = rows.loc[expr.index, "gene_symbol"]
     expr.index = gene_names
     cols = cols.set_index("column_num")
-    expr.columns = cols.index 
+    expr.columns = cols.index
     expr = expr.T
-    
+
     obs = cols.loc[expr.index]
     obs["dataset"] = "BrainSpan"
-    
+
     def parse_age(age_str):
         try:
-            if "pcw" in age_str: return -0.5 
-            if "mos" in age_str: return float(age_str.replace(" mos", "")) / 12
-            if "yrs" in age_str: return float(age_str.replace(" yrs", ""))
-        except ValueError: pass
+            if "pcw" in age_str:
+                return -0.5
+            if "mos" in age_str:
+                return float(age_str.replace(" mos", "")) / 12
+            if "yrs" in age_str:
+                return float(age_str.replace(" yrs", ""))
+        except ValueError:
+            pass
         return 0.0
 
     obs["age_numerical"] = obs["age"].apply(parse_age)
-    obs.index = obs["donor_id"].astype(str) + "_" + obs["structure_acronym"] + "_" + obs["age"] + "_" + obs.index.astype(str)
-    
+    obs.index = (
+        obs["donor_id"].astype(str)
+        + "_"
+        + obs["structure_acronym"]
+        + "_"
+        + obs["age"]
+        + "_"
+        + obs.index.astype(str)
+    )
+
     adata = sc.AnnData(X=expr.values, obs=obs, var=pd.DataFrame(index=expr.columns))
-    adata.var_names_make_unique(join='-')
-    adata.var_names_make_unique(join='-')
+    adata.var_names_make_unique(join="-")
+    adata.var_names_make_unique(join="-")
     return adata
+
 
 def load_gtex(gtex_expr_path, sample_meta_path, subject_meta_path):
     print("Loading GTEx data...")
     df = pd.read_csv(gtex_expr_path, sep="\t", skiprows=2, index_col=1)
     df = df.drop(columns=["Name"])
     expr = df.T
-    
+
     print("Loading metadata...")
     sample_meta = pd.read_csv(sample_meta_path, sep="\t", index_col="SAMPID")
     subject_meta = pd.read_csv(subject_meta_path, sep="\t", index_col="SUBJID")
@@ -68,24 +82,29 @@ def load_gtex(gtex_expr_path, sample_meta_path, subject_meta_path):
     obs = pd.DataFrame(index=sample_ids)
     obs["subject_id"] = ["-".join(x.split("-")[:2]) for x in sample_ids]
     obs["dataset"] = "GTEx"
-    
+
     obs["tissue"] = obs.index.map(sample_meta["SMTS"])
     obs["tissue_detail"] = obs.index.map(sample_meta["SMTSD"])
     obs["age_range"] = obs["subject_id"].map(subject_meta["AGE"])
-    obs["sex"] = obs["subject_id"].map(subject_meta["SEX"]).map({1: 'Male', 2: 'Female'})
+    obs["sex"] = (
+        obs["subject_id"].map(subject_meta["SEX"]).map({1: "Male", 2: "Female"})
+    )
 
     def parse_age(age_str):
         try:
-            start, end = map(int, str(age_str).split('-'))
+            start, end = map(int, str(age_str).split("-"))
             return (start + end) / 2.0
-        except ValueError: return np.nan
+        except ValueError:
+            return np.nan
+
     obs["age_numerical"] = obs["age_range"].apply(parse_age)
 
     adata = sc.AnnData(X=expr.values, obs=obs, var=pd.DataFrame(index=expr.columns))
-    adata.var_names_make_unique(join='-')
-    adata.var_names_make_unique(join='-')
+    adata.var_names_make_unique(join="-")
+    adata.var_names_make_unique(join="-")
     print(f"Loaded AnnData with {adata.n_obs} samples and {adata.n_vars} genes.")
     return adata
+
 
 def filter_adata_by_tissue(adata, target_tissues, use_detail=False, copy=True):
     obs_col = "tissue_detail" if use_detail else "tissue"
@@ -101,6 +120,7 @@ def filter_adata_by_tissue(adata, target_tissues, use_detail=False, copy=True):
     print(f"Filtered: {adata_sub.n_obs} samples remain ({', '.join(target_tissues)}).")
     return adata_sub
 
+
 def compute_embeddings_and_save(adata, filename):
     print(f"Computing embeddings for {filename}...")
     tmp = adata.copy()
@@ -110,14 +130,14 @@ def compute_embeddings_and_save(adata, filename):
         tmp = tmp[:, tmp.var.highly_variable]
     except Exception as e:
         print(f"Skipping HVG selection for {filename}: {e}")
-    
-    sc.tl.pca(tmp, svd_solver='arpack')
+
+    sc.tl.pca(tmp, svd_solver="arpack")
     sc.pp.neighbors(tmp, n_neighbors=10, n_pcs=40)
     sc.tl.umap(tmp)
-    
-    adata.obsm['X_pca'] = tmp.obsm['X_pca']
-    adata.obsm['X_umap'] = tmp.obsm['X_umap']
-    
+
+    adata.obsm["X_pca"] = tmp.obsm["X_pca"]
+    adata.obsm["X_umap"] = tmp.obsm["X_umap"]
+
     adata.write(filename)
     print(f"Saved {filename} with UMAP layout.")
 
@@ -128,17 +148,25 @@ def _prepare_and_integrate_data(cfg: DataConfig):
     統一名称（tissue_detail, structure_acronym）を組み込んだ統合ファイルを作成する。
     """
     if not os.path.exists(cfg.raw_gtex_expr_file):
-        raise FileNotFoundError(f"Raw data not found at {cfg.raw_gtex_expr_file}. Please check data paths.")
+        raise FileNotFoundError(
+            f"Raw data not found at {cfg.raw_gtex_expr_file}. Please check data paths."
+        )
 
     Path(cfg.data_root).mkdir(parents=True, exist_ok=True)
 
     adata_bs = load_brainspan(cfg.raw_brainspan_dir)
-    adata_gtex = load_gtex(cfg.raw_gtex_expr_file, cfg.raw_gtex_sample_meta_file, cfg.raw_gtex_subject_meta_file)
+    adata_gtex = load_gtex(
+        cfg.raw_gtex_expr_file,
+        cfg.raw_gtex_sample_meta_file,
+        cfg.raw_gtex_subject_meta_file,
+    )
 
     compute_embeddings_and_save(adata_bs, os.path.join(cfg.data_root, "brainspan.h5ad"))
     compute_embeddings_and_save(adata_gtex, cfg.gtex_all_h5ad)
 
-    adata_gtex_brain = filter_adata_by_tissue(adata_gtex, target_tissues="Brain", use_detail=False)
+    adata_gtex_brain = filter_adata_by_tissue(
+        adata_gtex, target_tissues="Brain", use_detail=False
+    )
     compute_embeddings_and_save(adata_gtex_brain, cfg.gtex_brain_h5ad)
 
     # 共通遺伝子の抽出
@@ -149,60 +177,73 @@ def _prepare_and_integrate_data(cfg: DataConfig):
 
     # データの結合
     adata = ad.concat(
-        [adata_bs, adata_gtex_brain], 
-        label="batch", 
+        [adata_bs, adata_gtex_brain],
+        label="batch",
         keys=["BrainSpan", "GTEx"],
         join="outer",
-        merge="unique"
+        merge="unique",
     )
 
     # --- 統合データに対する統一名称（tissue_detail, structure_acronym）の設定 ---
-    if 'tissue_detail' in adata.obs.columns and 'structure_name' in adata.obs.columns:
-        bs_mask = adata.obs['dataset'] == 'BrainSpan'
-        if pd.api.types.is_categorical_dtype(adata.obs['tissue_detail']):
-            adata.obs['tissue_detail'] = adata.obs['tissue_detail'].astype(str)
-            adata.obs['tissue_detail'] = adata.obs['tissue_detail'].replace('nan', np.nan)
-        adata.obs.loc[bs_mask, 'tissue_detail'] = adata.obs.loc[bs_mask, 'structure_name'].astype(str)
+    if "tissue_detail" in adata.obs.columns and "structure_name" in adata.obs.columns:
+        bs_mask = adata.obs["dataset"] == "BrainSpan"
+        if pd.api.types.is_categorical_dtype(adata.obs["tissue_detail"]):
+            adata.obs["tissue_detail"] = adata.obs["tissue_detail"].astype(str)
+            adata.obs["tissue_detail"] = adata.obs["tissue_detail"].replace(
+                "nan", np.nan
+            )
+        adata.obs.loc[bs_mask, "tissue_detail"] = adata.obs.loc[
+            bs_mask, "structure_name"
+        ].astype(str)
 
     gtex_to_acronym = {
-        'Brain - Frontal Cortex (BA9)': 'DFC',
-        'Brain - Anterior cingulate cortex (BA24)': 'MFC',
-        'Brain - Cerebellum': 'CB',
-        'Brain - Cerebellar Hemisphere': 'CBC',
-        'Brain - Hippocampus': 'HIP',
-        'Brain - Amygdala': 'AMY',
-        'Brain - Putamen (basal ganglia)': 'STR',
-        'Brain - Caudate (basal ganglia)': 'STR',
-        'Brain - Nucleus accumbens (basal ganglia)': 'STR',
-        'Brain - Cortex': 'Ocx'
+        "Brain - Frontal Cortex (BA9)": "DFC",
+        "Brain - Anterior cingulate cortex (BA24)": "MFC",
+        "Brain - Cerebellum": "CB",
+        "Brain - Cerebellar Hemisphere": "CBC",
+        "Brain - Hippocampus": "HIP",
+        "Brain - Amygdala": "AMY",
+        "Brain - Putamen (basal ganglia)": "STR",
+        "Brain - Caudate (basal ganglia)": "STR",
+        "Brain - Nucleus accumbens (basal ganglia)": "STR",
+        "Brain - Cortex": "Ocx",
     }
-    if 'structure_acronym' in adata.obs.columns:
-        adata.obs['structure_acronym'] = adata.obs['structure_acronym'].astype(str)
-        adata.obs.loc[adata.obs['structure_acronym'] == 'nan', 'structure_acronym'] = None
+    if "structure_acronym" in adata.obs.columns:
+        adata.obs["structure_acronym"] = adata.obs["structure_acronym"].astype(str)
+        adata.obs.loc[adata.obs["structure_acronym"] == "nan", "structure_acronym"] = (
+            None
+        )
 
-        gtex_mask = adata.obs['dataset'] == 'GTEx'
-        mapped_acronyms = adata.obs.loc[gtex_mask, 'tissue_detail'].map(gtex_to_acronym)
+        gtex_mask = adata.obs["dataset"] == "GTEx"
+        mapped_acronyms = adata.obs.loc[gtex_mask, "tissue_detail"].map(gtex_to_acronym)
         valid_map = mapped_acronyms.notna()
-        adata.obs.loc[gtex_mask & valid_map, 'structure_acronym'] = mapped_acronyms[valid_map]
+        adata.obs.loc[gtex_mask & valid_map, "structure_acronym"] = mapped_acronyms[
+            valid_map
+        ]
 
     # 対数変換など
     sc.pp.log1p(adata)
-    sc.pp.highly_variable_genes(adata, min_mean=0.0125, max_mean=3, min_disp=0.5, batch_key="batch")
-    
+    sc.pp.highly_variable_genes(
+        adata, min_mean=0.0125, max_mean=3, min_disp=0.5, batch_key="batch"
+    )
+
     print("Done integrating data!")
-    sc.tl.pca(adata, svd_solver='arpack')
+    sc.tl.pca(adata, svd_solver="arpack")
     sc.pp.neighbors(adata, n_neighbors=10, n_pcs=40)
     sc.tl.umap(adata)
-    
+
     sc.pl.umap(adata, color=["dataset", "age_numerical"], save="_integration_check.png")
-    
+
     adata.write(cfg.brain_integrated_h5ad)
-    print(f"Done! Saved to '{cfg.brain_integrated_h5ad}' with UMAP layout and unified regions.")
+    print(
+        f"Done! Saved to '{cfg.brain_integrated_h5ad}' with UMAP layout and unified regions."
+    )
 
 
 # ==============================================================================
 # Filtering & Loading (Pipeline Core)
 # ==============================================================================
+
 
 def filter_low_variance_genes(x: torch.Tensor | np.ndarray, percentile: float = 30.0):
     x_np = x.numpy() if isinstance(x, torch.Tensor) else x
@@ -211,47 +252,64 @@ def filter_low_variance_genes(x: torch.Tensor | np.ndarray, percentile: float = 
     mask = variances >= threshold
     return mask, variances
 
-def filter_protein_coding_genes(adata, hgnc_protein_coding_file="data/protein-coding_gene.txt"):
+
+def filter_protein_coding_genes(
+    adata, hgnc_protein_coding_file="data/protein-coding_gene.txt"
+):
     try:
-        hgnc_df = pd.read_csv(hgnc_protein_coding_file, sep='\t', dtype=str)
-        protein_coding_genes = set(hgnc_df['symbol'].dropna())
+        hgnc_df = pd.read_csv(hgnc_protein_coding_file, sep="\t", dtype=str)
+        protein_coding_genes = set(hgnc_df["symbol"].dropna())
         valid_genes = [g for g in adata.var_names if g in protein_coding_genes]
         adata_filtered = adata[:, valid_genes].copy()
         print(f"Filtered to protein-coding genes. New shape: {adata_filtered.shape}")
         return adata_filtered
     except Exception as e:
-        print(f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}")
+        print(
+            f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}"
+        )
         return adata
 
 
 def evaluate_combat_artifacts(adata_pre, adata_post, suffix, cfg):
-    
-    gtex_mask = adata_pre.obs['batch'] == 'GTEx'
-    if not gtex_mask.any(): return
-    
-    x_pre = adata_pre.X[gtex_mask].toarray() if hasattr(adata_pre.X, "toarray") else adata_pre.X[gtex_mask]
-    x_post = adata_post.X[gtex_mask].toarray() if hasattr(adata_post.X, "toarray") else adata_post.X[gtex_mask]
-    
+
+    gtex_mask = adata_pre.obs["batch"] == "GTEx"
+    if not gtex_mask.any():
+        return
+
+    x_pre = (
+        adata_pre.X[gtex_mask].toarray()
+        if hasattr(adata_pre.X, "toarray")
+        else adata_pre.X[gtex_mask]
+    )
+    x_post = (
+        adata_post.X[gtex_mask].toarray()
+        if hasattr(adata_post.X, "toarray")
+        else adata_post.X[gtex_mask]
+    )
+
     var_pre = np.var(x_pre, axis=0)
     var_post = np.var(x_post, axis=0)
-    
+
     epsilon = 1e-6
     vif = (var_post + epsilon) / (var_pre + epsilon)
-    
-    df = pd.DataFrame({
-        'Gene': adata_pre.var_names,
-        'GTEx_Var_Pre': var_pre,
-        'GTEx_Var_Post': var_post,
-        'Variance_Inflation_Factor': vif
-    })
-    
-    df = df[df['GTEx_Var_Pre'] > 0.05]
-    df = df.sort_values('Variance_Inflation_Factor', ascending=False)
-    
+
+    df = pd.DataFrame(
+        {
+            "Gene": adata_pre.var_names,
+            "GTEx_Var_Pre": var_pre,
+            "GTEx_Var_Post": var_post,
+            "Variance_Inflation_Factor": vif,
+        }
+    )
+
+    df = df[df["GTEx_Var_Pre"] > 0.05]
+    df = df.sort_values("Variance_Inflation_Factor", ascending=False)
+
     out_csv = os.path.join(cfg.data_root, f"combat_artifact_report_{suffix}.csv")
     df.to_csv(out_csv, index=False)
     print(f"[{suffix}] Artifact report saved to {out_csv}. Top destroyed genes:")
     print(df.head(5))
+
 
 def load_data(cfg: DataConfig):
     if cfg.use_integrated_data:
@@ -274,131 +332,188 @@ def load_data(cfg: DataConfig):
     else:
         print(f"Loading base dataset from {brain_path} and applying filters...")
         adata_brain = ad.read_h5ad(str(brain_path))
-        
-
 
         # === 1. 事前フィルタリング ===
         if getattr(cfg.filtering, "filter_protein_coding_genes_file_path", None):
             print("Filtering protein coding genes BEFORE ComBat...")
-            adata_brain = filter_protein_coding_genes(adata_brain, cfg.filtering.filter_protein_coding_genes_file_path)
-            
-            
+            adata_brain = filter_protein_coding_genes(
+                adata_brain, cfg.filtering.filter_protein_coding_genes_file_path
+            )
+
         if getattr(cfg.filtering, "filter_mitochondrial_genes", True):
             print("Filtering mitochondrial genes (MT-) BEFORE ComBat...")
-            mt_mask = ~adata_brain.var_names.str.startswith('MT-')
+            mt_mask = ~adata_brain.var_names.str.startswith("MT-")
             adata_brain = adata_brain[:, mt_mask].copy()
 
         if getattr(cfg.filtering, "filter_low_variance", True):
             print("Filtering low variance genes BEFORE ComBat...")
-            x_np = adata_brain.X.toarray() if hasattr(adata_brain.X, "toarray") else adata_brain.X
+            x_np = (
+                adata_brain.X.toarray()
+                if hasattr(adata_brain.X, "toarray")
+                else adata_brain.X
+            )
             mask, _ = filter_low_variance_genes(x_np, cfg.filtering.variance_percentile)
             adata_brain = adata_brain[:, mask].copy()
 
         # 共通領野（GTExとBrainSpan両方に存在する領野）のみに絞り込む
-        cross_tab = pd.crosstab(adata_brain.obs[cfg.region_column], adata_brain.obs['batch'])
+        cross_tab = pd.crosstab(
+            adata_brain.obs[cfg.region_column], adata_brain.obs["batch"]
+        )
         valid_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
-        adata_brain = adata_brain[adata_brain.obs[cfg.region_column].isin(valid_regions)].copy()
+        adata_brain = adata_brain[
+            adata_brain.obs[cfg.region_column].isin(valid_regions)
+        ].copy()
 
         # 1. Batch Correction
         if cfg.use_integrated_data:
             correction_method = getattr(cfg, "batch_correction_method", "combat")
             adata_brain_before_combat = adata_brain.copy()
-            
+
             if correction_method == "combat":
                 scope = getattr(cfg, "batch_correction_scope", "global")
-                
+
                 if scope == "global":
                     covariates = getattr(cfg, "combat_covariates", [])
                     print(f"Global ComBat with covariates: {covariates}")
-                    if not covariates: covariates = None
-                    sc.pp.combat(adata_brain, key='batch', covariates=covariates)
-                    
+                    if not covariates:
+                        covariates = None
+                    sc.pp.combat(adata_brain, key="batch", covariates=covariates)
+
                 elif scope == "regional":
-                    covariates = [c for c in getattr(cfg, "combat_covariates", []) if c != "structure_acronym"]
+                    covariates = [
+                        c
+                        for c in getattr(cfg, "combat_covariates", [])
+                        if c != "structure_acronym"
+                    ]
                     print(f"Regional ComBat with covariates: {covariates}")
-                    if not covariates: covariates = None
-                    
+                    if not covariates:
+                        covariates = None
+
                     corrected_adatas = []
                     for region in valid_regions:
                         print(f"  Running ComBat for region: {region}")
-                        adata_reg = adata_brain[adata_brain.obs[cfg.region_column] == region].copy()
-                        sc.pp.combat(adata_reg, key='batch', covariates=covariates)
+                        adata_reg = adata_brain[
+                            adata_brain.obs[cfg.region_column] == region
+                        ].copy()
+                        sc.pp.combat(adata_reg, key="batch", covariates=covariates)
                         corrected_adatas.append(adata_reg)
-                    
-                    
+
                     adata_brain = ad.concat(corrected_adatas)
-                    adata_brain = adata_brain[adata_brain_before_combat.obs_names].copy()
+                    adata_brain = adata_brain[
+                        adata_brain_before_combat.obs_names
+                    ].copy()
             elif correction_method == "none":
-                print("Skipping preprocessing batch correction. Relying on downstream models.")
+                print(
+                    "Skipping preprocessing batch correction. Relying on downstream models."
+                )
             else:
-                raise ValueError(f"Unknown batch_correction_method: {correction_method}")
-            
+                raise ValueError(
+                    f"Unknown batch_correction_method: {correction_method}"
+                )
+
             # --- EVALUATE BATCH CORRECTION EFFECT ON EXACT WORKFLOW DATA ---
             try:
                 suffix = getattr(cfg, "suffix", "unknown")
-                print(f"Evaluating {correction_method} effect on final workflow data...")
+                print(
+                    f"Evaluating {correction_method} effect on final workflow data..."
+                )
                 if cfg.are_all_data_used_for_train:
                     adata_train_bef = adata_brain_before_combat.copy()
                 else:
-                    test_mask_tmp = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (adata_brain.obs["age_numerical"] <= cfg.test_age_max)
+                    test_mask_tmp = (
+                        adata_brain.obs["age_numerical"] >= cfg.test_age_min
+                    ) & (adata_brain.obs["age_numerical"] <= cfg.test_age_max)
                     adata_train_bef = adata_brain_before_combat[~test_mask_tmp].copy()
-                
+
                 adata_train_bef = adata_train_bef[:, adata_brain.var_names].copy()
-                x_tr_sc_bef = adata_train_bef.X.toarray() if hasattr(adata_train_bef.X, "toarray") else adata_train_bef.X
+                x_tr_sc_bef = (
+                    adata_train_bef.X.toarray()
+                    if hasattr(adata_train_bef.X, "toarray")
+                    else adata_train_bef.X
+                )
 
                 tmp_bef = ad.AnnData(X=x_tr_sc_bef, obs=adata_brain.obs.copy())
-                sc.tl.pca(tmp_bef, svd_solver='arpack', n_comps=20)
+                sc.tl.pca(tmp_bef, svd_solver="arpack", n_comps=20)
                 sc.pp.neighbors(tmp_bef, n_neighbors=10, n_pcs=20)
                 sc.tl.umap(tmp_bef)
 
-                x_tr_sc_aft = adata_brain.X.toarray() if hasattr(adata_brain.X, "toarray") else adata_brain.X
+                x_tr_sc_aft = (
+                    adata_brain.X.toarray()
+                    if hasattr(adata_brain.X, "toarray")
+                    else adata_brain.X
+                )
                 tmp_aft = ad.AnnData(X=x_tr_sc_aft, obs=adata_brain.obs.copy())
-                sc.tl.pca(tmp_aft, svd_solver='arpack', n_comps=20)
+                sc.tl.pca(tmp_aft, svd_solver="arpack", n_comps=20)
                 sc.pp.neighbors(tmp_aft, n_neighbors=10, n_pcs=20)
                 sc.tl.umap(tmp_aft)
 
                 def _calc_sil(t_adata, col):
                     from sklearn.metrics import silhouette_score
-                    m = t_adata.obs[col].notna() & (t_adata.obs[col] != "nan") & (t_adata.obs[col] != "None")
-                    s = t_adata[m]
-                    if s.obs[col].nunique() < 2: return np.nan
-                    return silhouette_score(s.obsm['X_pca'], s.obs[col])
 
-                sil_batch_bef = _calc_sil(tmp_bef, 'batch')
+                    m = (
+                        t_adata.obs[col].notna()
+                        & (t_adata.obs[col] != "nan")
+                        & (t_adata.obs[col] != "None")
+                    )
+                    s = t_adata[m]
+                    if s.obs[col].nunique() < 2:
+                        return np.nan
+                    return silhouette_score(s.obsm["X_pca"], s.obs[col])
+
+                sil_batch_bef = _calc_sil(tmp_bef, "batch")
                 sil_region_bef = _calc_sil(tmp_bef, cfg.region_column)
-                sil_batch_aft = _calc_sil(tmp_aft, 'batch')
+                sil_batch_aft = _calc_sil(tmp_aft, "batch")
                 sil_region_aft = _calc_sil(tmp_aft, cfg.region_column)
 
-                logger.info(f"[{suffix} Eval] Before - Batch Silhouette: {sil_batch_bef:.4f}, Region Silhouette: {sil_region_bef:.4f}")
-                logger.info(f"[{suffix} Eval] After  - Batch Silhouette: {sil_batch_aft:.4f}, Region Silhouette: {sil_region_aft:.4f}")
+                logger.info(
+                    f"[{suffix} Eval] Before - Batch Silhouette: {sil_batch_bef:.4f}, Region Silhouette: {sil_region_bef:.4f}"
+                )
+                logger.info(
+                    f"[{suffix} Eval] After  - Batch Silhouette: {sil_batch_aft:.4f}, Region Silhouette: {sil_region_aft:.4f}"
+                )
 
                 fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-                sc.pl.umap(tmp_bef, color='batch', ax=axes[0], show=False, title=f'Before {correction_method} (Batch Sil: {sil_batch_bef:.3f})')
-                sc.pl.umap(tmp_aft, color='batch', ax=axes[1], show=False, title=f'After {correction_method} (Batch Sil: {sil_batch_aft:.3f})')
-                out_path = os.path.join(cfg.data_root, f"batch_correction_eval_{suffix}.png")
+                sc.pl.umap(
+                    tmp_bef,
+                    color="batch",
+                    ax=axes[0],
+                    show=False,
+                    title=f"Before {correction_method} (Batch Sil: {sil_batch_bef:.3f})",
+                )
+                sc.pl.umap(
+                    tmp_aft,
+                    color="batch",
+                    ax=axes[1],
+                    show=False,
+                    title=f"After {correction_method} (Batch Sil: {sil_batch_aft:.3f})",
+                )
+                out_path = os.path.join(
+                    cfg.data_root, f"batch_correction_eval_{suffix}.png"
+                )
                 plt.tight_layout()
                 plt.savefig(out_path, dpi=300)
                 plt.close(fig)
                 logger.info(f"Saved EXACT evaluation plot to {out_path}")
-                
+
                 # VIF Evaluation
-                evaluate_combat_artifacts(adata_brain_before_combat, adata_brain, suffix, cfg)
-                
+                evaluate_combat_artifacts(
+                    adata_brain_before_combat, adata_brain, suffix, cfg
+                )
+
             except Exception as e:
                 traceback.print_exc()
                 print(f"Failed exact post-correction eval: {e}")
 
         # 2. Z-score スケーリング (外れ値クリップ込み)
         sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
-        
-
 
         # ソートして保存
-        adata_brain = adata_brain[adata_brain.obs.sort_values("age_numerical").index].copy()
-        
+        adata_brain = adata_brain[
+            adata_brain.obs.sort_values("age_numerical").index
+        ].copy()
+
         print(f"Saving filtered dataset to {filtered_brain_path}")
         adata_brain.write(str(filtered_brain_path))
-
 
     # [FIX] Subset by target_region if specified (Moved outside cache block)
     if getattr(cfg, "target_region", None) is not None:
@@ -420,8 +535,12 @@ def load_data(cfg: DataConfig):
     adata_test = adata_brain[test_mask].copy()
 
     # --- Tensor 変換 ---
-    x_tr_sc = adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
-    x_te_sc = adata_test.X.toarray() if hasattr(adata_test.X, "toarray") else adata_test.X
+    x_tr_sc = (
+        adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
+    )
+    x_te_sc = (
+        adata_test.X.toarray() if hasattr(adata_test.X, "toarray") else adata_test.X
+    )
 
     t_train = torch.tensor(adata_train.obs["age_numerical"].values, dtype=torch.float32)
     t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)

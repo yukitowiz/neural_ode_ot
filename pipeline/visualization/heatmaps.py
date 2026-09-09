@@ -9,6 +9,7 @@ from sklearn.preprocessing import StandardScaler
 
 try:
     import seaborn as sns
+
     _HAVE_SNS = True
 except ImportError as exc:
     sns = None
@@ -30,11 +31,13 @@ def plot_expression_heatmap(
 
     # FIX: Calculate variance on raw data to find the truly dynamic genes
     raw_gene_vars = np.var(gene_trajs, axis=1)
-    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
+    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)) :][::-1]
 
     # Scale only for visualization (so colors are comparable)
     scaler = StandardScaler()
-    gene_norm = scaler.fit_transform(gene_trajs.T).T  # Transpose correctly for scaling over time
+    gene_norm = scaler.fit_transform(
+        gene_trajs.T
+    ).T  # Transpose correctly for scaling over time
 
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
@@ -42,7 +45,9 @@ def plot_expression_heatmap(
     fig, ax = plt.subplots(figsize=(12, 8))
     if _HAVE_SNS:
         sns.heatmap(
-            subset, cmap="RdBu_r", center=0,
+            subset,
+            cmap="RdBu_r",
+            center=0,
             cbar_kws={"label": "Expression (normalized)"},
             xticklabels=np.arange(subset.shape[1]),
             yticklabels=gene_names,
@@ -57,7 +62,8 @@ def plot_expression_heatmap(
     ax.set_ylabel("Gene")
     ax.set_title(
         f"Gene Expression Heatmap (Top {len(gene_names)} by Raw Variance)",
-        fontsize=12, fontweight="bold",
+        fontsize=12,
+        fontweight="bold",
     )
     save_plot(fig, os.path.join(out_dir, "expression_heatmap.png"))
 
@@ -83,7 +89,7 @@ def plot_hierarchical_clustermap(
 
     # FIX: Calculate variance on raw data
     raw_gene_vars = np.var(gene_trajs, axis=1)
-    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
+    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)) :][::-1]
 
     # Scale only for visualization
     scaler = StandardScaler()
@@ -92,7 +98,9 @@ def plot_hierarchical_clustermap(
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
 
-    df = pd.DataFrame(subset, index=gene_names, columns=[f"T{i}" for i in range(subset.shape[1])])
+    df = pd.DataFrame(
+        subset, index=gene_names, columns=[f"T{i}" for i in range(subset.shape[1])]
+    )
 
     # Generate Clustermap
     g = sns.clustermap(
@@ -106,12 +114,16 @@ def plot_hierarchical_clustermap(
         figsize=(14, 12),
         cbar_kws={"label": "Row Z-score"},
     )
-    g.fig.suptitle(f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})",
-                    fontsize=16, fontweight="bold", y=1.02)
+    g.fig.suptitle(
+        f"Hierarchical Clustering of Gene Trajectories (Top {len(gene_names)})",
+        fontsize=16,
+        fontweight="bold",
+        y=1.02,
+    )
 
     # Save the default figure
     p = os.path.join(out_dir, "hierarchical_clustermap.png")
-    g.savefig(p, dpi=300, bbox_inches='tight')
+    g.savefig(p, dpi=300, bbox_inches="tight")
 
     # Create an additional version with custom y-tick labels highlighting novel/SINDy genes
     try:
@@ -128,7 +140,12 @@ def plot_hierarchical_clustermap(
         if sindy_cluster_results:
             for c, res in sindy_cluster_results.items():
                 if isinstance(res, dict):
-                    for key in ("representative_genes", "representative_gene", "top_genes", "genes"):
+                    for key in (
+                        "representative_genes",
+                        "representative_gene",
+                        "top_genes",
+                        "genes",
+                    ):
                         v = res.get(key)
                         if isinstance(v, (list, tuple)):
                             sindy_reps.extend([gg for gg in v if isinstance(gg, str)])
@@ -172,7 +189,7 @@ def plot_hierarchical_clustermap(
         g.ax_heatmap.set_yticklabels(tick_labels, fontsize=6)
         g.fig.subplots_adjust(right=0.80)
         custom_path = os.path.join(out_dir, "hierarchical_clustermap_customticks.png")
-        g.savefig(custom_path, dpi=300, bbox_inches='tight')
+        g.savefig(custom_path, dpi=300, bbox_inches="tight")
     except Exception as e:
         # Don't let failure of custom ticks break the pipeline
         print(f"[WARN] Failed to apply custom ticks to heatmap: {e}")
@@ -187,14 +204,16 @@ def _prepare_hierarchical_clustermap_df(
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
     raw_gene_vars = np.var(gene_trajs, axis=1)
-    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)):][::-1]
+    top_idx = np.argsort(raw_gene_vars)[-min(n_genes_show, len(raw_gene_vars)) :][::-1]
 
     scaler = StandardScaler()
     gene_norm = scaler.fit_transform(gene_trajs.T).T
 
     subset = gene_norm[top_idx]
     gene_names = adata_train.var_names[top_idx]
-    df = pd.DataFrame(subset, index=gene_names, columns=[f"T{i}" for i in range(subset.shape[1])])
+    df = pd.DataFrame(
+        subset, index=gene_names, columns=[f"T{i}" for i in range(subset.shape[1])]
+    )
     return df, top_idx, raw_gene_vars
 
 
@@ -210,7 +229,9 @@ def plot_hierarchical_clustermap_time_ordered(
     if not _HAVE_SNS:
         return
 
-    df, _, _ = _prepare_hierarchical_clustermap_df(pred_x_node, adata_train, n_genes_show)
+    df, _, _ = _prepare_hierarchical_clustermap_df(
+        pred_x_node, adata_train, n_genes_show
+    )
 
     g = sns.clustermap(
         df,
@@ -223,18 +244,26 @@ def plot_hierarchical_clustermap_time_ordered(
         figsize=(14, 12),
         cbar_kws={"label": "Row Z-score"},
     )
-    g.ax_heatmap.set_title("Time-Ordered Hierarchical Clustermap", pad=18, fontweight="bold")
+    g.ax_heatmap.set_title(
+        "Time-Ordered Hierarchical Clustermap", pad=18, fontweight="bold"
+    )
     g.ax_heatmap.set_xlabel("Timepoint")
     g.ax_heatmap.set_ylabel("Gene")
     # g.ax_heatmap.tick_params(axis='x', rotation=90, labelsize=8)
-    g.ax_heatmap.tick_params(axis='y', labelsize=6)
+    g.ax_heatmap.tick_params(axis="y", labelsize=6)
     g.fig.suptitle(
         f"Hierarchical Clustering of Gene Trajectories (Top {len(df.index)} by Variance, Time Preserved)",
         fontsize=16,
         fontweight="bold",
         y=1.02,
     )
-    g.savefig(os.path.join(out_dir, f"hierarchical_clustermap_time_ordered{filename_suffix}.png"), dpi=300, bbox_inches="tight")
+    g.savefig(
+        os.path.join(
+            out_dir, f"hierarchical_clustermap_time_ordered{filename_suffix}.png"
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
     plt.close(g.fig)
 
 
@@ -252,20 +281,32 @@ def plot_hierarchical_clustermap_sindy_annotated(
     if not _HAVE_SNS:
         return
 
-    df, top_idx, raw_gene_vars = _prepare_hierarchical_clustermap_df(pred_x_node, adata_train, n_genes_show)
+    df, top_idx, raw_gene_vars = _prepare_hierarchical_clustermap_df(
+        pred_x_node, adata_train, n_genes_show
+    )
     gene_names = list(df.index)
 
     row_colors = None
     gene_to_cluster: dict[str, int] = {}
-    if cluster_labels is not None and len(top_idx) > 0 and len(cluster_labels) > int(top_idx.max()):
+    if (
+        cluster_labels is not None
+        and len(top_idx) > 0
+        and len(cluster_labels) > int(top_idx.max())
+    ):
         top_labels = np.asarray(cluster_labels)[top_idx]
         unique_labels = sorted({int(v) for v in top_labels.tolist()})
         palette = sns.color_palette("tab20", n_colors=max(len(unique_labels), 1))
-        color_lookup = {label: palette[i % len(palette)] for i, label in enumerate(unique_labels)}
-        gene_to_cluster = {gene: int(label) for gene, label in zip(gene_names, top_labels.tolist())}
+        color_lookup = {
+            label: palette[i % len(palette)] for i, label in enumerate(unique_labels)
+        }
+        gene_to_cluster = {
+            gene: int(label) for gene, label in zip(gene_names, top_labels.tolist())
+        }
         row_colors = pd.DataFrame(
             {
-                "Kinematic cluster": [color_lookup[int(gene_to_cluster[gene])] for gene in gene_names]
+                "Kinematic cluster": [
+                    color_lookup[int(gene_to_cluster[gene])] for gene in gene_names
+                ]
             },
             index=gene_names,
         )
@@ -284,12 +325,19 @@ def plot_hierarchical_clustermap_sindy_annotated(
     )
 
     ordered_genes = list(g.data2d.index)
-    full_gene_var_lookup = {str(gene): float(var) for gene, var in zip(adata_train.var_names, raw_gene_vars)}
-    gene_var_lookup = {gene: full_gene_var_lookup.get(str(gene), float("nan")) for gene in ordered_genes}
+    full_gene_var_lookup = {
+        str(gene): float(var) for gene, var in zip(adata_train.var_names, raw_gene_vars)
+    }
+    gene_var_lookup = {
+        gene: full_gene_var_lookup.get(str(gene), float("nan"))
+        for gene in ordered_genes
+    }
     ordered_labels = []
     for gene in ordered_genes:
         if gene in gene_to_cluster:
-            ordered_labels.append(f"{gene} | C{gene_to_cluster[gene]} | var={gene_var_lookup[gene]:.2f}")
+            ordered_labels.append(
+                f"{gene} | C{gene_to_cluster[gene]} | var={gene_var_lookup[gene]:.2f}"
+            )
         else:
             ordered_labels.append(f"{gene} | var={gene_var_lookup[gene]:.2f}")
 
@@ -299,11 +347,16 @@ def plot_hierarchical_clustermap_sindy_annotated(
     # Only set y-ticks for the actual number of visible rows after clustering
     n_genes_visible = len(ordered_genes)
     if n_genes_visible > 0:
-        tick_positions = np.linspace(0, n_genes_visible - 1, min(n_genes_visible, 20), dtype=int)
-        tick_labels = [ordered_labels[i] if i < len(ordered_labels) else f"Gene {i}" for i in tick_positions]
+        tick_positions = np.linspace(
+            0, n_genes_visible - 1, min(n_genes_visible, 20), dtype=int
+        )
+        tick_labels = [
+            ordered_labels[i] if i < len(ordered_labels) else f"Gene {i}"
+            for i in tick_positions
+        ]
         # g.ax_heatmap.set_yticks(tick_positions)
         # g.ax_heatmap.set_yticklabels(tick_labels, fontsize=5)
-        g.ax_heatmap.tick_params(axis='y', labelsize=6)
+        g.ax_heatmap.tick_params(axis="y", labelsize=6)
     g.fig.subplots_adjust(right=0.80)
 
     if sindy_cluster_results:
@@ -326,7 +379,12 @@ def plot_hierarchical_clustermap_sindy_annotated(
             va="center",
             fontsize=8,
             family="monospace",
-            bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.85, "edgecolor": "0.7"},
+            bbox={
+                "boxstyle": "round",
+                "facecolor": "white",
+                "alpha": 0.85,
+                "edgecolor": "0.7",
+            },
         )
 
     g.fig.suptitle(
@@ -335,5 +393,11 @@ def plot_hierarchical_clustermap_sindy_annotated(
         fontweight="bold",
         y=1.02,
     )
-    g.savefig(os.path.join(out_dir, f"hierarchical_clustermap_sindy_annotated{filename_suffix}.png"), dpi=300, bbox_inches="tight")
+    g.savefig(
+        os.path.join(
+            out_dir, f"hierarchical_clustermap_sindy_annotated{filename_suffix}.png"
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
     plt.close(g.fig)

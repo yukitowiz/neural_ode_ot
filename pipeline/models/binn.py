@@ -5,16 +5,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 import math
 
+
 class MaskedLinear(nn.Module):
     def __init__(self, in_features: int, out_features: int, mask: torch.Tensor):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
-        
+
         self.weight = nn.Parameter(torch.Tensor(out_features, in_features))
         self.bias = nn.Parameter(torch.Tensor(out_features))
-        
-        self.register_buffer('mask', mask)
+
+        self.register_buffer("mask", mask)
         self.reset_parameters()
 
     def reset_parameters(self):
@@ -25,11 +26,13 @@ class MaskedLinear(nn.Module):
         masked_weight = self.weight * self.mask
         return F.linear(input, masked_weight, self.bias)
 
+
 class BINNPredictor(nn.Module):
     """
     Biologically Informed Neural Network for downstream prediction.
     Typically Genes -> Pathways -> ... -> Output
     """
+
     def __init__(self, layers: list[MaskedLinear]):
         super().__init__()
         self.layers = nn.ModuleList(layers)
@@ -41,20 +44,21 @@ class BINNPredictor(nn.Module):
                 x = torch.tanh(x)
         return x
 
+
 def train_binn_model(
     model: BINNPredictor,
     x_train: torch.Tensor,
     y_train: torch.Tensor,
     lr: float = 1e-3,
     epochs: int = 100,
-    batch_size: int = 32
+    batch_size: int = 32,
 ):
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     model.train()
-    
+
     dataset = torch.utils.data.TensorDataset(x_train, y_train)
     loader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    
+
     for epoch in range(epochs):
         total_loss = 0
         for batch_x, batch_y in loader:
@@ -65,6 +69,6 @@ def train_binn_model(
             loss.backward()
             optimizer.step()
             total_loss += loss.item()
-    
+
     model.eval()
     return model

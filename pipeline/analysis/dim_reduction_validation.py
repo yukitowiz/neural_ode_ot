@@ -8,6 +8,7 @@ Implements a rigorous three-step validation framework:
 All quantitative analyses are performed in the original high-dimensional
 expression space (Genes x Samples). UMAP is used strictly for visual rendering.
 """
+
 from __future__ import annotations
 
 import os
@@ -17,6 +18,7 @@ from scipy.spatial.distance import pdist
 from scipy.cluster.hierarchy import linkage, cophenet, fcluster, dendrogram
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
@@ -27,6 +29,7 @@ from cuml.manifold import UMAP as cuUMAP
 # ---------------------------------------------------------------------------
 # Step 1: PCA — Global Structure Preservation
 # ---------------------------------------------------------------------------
+
 
 def calculate_pca_explained_variance(
     features: np.ndarray,
@@ -58,7 +61,7 @@ def calculate_pca_explained_variance(
         embedding = embedding.to_numpy()
     elif hasattr(embedding, "get"):
         embedding = embedding.get()
-        
+
     explained_vars = pca2.explained_variance_ratio_
     if hasattr(explained_vars, "to_numpy"):
         explained_vars = explained_vars.to_numpy()
@@ -89,8 +92,12 @@ def plot_pca_scatter(
 
     fig, ax = plt.subplots(figsize=(10, 8))
     sc = ax.scatter(
-        emb[:, 0], emb[:, 1],
-        c=peak_ages, cmap="viridis", s=30, alpha=0.7,
+        emb[:, 0],
+        emb[:, 1],
+        c=peak_ages,
+        cmap="viridis",
+        s=30,
+        alpha=0.7,
         edgecolors="none",
     )
     cbar = plt.colorbar(sc, ax=ax, label="Peak Expression Age")
@@ -104,17 +111,27 @@ def plot_pca_scatter(
                 if g in gene_list:
                     idx = gene_list.index(g)
                     ax.scatter(
-                        emb[idx, 0], emb[idx, 1],
-                        color="red", s=70, marker="o",
-                        edgecolors="black", linewidth=1.2, zorder=5,
+                        emb[idx, 0],
+                        emb[idx, 1],
+                        color="red",
+                        s=70,
+                        marker="o",
+                        edgecolors="black",
+                        linewidth=1.2,
+                        zorder=5,
                     )
                     ax.annotate(
-                        g, (emb[idx, 0], emb[idx, 1]),
-                        xytext=(5, 5), textcoords="offset points",
-                        fontsize=6, fontweight="bold",
+                        g,
+                        (emb[idx, 0], emb[idx, 1]),
+                        xytext=(5, 5),
+                        textcoords="offset points",
+                        fontsize=6,
+                        fontweight="bold",
                         bbox=dict(
                             boxstyle="round,pad=0.15",
-                            facecolor="#ffcccc", alpha=0.8, edgecolor="red",
+                            facecolor="#ffcccc",
+                            alpha=0.8,
+                            edgecolor="red",
                         ),
                     )
         if novel_markers:
@@ -122,17 +139,28 @@ def plot_pca_scatter(
                 if g in gene_list and (known_markers is None or g not in known_markers):
                     idx = gene_list.index(g)
                     ax.scatter(
-                        emb[idx, 0], emb[idx, 1],
-                        color="cyan", s=90, marker="*",
-                        edgecolors="black", linewidth=0.8, zorder=6,
+                        emb[idx, 0],
+                        emb[idx, 1],
+                        color="cyan",
+                        s=90,
+                        marker="*",
+                        edgecolors="black",
+                        linewidth=0.8,
+                        zorder=6,
                     )
                     ax.annotate(
-                        g, (emb[idx, 0], emb[idx, 1]),
-                        xytext=(-5, -10), textcoords="offset points",
-                        fontsize=6, fontweight="bold", color="darkblue",
+                        g,
+                        (emb[idx, 0], emb[idx, 1]),
+                        xytext=(-5, -10),
+                        textcoords="offset points",
+                        fontsize=6,
+                        fontweight="bold",
+                        color="darkblue",
                         bbox=dict(
                             boxstyle="round,pad=0.15",
-                            facecolor="#ccffff", alpha=0.8, edgecolor="blue",
+                            facecolor="#ccffff",
+                            alpha=0.8,
+                            edgecolor="blue",
                         ),
                     )
 
@@ -147,7 +175,8 @@ def plot_pca_scatter(
     ax.set_title(
         f"Step 1: PCA — Global Structure Preservation\n"
         f"Cumulative variance (PC1+PC2) = {ev['cumulative_variance'] * 100:.2f}%",
-        fontsize=13, fontweight="bold",
+        fontsize=13,
+        fontweight="bold",
     )
     ax.grid(True, alpha=0.3)
 
@@ -167,22 +196,35 @@ def plot_scree(pca_stats: dict, output_dir: str = ".") -> str:
     fig, ax1 = plt.subplots(figsize=(8, 5))
 
     color_bar = "#4C72B0"
-    ax1.bar(range(1, n + 1), variances * 100, color=color_bar, alpha=0.75,
-            label="Individual")
+    ax1.bar(
+        range(1, n + 1),
+        variances * 100,
+        color=color_bar,
+        alpha=0.75,
+        label="Individual",
+    )
     ax1.set_xlabel("Principal Component", fontsize=12)
     ax1.set_ylabel("Explained Variance (%)", fontsize=12, color=color_bar)
     ax1.tick_params(axis="y", labelcolor=color_bar)
 
     ax2 = ax1.twinx()
     color_line = "#C44E52"
-    ax2.plot(range(1, n + 1), cumulative * 100, "o-", color=color_line,
-             linewidth=2, markersize=5, label="Cumulative")
+    ax2.plot(
+        range(1, n + 1),
+        cumulative * 100,
+        "o-",
+        color=color_line,
+        linewidth=2,
+        markersize=5,
+        label="Cumulative",
+    )
     ax2.set_ylabel("Cumulative Variance (%)", fontsize=12, color=color_line)
     ax2.tick_params(axis="y", labelcolor=color_line)
     ax2.set_ylim(0, 105)
 
-    ax1.set_title("PCA Scree Plot (High-Dimensional Space)", fontsize=13,
-                  fontweight="bold")
+    ax1.set_title(
+        "PCA Scree Plot (High-Dimensional Space)", fontsize=13, fontweight="bold"
+    )
     ax1.set_xticks(range(1, n + 1))
 
     lines1, labels1 = ax1.get_legend_handles_labels()
@@ -199,6 +241,7 @@ def plot_scree(pca_stats: dict, output_dir: str = ".") -> str:
 # ---------------------------------------------------------------------------
 # Step 2: Cophenetic Correlation — Local / Hierarchical Structure
 # ---------------------------------------------------------------------------
+
 
 def calculate_cophenetic_correlation(
     data: np.ndarray,
@@ -241,9 +284,12 @@ def plot_dendrogram(
         labels_arg = list(gene_names)
 
     dendrogram(
-        Z, ax=ax,
-        truncate_mode=truncate_mode, p=p,
-        leaf_rotation=90, leaf_font_size=7,
+        Z,
+        ax=ax,
+        truncate_mode=truncate_mode,
+        p=p,
+        leaf_rotation=90,
+        leaf_font_size=7,
         labels=labels_arg,
         color_threshold=0.7 * max(Z[:, 2]),
     )
@@ -251,11 +297,16 @@ def plot_dendrogram(
     ax.set_title(
         f"Step 2: Hierarchical Clustering Dendrogram{title_suffix}\n"
         f"Cophenetic Correlation $c$ = {c:.4f}",
-        fontsize=13, fontweight="bold",
+        fontsize=13,
+        fontweight="bold",
     )
     ax.set_ylabel("Distance", fontsize=12)
-    ax.set_xlabel("Genes" if n_genes <= max_display else f"Genes (truncated to last {max_display} merges)",
-                   fontsize=12)
+    ax.set_xlabel(
+        "Genes"
+        if n_genes <= max_display
+        else f"Genes (truncated to last {max_display} merges)",
+        fontsize=12,
+    )
 
     path = os.path.join(output_dir, filename)
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -293,7 +344,8 @@ def plot_cophenetic_scatter(
     ax.set_ylabel("Cophenetic (Dendrogram) Distance", fontsize=12)
     ax.set_title(
         f"Cophenetic Correlation{title_suffix}\n$c$ = {c:.4f}",
-        fontsize=13, fontweight="bold",
+        fontsize=13,
+        fontweight="bold",
     )
     ax.grid(True, alpha=0.3)
 
@@ -307,6 +359,7 @@ def plot_cophenetic_scatter(
 # ---------------------------------------------------------------------------
 # Step 3: UMAP — Visual-Only Rendering with Dendrogram Labels
 # ---------------------------------------------------------------------------
+
 
 def plot_umap_with_dendrogram_labels(
     features: np.ndarray,
@@ -337,12 +390,22 @@ def plot_umap_with_dendrogram_labels(
     fig, ax = plt.subplots(figsize=(11, 9))
 
     sc = ax.scatter(
-        emb[:, 0], emb[:, 1],
-        c=cluster_labels, cmap="Spectral", s=30, alpha=0.7,
+        emb[:, 0],
+        emb[:, 1],
+        c=cluster_labels,
+        cmap="Spectral",
+        s=30,
+        alpha=0.7,
         edgecolors="none",
     )
     handles, labels_list = sc.legend_elements()
-    ax.legend(handles, labels_list, title="Dendrogram Cluster", loc="center left", bbox_to_anchor=(1.05, 0.5))
+    ax.legend(
+        handles,
+        labels_list,
+        title="Dendrogram Cluster",
+        loc="center left",
+        bbox_to_anchor=(1.05, 0.5),
+    )
 
     if gene_names is not None:
         gene_list = list(gene_names)
@@ -351,17 +414,27 @@ def plot_umap_with_dendrogram_labels(
                 if g in gene_list:
                     idx = gene_list.index(g)
                     ax.scatter(
-                        emb[idx, 0], emb[idx, 1],
-                        color="red", s=70, marker="o",
-                        edgecolors="black", linewidth=1.2, zorder=5,
+                        emb[idx, 0],
+                        emb[idx, 1],
+                        color="red",
+                        s=70,
+                        marker="o",
+                        edgecolors="black",
+                        linewidth=1.2,
+                        zorder=5,
                     )
                     ax.annotate(
-                        g, (emb[idx, 0], emb[idx, 1]),
-                        xytext=(5, 5), textcoords="offset points",
-                        fontsize=6, fontweight="bold",
+                        g,
+                        (emb[idx, 0], emb[idx, 1]),
+                        xytext=(5, 5),
+                        textcoords="offset points",
+                        fontsize=6,
+                        fontweight="bold",
                         bbox=dict(
                             boxstyle="round,pad=0.15",
-                            facecolor="#ffcccc", alpha=0.8, edgecolor="red",
+                            facecolor="#ffcccc",
+                            alpha=0.8,
+                            edgecolor="red",
                         ),
                     )
         if novel_markers:
@@ -369,17 +442,28 @@ def plot_umap_with_dendrogram_labels(
                 if g in gene_list and (known_markers is None or g not in known_markers):
                     idx = gene_list.index(g)
                     ax.scatter(
-                        emb[idx, 0], emb[idx, 1],
-                        color="cyan", s=90, marker="*",
-                        edgecolors="black", linewidth=0.8, zorder=6,
+                        emb[idx, 0],
+                        emb[idx, 1],
+                        color="cyan",
+                        s=90,
+                        marker="*",
+                        edgecolors="black",
+                        linewidth=0.8,
+                        zorder=6,
                     )
                     ax.annotate(
-                        g, (emb[idx, 0], emb[idx, 1]),
-                        xytext=(-5, -10), textcoords="offset points",
-                        fontsize=6, fontweight="bold", color="darkblue",
+                        g,
+                        (emb[idx, 0], emb[idx, 1]),
+                        xytext=(-5, -10),
+                        textcoords="offset points",
+                        fontsize=6,
+                        fontweight="bold",
+                        color="darkblue",
                         bbox=dict(
                             boxstyle="round,pad=0.15",
-                            facecolor="#ccffff", alpha=0.8, edgecolor="blue",
+                            facecolor="#ccffff",
+                            alpha=0.8,
+                            edgecolor="blue",
                         ),
                     )
 
@@ -388,7 +472,8 @@ def plot_umap_with_dendrogram_labels(
     ax.set_title(
         f"Step 3: UMAP — Visualization Only (labels from dendrogram, {n_clusters} clusters)\n"
         f"Cophenetic Correlation $c$ = {cophenetic_corr:.4f}",
-        fontsize=13, fontweight="bold",
+        fontsize=13,
+        fontweight="bold",
     )
     ax.grid(True, alpha=0.3)
 
@@ -403,6 +488,7 @@ def plot_umap_with_dendrogram_labels(
 # Markdown Report Generator
 # ---------------------------------------------------------------------------
 
+
 def generate_validation_report(
     pca_stats: dict[str, float],
     cophenetic_cosine: float,
@@ -410,7 +496,7 @@ def generate_validation_report(
     plot_paths: dict[str, str] | None = None,
 ) -> str:
     """Generates a markdown report stating validation metrics and structural constraints."""
-    
+
     primary_c_val = f"{cophenetic_cosine:.4f}"
 
     # Build embedded image references
@@ -486,13 +572,14 @@ Below are draft sentences based on the validation results that can be directly a
     report_path = os.path.join(output_dir, "dimension_reduction_report.md")
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report_content)
-        
+
     return report_path
 
 
 # ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
+
 
 def evaluate_dimension_reduction(
     adata,
@@ -506,7 +593,7 @@ def evaluate_dimension_reduction(
     umap_min_dist: float = 0.1,
 ) -> dict[str, float]:
     """Three-step dimension reduction validation with plots using (Genes x Samples) expression matrix.
-    
+
     Args:
         adata: AnnData object. Will use adata.X.T (N_genes x D_samples).
         output_dir: Directory to save all outputs.
@@ -526,7 +613,7 @@ def evaluate_dimension_reduction(
         features = adata.X.toarray().T
     else:
         features = adata.X.T
-        
+
     gene_names = adata.var_names.values
 
     # 各遺伝子の「発現ピークの年齢」を計算
@@ -535,12 +622,15 @@ def evaluate_dimension_reduction(
     peak_ages = ages[peak_indices]
 
     if logger:
-        logger.info(f"Validation: Using original expression matrix (shape={features.shape}) as input")
+        logger.info(
+            f"Validation: Using original expression matrix (shape={features.shape}) as input"
+        )
         logger.info("Validation Step 1: Computing PCA (global structure) via cuml")
-        
+
     # ---- Step 1: PCA ----
     pca_stats = calculate_pca_explained_variance(
-        features, standardize=standardize_pca,
+        features,
+        standardize=standardize_pca,
     )
 
     # ---- Step 2: Cophenetic Correlation (Cosine) ----
@@ -562,30 +652,39 @@ def evaluate_dimension_reduction(
         logger.info("Validation: Generating Step 1 plots (PCA scatter & scree)")
 
     plot_paths["pca_scatter"] = plot_pca_scatter(
-        pca_stats, peak_ages=peak_ages,
-        output_dir=validation_dir, gene_names=gene_names,
-        known_markers=known_markers, novel_markers=novel_markers,
+        pca_stats,
+        peak_ages=peak_ages,
+        output_dir=validation_dir,
+        gene_names=gene_names,
+        known_markers=known_markers,
+        novel_markers=novel_markers,
     )
     plot_paths["scree"] = plot_scree(pca_stats, output_dir=validation_dir)
 
     if logger:
-        logger.info("Validation: Generating Step 2 plots (dendrograms & cophenetic scatter)")
+        logger.info(
+            "Validation: Generating Step 2 plots (dendrograms & cophenetic scatter)"
+        )
 
     plot_paths["dendrogram_cosine"] = plot_dendrogram(
-        coph_cosine, title_suffix=" (Cosine)",
+        coph_cosine,
+        title_suffix=" (Cosine)",
         output_dir=validation_dir,
         filename="validation_dendrogram_cosine.png",
         gene_names=gene_names,
     )
     plot_paths["cophenetic_scatter_cosine"] = plot_cophenetic_scatter(
-        coph_cosine, title_suffix=" (Cosine)",
+        coph_cosine,
+        title_suffix=" (Cosine)",
         output_dir=validation_dir,
         filename="validation_cophenetic_scatter_cosine.png",
     )
 
     # ---- Step 3: UMAP with dendrogram labels ----
     if logger:
-        logger.info("Validation Step 3: UMAP with dendrogram-derived cluster labels via cuml")
+        logger.info(
+            "Validation Step 3: UMAP with dendrogram-derived cluster labels via cuml"
+        )
 
     try:
         plot_paths["umap_dendrogram"] = plot_umap_with_dendrogram_labels(
@@ -607,11 +706,15 @@ def evaluate_dimension_reduction(
     if logger:
         logger.info("Validation: Generating markdown report")
     report_path = generate_validation_report(
-        pca_stats, cophenetic_cosine, validation_dir,
+        pca_stats,
+        cophenetic_cosine,
+        validation_dir,
         plot_paths=plot_paths,
     )
     if logger:
-        logger.info(f"Validation: Saved report and {len(plot_paths)} plots to {validation_dir}")
+        logger.info(
+            f"Validation: Saved report and {len(plot_paths)} plots to {validation_dir}"
+        )
 
     results = {
         "pca_pc1_variance": pca_stats["pc1_variance"],
@@ -621,4 +724,3 @@ def evaluate_dimension_reduction(
     }
 
     return results
-

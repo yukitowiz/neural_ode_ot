@@ -19,26 +19,37 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
         x0 = module_traj_std[0]
         sim = model_sindy.simulate(x0, t_eval)
         is_bounded = np.all(np.isfinite(sim)) and (np.max(np.abs(sim)) < 1e5)
-        return {"forward_simulation_bounded": bool(is_bounded), "sim_max": float(np.max(np.abs(sim)) if np.all(np.isfinite(sim)) else np.nan)}
+        return {
+            "forward_simulation_bounded": bool(is_bounded),
+            "sim_max": float(
+                np.max(np.abs(sim)) if np.all(np.isfinite(sim)) else np.nan
+            ),
+        }
     except Exception as e:
         return {"forward_simulation_bounded": False, "error": str(e)}
 
 
-def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, adata_train, cfg):
+def run_cluster_sindy_analysis(
+    x_traj, cluster_representative_genes, t_cont, adata_train, cfg
+):
     """Performs cluster-wise SINDy analysis with stability checks."""
 
-    poly = ps.PolynomialLibrary(degree=cfg.degree, include_interaction=cfg.include_interaction)
+    poly = ps.PolynomialLibrary(
+        degree=cfg.degree, include_interaction=cfg.include_interaction
+    )
     optimizer = ps.STLSQ(threshold=cfg.threshold, alpha=cfg.alpha)
 
-    if cfg.differentiation == 'SmoothedFiniteDifference':
+    if cfg.differentiation == "SmoothedFiniteDifference":
         diff_method = ps.SmoothedFiniteDifference()
-    elif cfg.differentiation == 'Spline':
+    elif cfg.differentiation == "Spline":
         diff_method = ps.Spline()
     else:
         diff_method = ps.FiniteDifference()
 
     results = {}
-    for c, top in tqdm(cluster_representative_genes.items(), desc="Running SINDy per Cluster"):
+    for c, top in tqdm(
+        cluster_representative_genes.items(), desc="Running SINDy per Cluster"
+    ):
         feat_names = [adata_train.var_names[i] for i in top]
         module_traj = x_traj[top].T
 
@@ -50,7 +61,12 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
 
         step = "initialization"
         try:
-            model = ps.SINDy(optimizer=optimizer, feature_library=poly, differentiation_method=diff_method, feature_names=feat_names)
+            model = ps.SINDy(
+                optimizer=optimizer,
+                feature_library=poly,
+                differentiation_method=diff_method,
+                feature_names=feat_names,
+            )
 
             step = "model_fit"
             model.fit(module_traj_std, t=t_cont)
@@ -72,7 +88,14 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
             except Exception as eq_e:
                 eqs = f"Formatting failed: {eq_e}"
 
-            logger.info("Cluster %s: R2=%.4f nonzero=%d max_coeff=%.4e stability=%s", c, r2, nonzero, max_coeff, stability)
+            logger.info(
+                "Cluster %s: R2=%.4f nonzero=%d max_coeff=%.4e stability=%s",
+                c,
+                r2,
+                nonzero,
+                max_coeff,
+                stability,
+            )
             logger.info("Cluster %s equations:\n%s", c, eqs)
 
             results[c] = {
@@ -80,22 +103,24 @@ def run_cluster_sindy_analysis(x_traj, cluster_representative_genes, t_cont, ada
                 "nonzero": nonzero,
                 "max_coeff": max_coeff,
                 "equations": eqs,
-                **stability
+                **stability,
             }
         except Exception as e:
             tb = traceback.format_exc()
-            logger.error(f"SINDy analysis for cluster {c} failed at step '{step}':\n{tb}")
-            results[c] = {
-                "error": str(e),
-                "failed_step": step,
-                "traceback": tb
-            }
+            logger.error(
+                f"SINDy analysis for cluster {c} failed at step '{step}':\n{tb}"
+            )
+            results[c] = {"error": str(e), "failed_step": step, "traceback": tb}
 
     return results
 
 
-def sindy_grid_search(x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)):
-    logger.info("Starting SINDy grid search: x.shape=%s thresholds=%s", x.shape, thresholds)
+def sindy_grid_search(
+    x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)
+):
+    logger.info(
+        "Starting SINDy grid search: x.shape=%s thresholds=%s", x.shape, thresholds
+    )
     best = None
     best_score = -np.inf
     diagnostics = []
@@ -104,26 +129,50 @@ def sindy_grid_search(x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (
     t = np.arange(x.shape[0])
 
     # Use default degree and include_interaction if cfg not provided
-    degree = cfg.degree if cfg and hasattr(cfg, 'degree') else 2
-    include_interaction = cfg.include_interaction if cfg and hasattr(cfg, 'include_interaction') else False
+    degree = cfg.degree if cfg and hasattr(cfg, "degree") else 2
+    include_interaction = (
+        cfg.include_interaction
+        if cfg and hasattr(cfg, "include_interaction")
+        else False
+    )
 
     for th in tqdm(thresholds, desc="SINDy Grid Search"):
         logger.info("SINDy grid search trial start: threshold=%s", th)
         start = time.perf_counter()
-        poly = ps.PolynomialLibrary(degree=degree, include_interaction=include_interaction)
+        poly = ps.PolynomialLibrary(
+            degree=degree, include_interaction=include_interaction
+        )
 
         try:
-            model = ps.SINDy(optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=poly)
+            model = ps.SINDy(
+                optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=poly
+            )
             model.fit(x, t=t)
-            score = float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
+            score = (
+                float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
+            )
             elapsed = time.perf_counter() - start
-            logger.info("SINDy grid search trial done: threshold=%s score=%.6f elapsed=%.2fs", th, score, elapsed)
-            diagnostics.append({"threshold": th, "score": score, "elapsed_sec": elapsed})
+            logger.info(
+                "SINDy grid search trial done: threshold=%s score=%.6f elapsed=%.2fs",
+                th,
+                score,
+                elapsed,
+            )
+            diagnostics.append(
+                {"threshold": th, "score": score, "elapsed_sec": elapsed}
+            )
             if np.isfinite(score) and score > best_score:
                 best = model
                 best_score = score
         except Exception as exc:
             elapsed = time.perf_counter() - start
-            logger.warning("SINDy grid search trial failed: threshold=%s elapsed=%.2fs error=%s", th, elapsed, exc)
-            diagnostics.append({"threshold": th, "error": str(exc), "elapsed_sec": elapsed})
+            logger.warning(
+                "SINDy grid search trial failed: threshold=%s elapsed=%.2fs error=%s",
+                th,
+                elapsed,
+                exc,
+            )
+            diagnostics.append(
+                {"threshold": th, "error": str(exc), "elapsed_sec": elapsed}
+            )
     return best, {"best_score": best_score, "trials": diagnostics}

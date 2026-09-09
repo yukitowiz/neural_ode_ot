@@ -38,6 +38,7 @@ except Exception:
     grnboost2 = None
     arboreto_load_tf_names = None
 
+
 def _ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
@@ -60,7 +61,9 @@ def load_tf_names(path: str) -> List[str]:
     return names
 
 
-def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dict | None:
+def run_go_enrichment(
+    gene_list: List[str], out_dir: str, gene_sets=None
+) -> dict | None:
     """Run Enrichr ORA on gene_list using gseapy. Saves results CSV and returns DataFrame-like dict.
 
     gene_sets: list or str for gseapy; default None will use 'GO_Biological_Process_2021' if available.
@@ -72,16 +75,34 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
     if gene_sets is None:
         gene_sets = "GO_Biological_Process_2021"
     try:
-        enr = gp.enrichr(gene_list=gene_list, gene_sets=gene_sets, organism="human", outdir=None)
+        enr = gp.enrichr(
+            gene_list=gene_list, gene_sets=gene_sets, organism="human", outdir=None
+        )
         res = enr.res2d
         res.to_csv(os.path.join(out_dir, "go_enrichr_results.csv"), index=False)
         # Attempt making a dotplot and barplot if possible
         try:
             dot_path = os.path.join(out_dir, "go_enrichr_dotplot.png")
-            gp.dotplot(res, figsize=(8, 10), title="Enrichr Dotplot", cmap="viridis", ofname=dot_path, cutoff=0.3, top_term=30)
+            gp.dotplot(
+                res,
+                figsize=(8, 10),
+                title="Enrichr Dotplot",
+                cmap="viridis",
+                ofname=dot_path,
+                cutoff=0.3,
+                top_term=30,
+            )
 
             bar_path = os.path.join(out_dir, "go_enrichr_barplot.png")
-            gp.barplot(res, figsize=(8, 10), title="Enrichr Barplot", color="darkred", ofname=bar_path, cutoff=0.3, top_terms=30)
+            gp.barplot(
+                res,
+                figsize=(8, 10),
+                title="Enrichr Barplot",
+                color="darkred",
+                ofname=bar_path,
+                cutoff=0.3,
+                top_terms=30,
+            )
         except Exception:
             logger.error(f"gseapy plotting failed:\n{traceback.format_exc()}")
         return res
@@ -90,7 +111,13 @@ def run_go_enrichment(gene_list: List[str], out_dir: str, gene_sets=None) -> dic
         return None
 
 
-def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organism: str = "human", top: int = 500) -> pd.DataFrame | None:
+def run_decoupler_ulm(
+    adata,
+    out_dir: str,
+    net_source: str = "collectri",
+    organism: str = "human",
+    top: int = 500,
+) -> pd.DataFrame | None:
     """Run decoupler ULM pathway/TF activity inference and save results.
 
     adata: AnnData object with .X expression
@@ -115,9 +142,13 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
             # It's an AnnData. Decoupler expects 'mat' to be AnnData and returns a tuple (acts, pvals) if return_format is not specified in older versions, or updates inplace.
             # We explicitly pass the DataFrame to avoid inplace updates and ensure we get a DF back.
             try:
-                expr_df = pd.DataFrame(adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X, index=adata.obs_names, columns=adata.var_names)
+                expr_df = pd.DataFrame(
+                    adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X,
+                    index=adata.obs_names,
+                    columns=adata.var_names,
+                )
             except Exception:
-                expr_df = adata # Fallback
+                expr_df = adata  # Fallback
         else:
             expr_df = adata
 
@@ -132,19 +163,31 @@ def run_decoupler_ulm(adata, out_dir: str, net_source: str = "collectri", organi
 
         # Save results
         if hasattr(tf_acts, "to_csv"):
-            tf_acts.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
+            tf_acts.to_csv(
+                os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv")
+            )
             return tf_acts
         else:
             acts_df = pd.DataFrame(tf_acts)
-            acts_df.to_csv(os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv"))
+            acts_df.to_csv(
+                os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv")
+            )
             return acts_df
     except Exception:
-        logger.error(f"decoupler analysis ({net_source}) failed:\n{traceback.format_exc()}")
+        logger.error(
+            f"decoupler analysis ({net_source}) failed:\n{traceback.format_exc()}"
+        )
         return None
 
 
-def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 42,
-                           importance_quantile: float = 0.95, client_kwargs: dict | None = None) -> dict | None:
+def run_full_grn_inference(
+    adata,
+    tf_list_path: str,
+    out_dir: str,
+    seed: int = 42,
+    importance_quantile: float = 0.95,
+    client_kwargs: dict | None = None,
+) -> dict | None:
     """Run Arboreto GRNBoost2 on full single-cell or bulk data using Dask LocalCluster.
 
     adata: AnnData object (cells x genes)
@@ -165,7 +208,9 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             expr = expr.toarray()
         expr_df = pd.DataFrame(expr, index=adata.obs_names, columns=adata.var_names)
     except Exception:
-        logger.error(f"Failed to construct expression DataFrame:\n{traceback.format_exc()}")
+        logger.error(
+            f"Failed to construct expression DataFrame:\n{traceback.format_exc()}"
+        )
         return None
 
     # Load TFs
@@ -173,7 +218,9 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
     valid_tfs = [tf for tf in tfs if tf in expr_df.columns]
 
     if not valid_tfs:
-        logger.warning("No TFs from provided list found in expression matrix; skipping GRN inference")
+        logger.warning(
+            "No TFs from provided list found in expression matrix; skipping GRN inference"
+        )
         return None
 
     # Start local Dask cluster
@@ -187,7 +234,12 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
         return None
 
     try:
-        network = grnboost2(expression_data=expr_df, tf_names=valid_tfs, client_or_address=client, seed=seed)
+        network = grnboost2(
+            expression_data=expr_df,
+            tf_names=valid_tfs,
+            client_or_address=client,
+            seed=seed,
+        )
         network_df = pd.DataFrame(network)
         network_csv = os.path.join(out_dir, "grn_network_raw.csv")
         network_df.to_csv(network_csv, index=False)
@@ -203,7 +255,13 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
         high_conf.to_csv(high_conf_csv, index=False)
 
         # Build NetworkX DiGraph
-        G_grn = nx.from_pandas_edgelist(high_conf, source="TF", target="target", edge_attr=["importance"], create_using=nx.DiGraph())
+        G_grn = nx.from_pandas_edgelist(
+            high_conf,
+            source="TF",
+            target="target",
+            edge_attr=["importance"],
+            create_using=nx.DiGraph(),
+        )
 
         # Compute out-degree centrality
         out_degree = nx.out_degree_centrality(G_grn)
@@ -231,12 +289,14 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             G_sub = G_grn.subgraph(list(sub_nodes)).copy()
             plt.figure(figsize=(8, 8))
             pos = nx.spring_layout(G_sub, k=0.5, seed=seed)
-            node_colors = ["red" if n in top_nodes else "skyblue" for n in G_sub.nodes()]
+            node_colors = [
+                "red" if n in top_nodes else "skyblue" for n in G_sub.nodes()
+            ]
             nx.draw_networkx_nodes(G_sub, pos, node_color=node_colors, node_size=80)
             nx.draw_networkx_edges(G_sub, pos, alpha=0.5)
             nx.draw_networkx_labels(G_sub, pos, font_size=6)
             plt.title("Top Hub Subnetwork (GRN)")
-            plt.axis('off')
+            plt.axis("off")
             plt.tight_layout()
             plt.savefig(os.path.join(out_dir, "grn_top_hub_subnetwork.png"), dpi=300)
             plt.close()

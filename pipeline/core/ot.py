@@ -26,7 +26,11 @@ def build_ot_trajectory_highres(
     Supports balanced/unbalanced Sinkhorn and temporal smoothing.
     """
     z_np = z.detach().cpu().numpy() if isinstance(z, torch.Tensor) else np.asarray(z)
-    t_np = t.detach().cpu().numpy() if isinstance(t, torch.Tensor) else np.asarray(t).flatten()
+    t_np = (
+        t.detach().cpu().numpy()
+        if isinstance(t, torch.Tensor)
+        else np.asarray(t).flatten()
+    )
 
     # Temporal binning
     edges = np.histogram_bin_edges(t_np, bins=num_bins)
@@ -37,15 +41,25 @@ def build_ot_trajectory_highres(
     print(f"Unique bins: {unique_bins}")
 
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
-    t_binned = [t_np[age_bins == b].mean() for b in unique_bins if np.any(age_bins == b)]
-    c_binned = [c.detach().cpu().numpy()[age_bins == b] for b in unique_bins if np.any(age_bins == b)] if c is not None else None
+    t_binned = [
+        t_np[age_bins == b].mean() for b in unique_bins if np.any(age_bins == b)
+    ]
+    c_binned = (
+        [
+            c.detach().cpu().numpy()[age_bins == b]
+            for b in unique_bins
+            if np.any(age_bins == b)
+        ]
+        if c is not None
+        else None
+    )
 
     print(f"Z binned[0].shape: {z_binned[0].shape}")
     print(f"T binned: {t_binned}")
 
     ot_trajs = [z_binned[0]]
     current = z_binned[0]
-    
+
     # Optional: Penalty for transporting between different conditions
     mismatch_penalty = 1e6
 
@@ -54,14 +68,14 @@ def build_ot_trajectory_highres(
         z1, z2 = current, z_binned[i + 1]
         a, b = np.ones(len(z1)) / len(z1), np.ones(len(z2)) / len(z2)
         m = cdist(z1, z2, metric="sqeuclidean")
-        
+
         # Apply region-aware penalty if conditions are provided
         if c_binned is not None:
             c1, c2 = c_binned[0], c_binned[i + 1]
             # Assumes one-hot vectors or numerical labels. Compare rows for inequality.
             # If they are one-hot, different classes will have distance > 0.
             # Let's check exact mismatch using argmax if it's one-hot
-            mismatch_mask = (c1.argmax(axis=-1)[:, None] != c2.argmax(axis=-1)[None, :])
+            mismatch_mask = c1.argmax(axis=-1)[:, None] != c2.argmax(axis=-1)[None, :]
             m[mismatch_mask] += mismatch_penalty
 
         if m.max() > 0:
@@ -70,9 +84,13 @@ def build_ot_trajectory_highres(
         # Select OT algorithm
         if unbalanced:
             try:
-                p = ot.unbalanced.sinkhorn_knopp_unbalanced(a, b, m, sinkhorn_eps, reg_m)
+                p = ot.unbalanced.sinkhorn_knopp_unbalanced(
+                    a, b, m, sinkhorn_eps, reg_m
+                )
             except Exception as exc:
-                warnings.warn(f"Unbalanced Sinkhorn failed; falling back to balanced Sinkhorn: {exc}")
+                warnings.warn(
+                    f"Unbalanced Sinkhorn failed; falling back to balanced Sinkhorn: {exc}"
+                )
                 p = ot.sinkhorn(a, b, m, sinkhorn_eps)
         else:
             p = ot.sinkhorn(a, b, m, sinkhorn_eps)
@@ -90,7 +108,9 @@ def build_ot_trajectory_highres(
 
     # Smoothing
     if smooth and ot_np.shape[0] > 5:
-        window_length = min(5, ot_np.shape[0] if ot_np.shape[0] % 2 == 1 else ot_np.shape[0] - 1)
+        window_length = min(
+            5, ot_np.shape[0] if ot_np.shape[0] % 2 == 1 else ot_np.shape[0] - 1
+        )
         if window_length >= 3:
             for i in range(ot_np.shape[1]):
                 for j in range(ot_np.shape[2]):
@@ -103,4 +123,8 @@ def build_ot_trajectory_highres(
             c_out_np = c_out_np[:max_cells]
         c_out = torch.tensor(c_out_np, dtype=torch.float32)
 
-    return torch.tensor(ot_np, dtype=torch.float32), torch.tensor(np.asarray(t_binned, dtype=np.float32)), c_out
+    return (
+        torch.tensor(ot_np, dtype=torch.float32),
+        torch.tensor(np.asarray(t_binned, dtype=np.float32)),
+        c_out,
+    )

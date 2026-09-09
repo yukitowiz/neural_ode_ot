@@ -11,7 +11,9 @@ except ImportError as exc:
 
 def granger_causality_matrix(x: np.ndarray, maxlag: int = 2) -> np.ndarray:
     if grangercausalitytests is None:
-        raise ImportError("statsmodels is required for granger_causality_matrix") from _GRANGER_IMPORT_ERROR
+        raise ImportError(
+            "statsmodels is required for granger_causality_matrix"
+        ) from _GRANGER_IMPORT_ERROR
 
     n_genes = x.shape[1]
     result = np.ones((n_genes, n_genes), dtype=float)

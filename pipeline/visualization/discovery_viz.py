@@ -10,9 +10,9 @@ def plot_discovery_pair(
     gene_j: str,
     idx_i: int,
     idx_j: int,
-    residuals: np.ndarray,      # [cells, genes]
-    mean_pred_x: np.ndarray,    # [T, genes]
-    t_train: np.ndarray,        # [cells]
+    residuals: np.ndarray,  # [cells, genes]
+    mean_pred_x: np.ndarray,  # [T, genes]
+    t_train: np.ndarray,  # [cells]
     t_continuous: np.ndarray,  # [T]
     r_val: float,
     dtw_val: float,
@@ -21,7 +21,7 @@ def plot_discovery_pair(
     rank: int,
 ) -> None:
     """Plots a two-panel visualization for a single discovered gene pair.
-    
+
     Left panel: Scatter plot of raw linear regression residuals.
     Right panel: Synchronized NODE trajectory line plot over continuous age.
     """
@@ -30,7 +30,7 @@ def plot_discovery_pair(
     # 1. Residuals scatter plot
     res_i = residuals[:, idx_i]
     res_j = residuals[:, idx_j]
-    
+
     axes[0].scatter(res_i, res_j, alpha=0.6, color="#6b21a8", edgecolors="none")
     axes[0].set_xlabel(f"{gene_i} Residuals")
     axes[0].set_ylabel(f"{gene_j} Residuals")
@@ -40,10 +40,14 @@ def plot_discovery_pair(
     # 2. NODE Trajectories
     traj_i = mean_pred_x[:, idx_i]
     traj_j = mean_pred_x[:, idx_j]
-    
+
     # Scale or normalize trajectories locally for visual comparison if they have very different scales
-    axes[1].plot(t_continuous, traj_i, label=f"{gene_i} (NODE)", color="#2563eb", linewidth=3)
-    axes[1].plot(t_continuous, traj_j, label=f"{gene_j} (NODE)", color="#ea580c", linewidth=3)
+    axes[1].plot(
+        t_continuous, traj_i, label=f"{gene_i} (NODE)", color="#2563eb", linewidth=3
+    )
+    axes[1].plot(
+        t_continuous, traj_j, label=f"{gene_j} (NODE)", color="#ea580c", linewidth=3
+    )
     axes[1].set_xlabel("Age")
     axes[1].set_ylabel("Predicted Expression")
     axes[1].set_title(f"NODE Trajectories (DTW Dist = {dtw_val:.4f})")
@@ -80,13 +84,13 @@ def plot_discovery_summary_panel(
     # Determine layout
     nrows = 2 if num_pairs > 2 else 1
     ncols = 2 if num_pairs > 1 else 1
-    
+
     fig, axes = plt.subplots(nrows, ncols, figsize=(15, 10 if nrows > 1 else 5))
     axes_flat = axes.flatten() if num_pairs > 1 else [axes]
 
     for idx, (_, row) in enumerate(pairs_to_show.iterrows()):
         ax = axes_flat[idx]
-        
+
         gene_i = row["gene_i"]
         gene_j = row["gene_j"]
         idx_i = int(row["idx_i"])
@@ -94,16 +98,16 @@ def plot_discovery_summary_panel(
         r_val = row["residual_corr"]
         dtw_val = row["dtw_distance"]
         score = row["discovery_score"]
-        
+
         traj_i = mean_pred_x[:, idx_i]
         traj_j = mean_pred_x[:, idx_j]
-        
+
         ax.plot(t_continuous, traj_i, label=gene_i, color="#2563eb", linewidth=2.5)
         ax.plot(t_continuous, traj_j, label=gene_j, color="#ea580c", linewidth=2.5)
         ax.set_xlabel("Age")
         ax.set_ylabel("Expression")
         ax.set_title(
-            f"Rank {idx+1}: {gene_i} & {gene_j}\n"
+            f"Rank {idx + 1}: {gene_i} & {gene_j}\n"
             f"Raw R = {r_val:.3f} | DTW = {dtw_val:.3f} | Score = {score:.3f}"
         )
         ax.legend(loc="best")
@@ -120,7 +124,7 @@ def plot_discovery_summary_panel(
         y=0.98,
     )
     plt.tight_layout()
-    
+
     save_path = os.path.join(output_dir, "discovery_summary_panel.png")
     plt.savefig(save_path, dpi=300, bbox_inches="tight")
     plt.close()

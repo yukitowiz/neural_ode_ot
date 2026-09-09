@@ -29,7 +29,7 @@ def fast_dtw_distance(s1: np.ndarray, s2: np.ndarray) -> float:
 @jit(nopython=True, parallel=True)
 def compute_dtw_matrix_parallel(trajectories: np.ndarray) -> np.ndarray:
     """Computes the pairwise DTW distance matrix for all trajectories in parallel.
-    
+
     trajectories: np.ndarray of shape [N, T] (N genes, T timepoints)
     """
     N, T = trajectories.shape
@@ -44,7 +44,7 @@ def compute_dtw_matrix_parallel(trajectories: np.ndarray) -> np.ndarray:
 
 def remove_linear_age_effect(x: np.ndarray, t: np.ndarray) -> np.ndarray:
     """Removes the linear effect of age from raw gene expression data.
-    
+
     x: np.ndarray of shape [cells, genes] (normalized/standardized expression)
     t: np.ndarray of shape [cells] (age/numerical time)
     """
@@ -53,7 +53,7 @@ def remove_linear_age_effect(x: np.ndarray, t: np.ndarray) -> np.ndarray:
     if t_var < 1e-8:
         # If age variance is virtually zero, just center the expression data
         return x - np.mean(x, axis=0)
-    
+
     cov_xt = np.mean((x - np.mean(x, axis=0)) * t_centered[:, None], axis=0)
     w = cov_xt / t_var
     b = np.mean(x, axis=0) - w * np.mean(t)
@@ -69,10 +69,10 @@ def analyze_non_linear_discovery(
     output_dir: str,
     corr_threshold: float = 0.2,
     top_k: int = 10,
-    logger = None,
+    logger=None,
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
     """Identifies gene pairs with low raw residual correlation but high dynamic synchrony.
-    
+
     Returns:
         df_top: pd.DataFrame of top K discovered gene pairs.
         residuals: Residual expression matrix [cells, genes].
@@ -91,7 +91,9 @@ def analyze_non_linear_discovery(
     corr_matrix = np.nan_to_num(corr_matrix)
 
     if logger:
-        logger.info("Discovery: Computing pairwise DTW distance matrix on NODE trajectories (parallelized)")
+        logger.info(
+            "Discovery: Computing pairwise DTW distance matrix on NODE trajectories (parallelized)"
+        )
     # Trajectories are shape [T, genes] -> transpose to [genes, T] for pairwise distances
     trajectories = mean_pred_x.T
     dtw_matrix = compute_dtw_matrix_parallel(trajectories)
@@ -106,7 +108,7 @@ def analyze_non_linear_discovery(
 
     N = len(gene_names)
     results = []
-    
+
     # Process pairwise statistics
     for i in range(N):
         for j in range(i + 1, N):
@@ -114,36 +116,40 @@ def analyze_non_linear_discovery(
             abs_r = abs(r_val)
             dtw_val = dtw_matrix[i, j]
             norm_dtw_val = norm_dtw[i, j]
-            
+
             # Discovery Score: high if raw residual correlation is close to 0
             # AND the NODE trajectory DTW distance is close to 0 (norm_dtw is small, 1 - norm_dtw is large)
             score = (1.0 - abs_r) * (1.0 - norm_dtw_val)
-            
-            results.append({
-                "gene_i": gene_names[i],
-                "gene_j": gene_names[j],
-                "idx_i": i,
-                "idx_j": j,
-                "residual_corr": r_val,
-                "dtw_distance": dtw_val,
-                "norm_dtw": norm_dtw_val,
-                "discovery_score": score
-            })
+
+            results.append(
+                {
+                    "gene_i": gene_names[i],
+                    "gene_j": gene_names[j],
+                    "idx_i": i,
+                    "idx_j": j,
+                    "residual_corr": r_val,
+                    "dtw_distance": dtw_val,
+                    "norm_dtw": norm_dtw_val,
+                    "discovery_score": score,
+                }
+            )
 
     df_all = pd.DataFrame(results)
-    
+
     # Filter for low linear correlation
     df_filtered = df_all[df_all["residual_corr"].abs() < corr_threshold].copy()
-    
+
     # Sort by discovery score descending (highest discovery score represents best candidate pairs)
     df_filtered = df_filtered.sort_values(by="discovery_score", ascending=False)
 
     if logger:
-        logger.info(f"Discovery: Identified {len(df_filtered)} pairs with |R_residual| < {corr_threshold}")
+        logger.info(
+            f"Discovery: Identified {len(df_filtered)} pairs with |R_residual| < {corr_threshold}"
+        )
 
     # Extract top K candidates
     df_top = df_filtered.head(top_k)
-    
+
     # Save results to a CSV file
     os.makedirs(output_dir, exist_ok=True)
     csv_path = os.path.join(output_dir, "nonlinear_discovery_pairs.csv")

@@ -2,6 +2,7 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 
 import threading
+
 save_lock = threading.Lock()
 
 import itertools
@@ -15,6 +16,7 @@ import traceback
 from pathlib import Path
 
 import cuml.accel
+
 cuml.accel.install()
 
 import einops
@@ -58,7 +60,19 @@ from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear
 from pipeline.utils import Logger
-from pipeline.core.models import train_autoencoder, train_node, TimeAwareTransformer, TimeAwareAutoencoder, VariationalAutoencoder, RobustCellAutoencoder, ConditionedTimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedAutoencoder, VectorFieldNet, ConditionedVectorFieldNet
+from pipeline.core.models import (
+    train_autoencoder,
+    train_node,
+    TimeAwareTransformer,
+    TimeAwareAutoencoder,
+    VariationalAutoencoder,
+    RobustCellAutoencoder,
+    ConditionedTimeAwareTransformer,
+    ConditionedTimeAwareAutoencoder,
+    ConditionedAutoencoder,
+    VectorFieldNet,
+    ConditionedVectorFieldNet,
+)
 from scipy.interpolate import interp1d
 from sklearn.metrics.pairwise import pairwise_distances
 from pipeline.visualization import plot_umap_kinematic_clusters, plot_causal_network
@@ -115,6 +129,7 @@ from misc.target_gene_sets import (
     iter_target_genes_within_data,
     summary_header_lines,
 )
+
 
 def fix_seeds(seed=42):
     random.seed(seed)
@@ -252,26 +267,51 @@ class NeuralODEPipeline:
         # Condition encoding (if configured)
         conditions_train = None
         conditions_test = None
-        if (getattr(self.cfg.ae, "use_condition", False) or getattr(self.cfg.node, "use_condition", False)) and getattr(self.cfg.node, "condition_columns", None):
+        if (
+            getattr(self.cfg.ae, "use_condition", False)
+            or getattr(self.cfg.node, "use_condition", False)
+        ) and getattr(self.cfg.node, "condition_columns", None):
             cond_cols = list(self.cfg.node.condition_columns)
             if all(col in adata_train.obs.columns for col in cond_cols):
-                enc = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+                enc = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
 
                 # If we are doing regional zero-shot inference, we MUST fit the encoder on the FULL dataset
                 # so the condition dimension matches the global model.
                 # Check if a pre-fitted encoder exists in the checkpoint directory
-                load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else None
-                enc_path = os.path.join(load_dir, "condition_encoder.pkl") if load_dir else None
+                load_dir = (
+                    self.cfg.model_load_dir
+                    if getattr(self.cfg, "model_load_dir", None)
+                    else None
+                )
+                enc_path = (
+                    os.path.join(load_dir, "condition_encoder.pkl")
+                    if load_dir
+                    else None
+                )
 
-                if not getattr(self.cfg.stages, "train_models", True) and enc_path and os.path.exists(enc_path):
+                if (
+                    not getattr(self.cfg.stages, "train_models", True)
+                    and enc_path
+                    and os.path.exists(enc_path)
+                ):
                     with open(enc_path, "rb") as enc_file:
                         enc = pickle.load(enc_file)
                 else:
                     # If we are doing regional zero-shot inference without a saved encoder, we MUST fit the encoder on the FULL dataset
                     # so the condition dimension matches the global model.
-                    if getattr(self.cfg.data, "target_region", None) is not None and not getattr(self.cfg.stages, "train_models", True) and getattr(self.cfg.data, "global_model_regional_inference", False):
-                        h5ad_path = self.cfg.data.brain_integrated_h5ad if self.cfg.data.use_integrated_data else self.cfg.data.gtex_brain_h5ad
-                        adata_full = sc.read_h5ad(h5ad_path, backed='r')
+                    if (
+                        getattr(self.cfg.data, "target_region", None) is not None
+                        and not getattr(self.cfg.stages, "train_models", True)
+                        and getattr(
+                            self.cfg.data, "global_model_regional_inference", False
+                        )
+                    ):
+                        h5ad_path = (
+                            self.cfg.data.brain_integrated_h5ad
+                            if self.cfg.data.use_integrated_data
+                            else self.cfg.data.gtex_brain_h5ad
+                        )
+                        adata_full = sc.read_h5ad(h5ad_path, backed="r")
                         enc.fit(adata_full.obs[cond_cols])
                     else:
                         enc.fit(adata_train.obs[cond_cols])
@@ -279,8 +319,12 @@ class NeuralODEPipeline:
 
                 train_cond_df = adata_train.obs[cond_cols]
                 test_cond_df = adata_test.obs[cond_cols]
-                conditions_train = torch.tensor(enc.transform(train_cond_df), dtype=torch.float32)
-                conditions_test = torch.tensor(enc.transform(test_cond_df), dtype=torch.float32)
+                conditions_train = torch.tensor(
+                    enc.transform(train_cond_df), dtype=torch.float32
+                )
+                conditions_test = torch.tensor(
+                    enc.transform(test_cond_df), dtype=torch.float32
+                )
 
         # Initialize default return variables
         ae_model = None
@@ -340,9 +384,10 @@ class NeuralODEPipeline:
 
         # Save condition encoder if fitted
         if hasattr(self, "enc_to_save"):
-            with open(os.path.join(checkpoint_dir, "condition_encoder.pkl"), "wb") as enc_file:
+            with open(
+                os.path.join(checkpoint_dir, "condition_encoder.pkl"), "wb"
+            ) as enc_file:
                 pickle.dump(self.enc_to_save, enc_file)
-
 
         ae_model = None
         node_model = None
@@ -357,63 +402,121 @@ class NeuralODEPipeline:
         if self.cfg.stages.train_models:
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
             ae_model, z_train = train_autoencoder(
-                x_train, t_train, self.cfg.ae, self.cfg.device, conditions=conditions_train
+                x_train,
+                t_train,
+                self.cfg.ae,
+                self.cfg.device,
+                conditions=conditions_train,
             )
             self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
             self.logger.info("Building OT trajectory")
             ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
-                z_train, t_train, c=conditions_train, num_bins=self.cfg.ot.num_bins,
-                reg_start=self.cfg.ot.reg_start, reg_end=self.cfg.ot.reg_end,
-                sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
-                reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
+                z_train,
+                t_train,
+                c=conditions_train,
+                num_bins=self.cfg.ot.num_bins,
+                reg_start=self.cfg.ot.reg_start,
+                reg_end=self.cfg.ot.reg_end,
+                sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
+                unbalanced=self.cfg.ot.unbalanced,
+                reg_m=self.cfg.ot.reg_m,
+                normalize_cells=self.cfg.ot.normalize_cells,
+                smooth=self.cfg.ot.smooth,
             )
 
             self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
             node_model = train_node(
-                ot_trajs[0], t_binned, ot_trajs, self.cfg.node, self.cfg.device, conditions=c_binned_0
+                ot_trajs[0],
+                t_binned,
+                ot_trajs,
+                self.cfg.node,
+                self.cfg.device,
+                conditions=c_binned_0,
             )
 
             # Save model checkpoints
             if hasattr(ae_model, "state_dict"):
-                torch.save(ae_model.state_dict(), os.path.join(checkpoint_dir, "ae_model.pt"))
+                torch.save(
+                    ae_model.state_dict(), os.path.join(checkpoint_dir, "ae_model.pt")
+                )
             if hasattr(node_model, "state_dict"):
-                torch.save(node_model.state_dict(), os.path.join(checkpoint_dir, "node_model.pt"))
+                torch.save(
+                    node_model.state_dict(),
+                    os.path.join(checkpoint_dir, "node_model.pt"),
+                )
         else:
             self.logger.info("Skipping model training, loading models...")
 
-            load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else checkpoint_dir
+            load_dir = (
+                self.cfg.model_load_dir
+                if getattr(self.cfg, "model_load_dir", None)
+                else checkpoint_dir
+            )
 
             # Reconstruct AE
             input_dim = x_train.shape[1]
-            if getattr(self.cfg.ae, "use_condition", False) and conditions_train is not None:
-                if self.cfg.ae.model_type == "transformer": ae_model = ConditionedTimeAwareTransformer(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
-                elif self.cfg.ae.model_type == "time_aware": ae_model = ConditionedTimeAwareAutoencoder(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
-                else: ae_model = ConditionedAutoencoder(input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim)
+            if (
+                getattr(self.cfg.ae, "use_condition", False)
+                and conditions_train is not None
+            ):
+                if self.cfg.ae.model_type == "transformer":
+                    ae_model = ConditionedTimeAwareTransformer(
+                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                    )
+                elif self.cfg.ae.model_type == "time_aware":
+                    ae_model = ConditionedTimeAwareAutoencoder(
+                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                    )
+                else:
+                    ae_model = ConditionedAutoencoder(
+                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                    )
             else:
-                if self.cfg.ae.model_type == "transformer": ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
-                elif self.cfg.ae.model_type == "time_aware": ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
-                elif self.cfg.ae.model_type == "vae": ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
-                else: ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                if self.cfg.ae.model_type == "transformer":
+                    ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
+                elif self.cfg.ae.model_type == "time_aware":
+                    ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                elif self.cfg.ae.model_type == "vae":
+                    ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                else:
+                    ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
 
             ae_pt = os.path.join(load_dir, "ae_model.pt")
             if os.path.exists(ae_pt):
-                ae_model.load_state_dict(torch.load(ae_pt, map_location=self.cfg.device, weights_only=False))
+                ae_model.load_state_dict(
+                    torch.load(ae_pt, map_location=self.cfg.device, weights_only=False)
+                )
             else:
                 self.logger.warning(f"Could not find {ae_pt}")
             ae_model.to(self.cfg.device)
             ae_model.eval()
 
             # Reconstruct NODE
-            latent_dim = self.cfg.ae.latent_dim if hasattr(self.cfg.ae, 'latent_dim') else self.cfg.ae.hidden_dim
-            if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
-                node_model = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], dropout_p=self.cfg.node.dropout_p)
+            latent_dim = (
+                self.cfg.ae.latent_dim
+                if hasattr(self.cfg.ae, "latent_dim")
+                else self.cfg.ae.hidden_dim
+            )
+            if (
+                getattr(self.cfg.node, "use_condition", False)
+                and conditions_train is not None
+            ):
+                node_model = ConditionedVectorFieldNet(
+                    latent_dim,
+                    conditions_train.shape[1],
+                    dropout_p=self.cfg.node.dropout_p,
+                )
             else:
                 node_model = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
 
             node_pt = os.path.join(load_dir, "node_model.pt")
             if os.path.exists(node_pt):
-                node_model.load_state_dict(torch.load(node_pt, map_location=self.cfg.device, weights_only=False))
+                node_model.load_state_dict(
+                    torch.load(
+                        node_pt, map_location=self.cfg.device, weights_only=False
+                    )
+                )
             else:
                 self.logger.warning(f"Could not find {node_pt}")
             node_model.to(self.cfg.device)
@@ -423,17 +526,34 @@ class NeuralODEPipeline:
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
             # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
             if getattr(self.cfg.stages, "run_inference", True):
-                self.logger.info("Building initial state for inference from current dataset...")
+                self.logger.info(
+                    "Building initial state for inference from current dataset..."
+                )
                 with torch.no_grad():
                     is_vae = isinstance(ae_model, VariationalAutoencoder)
-                    is_transformer = isinstance(ae_model, (TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer))
+                    is_transformer = isinstance(
+                        ae_model,
+                        (
+                            TimeAwareAutoencoder,
+                            TimeAwareTransformer,
+                            ConditionedTimeAwareAutoencoder,
+                            ConditionedTimeAwareTransformer,
+                        ),
+                    )
                     xt = x_train.to(self.cfg.device)
-                    tt = t_train.unsqueeze(-1).to(self.cfg.device) if not is_transformer else t_train.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
+                    tt = (
+                        t_train.unsqueeze(-1).to(self.cfg.device)
+                        if not is_transformer
+                        else t_train.unsqueeze(0).unsqueeze(-1).to(self.cfg.device)
+                    )
 
                     if is_vae:
                         mu, _ = ae_model.encode(xt)
                         z_train = mu.cpu()
-                    elif getattr(self.cfg.ae, "use_condition", False) and conditions_train is not None:
+                    elif (
+                        getattr(self.cfg.ae, "use_condition", False)
+                        and conditions_train is not None
+                    ):
                         c = conditions_train.to(self.cfg.device)
                         if is_transformer:
                             z_train = ae_model.encode(xt, tt, c).cpu()
@@ -446,10 +566,17 @@ class NeuralODEPipeline:
                 # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_train.
                 # Simplest robust approach: build OT on the full subset!
                 ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
-                    z_train, t_train, c=conditions_train, num_bins=self.cfg.ot.num_bins,
-                    reg_start=self.cfg.ot.reg_start, reg_end=self.cfg.ot.reg_end,
-                    sinkhorn_eps=self.cfg.ot.sinkhorn_eps, unbalanced=self.cfg.ot.unbalanced,
-                    reg_m=self.cfg.ot.reg_m, normalize_cells=self.cfg.ot.normalize_cells, smooth=self.cfg.ot.smooth,
+                    z_train,
+                    t_train,
+                    c=conditions_train,
+                    num_bins=self.cfg.ot.num_bins,
+                    reg_start=self.cfg.ot.reg_start,
+                    reg_end=self.cfg.ot.reg_end,
+                    sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
+                    unbalanced=self.cfg.ot.unbalanced,
+                    reg_m=self.cfg.ot.reg_m,
+                    normalize_cells=self.cfg.ot.normalize_cells,
+                    smooth=self.cfg.ot.smooth,
                 )
 
         # ------------------------------------------------------------------
@@ -470,7 +597,7 @@ class NeuralODEPipeline:
                 t_continuous,
                 n_samples=self.cfg.mc_samples,
                 device=self.cfg.device,
-                conditions=c_binned_0
+                conditions=c_binned_0,
             )
 
             self.logger.info("Decoding to expression space")
@@ -480,9 +607,16 @@ class NeuralODEPipeline:
                 pred_x_list = []
                 for s in range(n_samp):
                     z_tensor = pred_z_samples[s].to(self.cfg.device)
-                    if getattr(self.cfg.ae, "use_condition", False) and c_binned_0 is not None:
+                    if (
+                        getattr(self.cfg.ae, "use_condition", False)
+                        and c_binned_0 is not None
+                    ):
                         T_steps = z_tensor.shape[0]
-                        c_expanded = c_binned_0.unsqueeze(0).expand(T_steps, -1, -1).to(self.cfg.device)
+                        c_expanded = (
+                            c_binned_0.unsqueeze(0)
+                            .expand(T_steps, -1, -1)
+                            .to(self.cfg.device)
+                        )
                         decoded = ae_model.decode(z_tensor, c_expanded).cpu()
                     else:
                         decoded = ae_model.decode(z_tensor).cpu()
@@ -493,9 +627,14 @@ class NeuralODEPipeline:
                 "mean_pred_x": pred_x_samples.mean(dim=(0, 2)).cpu(),
                 "std_pred_x": pred_x_samples.std(dim=(0, 2)).cpu(),
                 "pred_x_node": pred_x_samples.mean(dim=0).cpu(),
-                "pred_x_samples_viz": torch.stack([pred_x_samples[i].mean(dim=1).cpu() for i in range(pred_x_samples.shape[0])]),
+                "pred_x_samples_viz": torch.stack(
+                    [
+                        pred_x_samples[i].mean(dim=1).cpu()
+                        for i in range(pred_x_samples.shape[0])
+                    ]
+                ),
                 "num_genes": pred_x_samples.size(-1),
-                "mc_samples": self.cfg.mc_samples
+                "mc_samples": self.cfg.mc_samples,
             }
             del pred_x_samples
 
@@ -505,8 +644,12 @@ class NeuralODEPipeline:
         else:
             self.logger.info("Skipping inference, loading pred_x_samples.pt...")
             if os.path.exists(pred_x_file) and os.path.exists(t_cont_file):
-                checkpoint_data = torch.load(pred_x_file, map_location="cpu", weights_only=False)
-                t_continuous = torch.load(t_cont_file, map_location="cpu", weights_only=False)
+                checkpoint_data = torch.load(
+                    pred_x_file, map_location="cpu", weights_only=False
+                )
+                t_continuous = torch.load(
+                    t_cont_file, map_location="cpu", weights_only=False
+                )
                 # Legacy check
                 if not isinstance(checkpoint_data, dict):
                     pred_x_samples = checkpoint_data
@@ -514,12 +657,19 @@ class NeuralODEPipeline:
                         "mean_pred_x": pred_x_samples.mean(dim=(0, 2)).cpu(),
                         "std_pred_x": pred_x_samples.std(dim=(0, 2)).cpu(),
                         "pred_x_node": pred_x_samples.mean(dim=0).cpu(),
-                        "pred_x_samples_viz": torch.stack([pred_x_samples[i].mean(dim=1).cpu() for i in range(pred_x_samples.shape[0])]),
+                        "pred_x_samples_viz": torch.stack(
+                            [
+                                pred_x_samples[i].mean(dim=1).cpu()
+                                for i in range(pred_x_samples.shape[0])
+                            ]
+                        ),
                         "num_genes": pred_x_samples.size(-1),
-                        "mc_samples": pred_x_samples.shape[0]
+                        "mc_samples": pred_x_samples.shape[0],
                     }
             else:
-                self.logger.warning(f"Checkpoints not found in {checkpoint_dir}. Setting predictions to None.")
+                self.logger.warning(
+                    f"Checkpoints not found in {checkpoint_dir}. Setting predictions to None."
+                )
                 checkpoint_data = None
                 t_continuous = None
 
@@ -536,8 +686,13 @@ class NeuralODEPipeline:
             self.logger.info(f"x_gene_features: {x_gene_features.shape}")
             pred_x_samples_viz = list(checkpoint_data["pred_x_samples_viz"].numpy())
         else:
-            mean_pred_x = std_pred_x = pred_x_node = num_genes = x_gene_features = pred_x_samples_viz = None
-            self.logger.warning("No trajectory predictions available. Skipping downstream evaluation stages."); return
+            mean_pred_x = std_pred_x = pred_x_node = num_genes = x_gene_features = (
+                pred_x_samples_viz
+            ) = None
+            self.logger.warning(
+                "No trajectory predictions available. Skipping downstream evaluation stages."
+            )
+            return
 
         if checkpoint_data is not None and "pred_z_samples" in locals():
             plot_high_kinematic_score_genes(
@@ -558,17 +713,28 @@ class NeuralODEPipeline:
 
             if mean_pred_x is not None:
                 # Interpolate the predicted continuous trajectory to the exact ages of the full cell population
-                f_interp = interp1d(t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate")
+                f_interp = interp1d(
+                    t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate"
+                )
                 pred_at_train = f_interp(t_train.numpy())  # [cells, genes]
-                traj_metrics = compute_trajectory_metrics(pred_at_train, x_train.numpy())
+                traj_metrics = compute_trajectory_metrics(
+                    pred_at_train, x_train.numpy()
+                )
                 metrics.update(traj_metrics)
 
                 # If the user explicitly held out data for evaluation (are_all_data_used_for_train=False)
-                if not getattr(self.cfg.data, "are_all_data_used_for_train", True) and len(x_test) > 0:
+                if (
+                    not getattr(self.cfg.data, "are_all_data_used_for_train", True)
+                    and len(x_test) > 0
+                ):
                     self.logger.info("Evaluating metrics on test (hold-out) data")
                     pred_at_test = f_interp(t_test.numpy())
-                    test_traj_metrics = compute_trajectory_metrics(pred_at_test, x_test.numpy())
-                    metrics.update({f"test_{k}": v for k, v in test_traj_metrics.items()})
+                    test_traj_metrics = compute_trajectory_metrics(
+                        pred_at_test, x_test.numpy()
+                    )
+                    metrics.update(
+                        {f"test_{k}": v for k, v in test_traj_metrics.items()}
+                    )
 
             self.logger.info(
                 f"EMD: {metrics.get('emd', 0.0):.6f} | "
@@ -613,7 +779,9 @@ class NeuralODEPipeline:
             # Export gene rankings to text file
             try:
                 for top_n in [30, 50, 100]:
-                    save_top_gene_ranks_text(adata_train, mean_pred_x, out_dir, top_n=top_n)
+                    save_top_gene_ranks_text(
+                        adata_train, mean_pred_x, out_dir, top_n=top_n
+                    )
                     self.logger.info(f"Saved top{top_n}_gene_ranks.txt")
             except Exception as e:
                 self.logger.warning(f"Gene ranking export failed: {e}")
@@ -628,15 +796,17 @@ class NeuralODEPipeline:
                 for i in novel_marker_indices[: self.cfg.plots.top_n_markers]
             ]  # Top N
             if novel_markers:
-                self.logger.info(f"Identified {len(novel_markers)} novel markers (|Z|>3)")
+                self.logger.info(
+                    f"Identified {len(novel_markers)} novel markers (|Z|>3)"
+                )
 
             # ------------------------------------------------------------------
         # 8. Kinematic Analysis & Clustering
         # ------------------------------------------------------------------
         if self.cfg.stages.clustering:
             self.logger.info("Performing kinematic analysis and clustering")
-            x_traj, v_traj, a_traj, _, _, _, dynamic_features = compute_dynamic_features(
-                mean_pred_x
+            x_traj, v_traj, a_traj, _, _, _, dynamic_features = (
+                compute_dynamic_features(mean_pred_x)
             )
             self.logger.info(f"x_traj.shape {x_traj.shape}")
 
@@ -700,59 +870,114 @@ class NeuralODEPipeline:
                     f"Processing target_name: {target_name}, distance: {distance}"
                 )
                 # 1. 共通基盤の構築：Wasserstein距離行列とUMAP座標の計算
-                self.logger.info(f"Computing/Loading distance matrix for {target_name}...")
+                self.logger.info(
+                    f"Computing/Loading distance matrix for {target_name}..."
+                )
 
-                safe_region = str(self.cfg.data.target_region).replace(" ", "_").replace("/", "_").lower() if self.cfg.data.target_region else "global"
+                safe_region = (
+                    str(self.cfg.data.target_region)
+                    .replace(" ", "_")
+                    .replace("/", "_")
+                    .lower()
+                    if self.cfg.data.target_region
+                    else "global"
+                )
                 region_suffix = f"_{safe_region}"
 
                 if distance == "l1":
                     if target_name == "integrated":
                         x_traj, v_traj, a_traj = target_trajectory
                         distance_matrix_cache_pos_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_position{region_suffix}.npy"
+                            self.cfg.data.data_root,
+                            f"distance_matrix_position{region_suffix}.npy",
                         )
                         distance_matrix_cache_vel_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_velocity{region_suffix}.npy"
+                            self.cfg.data.data_root,
+                            f"distance_matrix_velocity{region_suffix}.npy",
                         )
                         distance_matrix_cache_acc_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_acceleration{region_suffix}.npy"
+                            self.cfg.data.data_root,
+                            f"distance_matrix_acceleration{region_suffix}.npy",
                         )
 
-                        if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_pos_path) and os.path.exists(distance_matrix_cache_vel_path) and os.path.exists(distance_matrix_cache_acc_path):
-                            self.logger.info("Loading cached distance matrices for position, velocity, and acceleration...")
-                            distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
-                            distance_matrix_vel = np.load(distance_matrix_cache_vel_path)
-                            distance_matrix_acc = np.load(distance_matrix_cache_acc_path)
+                        if (
+                            self.cfg.outputs.cache_distance_matrix
+                            and os.path.exists(distance_matrix_cache_pos_path)
+                            and os.path.exists(distance_matrix_cache_vel_path)
+                            and os.path.exists(distance_matrix_cache_acc_path)
+                        ):
+                            self.logger.info(
+                                "Loading cached distance matrices for position, velocity, and acceleration..."
+                            )
+                            distance_matrix_pos = np.load(
+                                distance_matrix_cache_pos_path
+                            )
+                            distance_matrix_vel = np.load(
+                                distance_matrix_cache_vel_path
+                            )
+                            distance_matrix_acc = np.load(
+                                distance_matrix_cache_acc_path
+                            )
                         else:
-                            self.logger.info("Computing distance matrix for position...")
+                            self.logger.info(
+                                "Computing distance matrix for position..."
+                            )
                             distance_matrix_pos = (
-                                analyzer.compute_integrated_kinematic_distance_closed(x_traj)
+                                analyzer.compute_integrated_kinematic_distance_closed(
+                                    x_traj
+                                )
                             )
-                            self.logger.info("Computing distance matrix for velocity...")
+                            self.logger.info(
+                                "Computing distance matrix for velocity..."
+                            )
                             distance_matrix_vel = (
-                                analyzer.compute_integrated_kinematic_distance_closed(v_traj)
+                                analyzer.compute_integrated_kinematic_distance_closed(
+                                    v_traj
+                                )
                             )
-                            self.logger.info("Computing distance matrix for acceleration...")
+                            self.logger.info(
+                                "Computing distance matrix for acceleration..."
+                            )
                             distance_matrix_acc = (
-                                analyzer.compute_integrated_kinematic_distance_closed(a_traj)
+                                analyzer.compute_integrated_kinematic_distance_closed(
+                                    a_traj
+                                )
                             )
 
                             if self.cfg.outputs.cache_distance_matrix:
                                 with save_lock:
-                                    np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
-                                    np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
-                                    np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
-                                    self.logger.info("Saved distance matrices to cache.")
+                                    np.save(
+                                        distance_matrix_cache_pos_path,
+                                        distance_matrix_pos,
+                                    )
+                                    np.save(
+                                        distance_matrix_cache_vel_path,
+                                        distance_matrix_vel,
+                                    )
+                                    np.save(
+                                        distance_matrix_cache_acc_path,
+                                        distance_matrix_acc,
+                                    )
+                                    self.logger.info(
+                                        "Saved distance matrices to cache."
+                                    )
 
                         distance_matrix = (
-                            distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
+                            distance_matrix_pos
+                            + distance_matrix_vel
+                            + distance_matrix_acc
                         )
                     else:
                         distance_matrix_cache_path = os.path.join(
-                            self.cfg.data.data_root, f"distance_matrix_{target_name}{region_suffix}.npy"
+                            self.cfg.data.data_root,
+                            f"distance_matrix_{target_name}{region_suffix}.npy",
                         )
-                        if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_path):
-                            self.logger.info(f"Loading cached distance matrix for {target_name}...")
+                        if self.cfg.outputs.cache_distance_matrix and os.path.exists(
+                            distance_matrix_cache_path
+                        ):
+                            self.logger.info(
+                                f"Loading cached distance matrix for {target_name}..."
+                            )
                             distance_matrix = np.load(distance_matrix_cache_path)
                         else:
                             distance_matrix = (
@@ -765,7 +990,6 @@ class NeuralODEPipeline:
                                     np.save(distance_matrix_cache_path, distance_matrix)
 
                 else:
-
                     # x_traj: shape (n_genes, n_time_steps)
                     if target_name == "integrated":
                         distance_matrix = pairwise_distances(
@@ -803,11 +1027,22 @@ class NeuralODEPipeline:
 
                 # --- 遺伝子の発現ピーク年齢で色分けしたUMAPを描画 ---
                 try:
-                    from pipeline.visualization.ablation import plot_kinematic_peak_age_umap
-                    t_plot = t_continuous.numpy() if hasattr(t_continuous, "numpy") else np.array(t_continuous)
+                    from pipeline.visualization.ablation import (
+                        plot_kinematic_peak_age_umap,
+                    )
+
+                    t_plot = (
+                        t_continuous.numpy()
+                        if hasattr(t_continuous, "numpy")
+                        else np.array(t_continuous)
+                    )
 
                     # x_traj_target は shape [genes, T]
-                    x_traj_target = target_trajectory if target_name != "integrated" else target_trajectory[0]
+                    x_traj_target = (
+                        target_trajectory
+                        if target_name != "integrated"
+                        else target_trajectory[0]
+                    )
                     # mean_pred_x として転置 [T, genes] を渡す
                     mean_pred_x = x_traj_target.T
 
@@ -817,7 +1052,7 @@ class NeuralODEPipeline:
                         umap_embedding=base_umap_embedding,
                         filename=f"kinematic_umap_{target_name}_peak_age_{distance}.png",
                         out_dir=kinematics_dir,
-                        logger=self.logger
+                        logger=self.logger,
                     )
                 except Exception as e:
                     self.logger.warning(f"plot_kinematic_peak_age_umap failed: {e}")
@@ -1040,7 +1275,8 @@ class NeuralODEPipeline:
                 f"Cluster representative genes: {cluster_representative_genes}"
             )
             for i, top_indices in tqdm(
-                cluster_representative_genes.items(), desc="Generating Cluster Summaries"
+                cluster_representative_genes.items(),
+                desc="Generating Cluster Summaries",
             ):
                 cluster_to_target_with_category = {}
                 gene_names_list = list(adata_train.var_names)
@@ -1284,7 +1520,9 @@ class NeuralODEPipeline:
                     )
 
                 except Exception as e:
-                    self.logger.warning(f"Non-linear Co-expression Discovery failed: {e}")
+                    self.logger.warning(
+                        f"Non-linear Co-expression Discovery failed: {e}"
+                    )
                     self.logger.debug(traceback.format_exc())
 
             # ------------------------------------------------------------------
@@ -1343,7 +1581,9 @@ class NeuralODEPipeline:
             # Visualizations (General)
             # ------------------------------------------------------------------
             if not self.cfg.outputs.save_plots:
-                self.logger.info("Skipping visualizations (outputs.save_plots is False)")
+                self.logger.info(
+                    "Skipping visualizations (outputs.save_plots is False)"
+                )
             else:
                 self.logger.info("Generating general visualizations")
 
@@ -1355,30 +1595,38 @@ class NeuralODEPipeline:
                         )
                         self.logger.info("Saved umap_gene_clusters_auto.png")
                     else:
-                        self.logger.debug("umap_gene_trajectories disabled in cfg.plots")
+                        self.logger.debug(
+                            "umap_gene_trajectories disabled in cfg.plots"
+                        )
                 except Exception as e:
                     self.logger.warning(f"plot_umap_gene_trajectories failed: {e}")
 
                 # UMAP (Kinematic clusters from Section 8)
                 try:
                     if getattr(self.cfg.plots, "kinematic_umap", False):
-
                         plot_umap_kinematic_clusters(
                             pred_x_node, cluster_labels_dyn, adata_train, kinematics_dir
                         )
                         self.logger.info("Saved umap_gene_clusters_kinematic.png")
                     else:
-                        self.logger.debug("umap_kinematic_clusters disabled in cfg.plots")
+                        self.logger.debug(
+                            "umap_kinematic_clusters disabled in cfg.plots"
+                        )
                 except Exception as e:
                     self.logger.warning(f"plot_umap_kinematic_clusters failed: {e}")
 
                 # Tier 3 Stratified UMAP
-                if self.cfg.outputs.enable_tier3_viz or self.cfg.outputs.enable_tier4_viz:
+                if (
+                    self.cfg.outputs.enable_tier3_viz
+                    or self.cfg.outputs.enable_tier4_viz
+                ):
                     try:
                         plot_umap_gene_trajectories_tier3_stratified(
                             pred_x_node, adata_train, kinematics_dir
                         )
-                        self.logger.info("Saved umap_gene_clusters_tier3_stratified.png")
+                        self.logger.info(
+                            "Saved umap_gene_clusters_tier3_stratified.png"
+                        )
                     except Exception as e:
                         self.logger.warning(
                             f"plot_umap_gene_trajectories_tier3_stratified failed: {e}"
@@ -1393,14 +1641,18 @@ class NeuralODEPipeline:
                         plot_pca_trajectory_with_arrows(pred_x_node, kinematics_dir)
                         self.logger.info("Saved pca_trajectory_with_arrows.png")
                     except Exception as e:
-                        self.logger.warning(f"plot_pca_trajectory_with_arrows failed: {e}")
+                        self.logger.warning(
+                            f"plot_pca_trajectory_with_arrows failed: {e}"
+                        )
 
                     # UMAP + arrows
                     try:
                         plot_umap_trajectory_with_arrows(pred_x_node, kinematics_dir)
                         self.logger.info("Saved umap_trajectory_with_arrows.png")
                     except Exception as e:
-                        self.logger.warning(f"plot_umap_trajectory_with_arrows failed: {e}")
+                        self.logger.warning(
+                            f"plot_umap_trajectory_with_arrows failed: {e}"
+                        )
 
                     # Kinematic ablation
                     try:
@@ -1440,7 +1692,9 @@ class NeuralODEPipeline:
                     )
                     self.logger.info("Saved global_ranked_genes_by_variance.png")
                 except Exception as e:
-                    self.logger.warning(f"plot_global_ranked_genes_by_variance failed: {e}")
+                    self.logger.warning(
+                        f"plot_global_ranked_genes_by_variance failed: {e}"
+                    )
 
             try:
                 plot_gene_rank_top_barchart(
@@ -1449,7 +1703,9 @@ class NeuralODEPipeline:
                     kinematics_dir,
                     top_n=self.cfg.plots.top_n_markers,
                 )
-                self.logger.info(f"Saved gene_rank_top{self.cfg.plots.top_n_markers}.png")
+                self.logger.info(
+                    f"Saved gene_rank_top{self.cfg.plots.top_n_markers}.png"
+                )
             except Exception as e:
                 self.logger.warning(f"plot_gene_rank_top_barchart failed: {e}")
 
@@ -1475,7 +1731,9 @@ class NeuralODEPipeline:
                 )
                 self.logger.info("Saved similar_genes_correlation_heatmap.png")
             except Exception as e:
-                self.logger.warning(f"plot_similar_genes_correlation_heatmap failed: {e}")
+                self.logger.warning(
+                    f"plot_similar_genes_correlation_heatmap failed: {e}"
+                )
 
             # Expression heatmap
             try:
@@ -1550,7 +1808,9 @@ class NeuralODEPipeline:
             try:
                 available_markers = [
                     gene
-                    for _, gene, _ in iter_target_genes_within_data(adata_train.var_names)
+                    for _, gene, _ in iter_target_genes_within_data(
+                        adata_train.var_names
+                    )
                 ]
                 if not available_markers:
                     available_markers = flatten_target_genes()
@@ -1636,7 +1896,9 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         if self.cfg.stages.grn:
             if getattr(self.cfg, "grn", None) and self.cfg.grn.enabled:
-                self.logger.info("Running GRN inference and enrichment (this may be slow)")
+                self.logger.info(
+                    "Running GRN inference and enrichment (this may be slow)"
+                )
                 try:
                     grn_out_dir = os.path.join(out_dir, "grn")
                     Path(grn_out_dir).mkdir(parents=True, exist_ok=True)
@@ -1690,7 +1952,9 @@ class NeuralODEPipeline:
 
                         if genes_for_enrich:
                             try:
-                                go_res = run_go_enrichment(genes_for_enrich, grn_out_dir)
+                                go_res = run_go_enrichment(
+                                    genes_for_enrich, grn_out_dir
+                                )
                                 if go_res is not None:
                                     self.logger.info(
                                         "Saved GO enrichment results to grn/ (enrichr)"
@@ -1699,7 +1963,9 @@ class NeuralODEPipeline:
                                         plot_go_summary_barplot(go_res, grn_out_dir)
                                         self.logger.info("Saved GO summary barplot")
                                     except Exception as e:
-                                        self.logger.debug(f"GO summary barplot failed: {e}")
+                                        self.logger.debug(
+                                            f"GO summary barplot failed: {e}"
+                                        )
                                     try:
                                         # t_continuous がテンソルの場合は .cpu().numpy() で渡してください
                                         # mean_pred_x と t_plot は事前の推論ブロックから渡されると仮定
@@ -1738,7 +2004,9 @@ class NeuralODEPipeline:
                             self.logger.info(
                                 "Running decoupler pathway activity inference (PROGENy)"
                             )
-                            run_decoupler_ulm(grn_adata, grn_out_dir, net_source="progeny")
+                            run_decoupler_ulm(
+                                grn_adata, grn_out_dir, net_source="progeny"
+                            )
 
                             self.logger.info("Saved decoupler results to grn/")
                         except Exception:
@@ -1822,7 +2090,9 @@ class NeuralODEPipeline:
                 for k, v in raw_sindy_results.items():
                     sindy_cluster_results[int(k)] = v
                 # Save JSON format (for data processing)
-                with open(os.path.join(out_dir, "sindy_cluster_equations.json"), "w") as f:
+                with open(
+                    os.path.join(out_dir, "sindy_cluster_equations.json"), "w"
+                ) as f:
                     json.dump(sindy_cluster_results, f, indent=2)
 
                 # Save text format (for readability) - split by cluster
@@ -1854,7 +2124,9 @@ class NeuralODEPipeline:
                         n_genes_show=self.cfg.plots.top_n_heatmap,
                         metric=self.cfg.plots.clustermap_metric,
                     )
-                    self.logger.info("Saved hierarchical_clustermap_sindy_annotated.png")
+                    self.logger.info(
+                        "Saved hierarchical_clustermap_sindy_annotated.png"
+                    )
                 else:
                     self.logger.debug(
                         "hierarchical_clustermap_sindy_annotated disabled in cfg.plots"
@@ -1903,7 +2175,6 @@ class NeuralODEPipeline:
                 f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)"
             )
             try:
-
                 # Use top N genes by variance for network analysis
                 gene_count = min(self.cfg.causal.top_n_genes, mean_pred_x.shape[1])
                 top_v_idx = np.argsort(np.var(mean_pred_x, axis=0))[::-1][:gene_count]
@@ -1917,7 +2188,9 @@ class NeuralODEPipeline:
 
                 # Save matrix
                 np.savetxt(
-                    os.path.join(out_dir, "granger_pvalue_matrix.csv"), g_mat, delimiter=","
+                    os.path.join(out_dir, "granger_pvalue_matrix.csv"),
+                    g_mat,
+                    delimiter=",",
                 )
                 self.logger.info("Saved granger_pvalue_matrix.csv")
 
@@ -1949,10 +2222,12 @@ class NeuralODEPipeline:
                         )
                     else:
                         # Load pathway mask
-                        mask_df = pd.read_csv(self.cfg.binn.pathway_mask_path, index_col=0)
-                        mask_tensor = torch.tensor(mask_df.values, dtype=torch.float32).to(
-                            self.cfg.device
+                        mask_df = pd.read_csv(
+                            self.cfg.binn.pathway_mask_path, index_col=0
                         )
+                        mask_tensor = torch.tensor(
+                            mask_df.values, dtype=torch.float32
+                        ).to(self.cfg.device)
 
                         # Initialize BINN layer (Genes -> Pathways)
                         # Note: We use x_train columns for gene matching if needed,
@@ -1966,7 +2241,9 @@ class NeuralODEPipeline:
                         # For simplicity, Genes -> Pathways -> 1 Output (Age)
                         binn_layer2 = nn.Linear(mask_df.shape[0], 1)
 
-                        binn_model = BINNPredictor([binn_layer1, binn_layer2]).to(self.cfg.device)
+                        binn_model = BINNPredictor([binn_layer1, binn_layer2]).to(
+                            self.cfg.device
+                        )
 
                         # Get targets
                         y_train = torch.tensor(
@@ -1993,7 +2270,8 @@ class NeuralODEPipeline:
 
                         # Save BINN model
                         torch.save(
-                            binn_model.state_dict(), os.path.join(out_dir, "binn_model.pth")
+                            binn_model.state_dict(),
+                            os.path.join(out_dir, "binn_model.pth"),
                         )
                 except Exception as e:
                     self.logger.warning(f"BINN analysis failed: {e}")
@@ -2041,7 +2319,9 @@ class NeuralODEPipeline:
                         git_info["error"] = str(e)
                     try:
                         with open(
-                            os.path.join(out_dir, "git_info.json"), "w", encoding="utf-8"
+                            os.path.join(out_dir, "git_info.json"),
+                            "w",
+                            encoding="utf-8",
                         ) as fh:
                             json.dump(git_info, fh, indent=2)
                         self.logger.info("Saved git_info.json")
@@ -2091,17 +2371,23 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # 13.5 Regional Trajectory and GRN Rewiring Analysis
         # ------------------------------------------------------------------
-        if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
+        if (
+            getattr(self.cfg.node, "use_condition", False)
+            and conditions_train is not None
+        ):
             self.logger.info("Running Regional Divergence and GRN Rewiring Analyses")
             try:
-
                 categories = []
                 cond_tensors_dict = {}
                 unique_conds = torch.unique(conditions_train, dim=0)
                 # Try to load condition encoder to get real string names
-                cond_encoder_path = os.path.join(self.cfg.data.data_root, "condition_encoder.pkl")
+                cond_encoder_path = os.path.join(
+                    self.cfg.data.data_root, "condition_encoder.pkl"
+                )
                 if not os.path.exists(cond_encoder_path):
-                    cond_encoder_path = os.path.join(checkpoint_dir, "condition_encoder.pkl")
+                    cond_encoder_path = os.path.join(
+                        checkpoint_dir, "condition_encoder.pkl"
+                    )
 
                 real_names = None
                 try:
@@ -2110,7 +2396,9 @@ class NeuralODEPipeline:
                             enc = pickle.load(f)
                             real_names = enc.categories_[0]
                 except Exception as e:
-                    self.logger.warning(f"Could not load condition encoder for names: {e}")
+                    self.logger.warning(
+                        f"Could not load condition encoder for names: {e}"
+                    )
 
                 for i in range(len(unique_conds)):
                     if real_names is not None and i < len(real_names):
@@ -2131,7 +2419,7 @@ class NeuralODEPipeline:
                     z0=z0,
                     t_steps=t_train.sort().values.unique(),
                     output_dir=regional_out_dir,
-                    gene_names=adata_train.var_names.tolist()
+                    gene_names=adata_train.var_names.tolist(),
                 )
             except Exception as e:
                 self.logger.warning(f"Regional analyses failed: {e}")

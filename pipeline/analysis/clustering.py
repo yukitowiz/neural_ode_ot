@@ -330,7 +330,11 @@ class KinematicTrajectoryAnalyzer:
                     source_dist = data_dist_T[:, i]
 
                     # ターゲット側を chunk_step のチャンクに分割して計算し、VRAMを極小に抑える
-                    chunk_step = target_chunk_step if target_chunk_step is not None else n_samples
+                    chunk_step = (
+                        target_chunk_step
+                        if target_chunk_step is not None
+                        else n_samples
+                    )
                     for j_start in range(i, n_samples, chunk_step):
                         j_end = min(j_start + chunk_step, n_samples)
                         target_batch = data_dist_T[:, j_start:j_end]

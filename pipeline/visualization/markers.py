@@ -67,15 +67,38 @@ def save_marker_plots(
 
         # ---- 1: Raw ribbon ----
         fig, ax = plt.subplots(figsize=(10, 5))
-        ax.fill_between(t_plot,
-                        mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
-                        mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
-                        color="red", alpha=0.2, label="Uncertainty")
-        ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2, label="Mean Trajectory")
-        ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=10, label="Train Cells")
+        ax.fill_between(
+            t_plot,
+            mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
+            mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
+            color="red",
+            alpha=0.2,
+            label="Uncertainty",
+        )
+        ax.plot(
+            t_plot,
+            mean_pred_x[:, idx],
+            color="red",
+            linewidth=2,
+            label="Mean Trajectory",
+        )
+        ax.scatter(
+            t_train_np,
+            x_train_np[:, idx],
+            color="blue",
+            alpha=0.1,
+            s=10,
+            label="Train Cells",
+        )
         if test_mask is not None and test_mask.any():
-            ax.scatter(t_test_np[test_mask], x_test_np[test_mask, idx],
-                       color="green", alpha=0.1, s=10, label="Test Cells")
+            ax.scatter(
+                t_test_np[test_mask],
+                x_test_np[test_mask, idx],
+                color="green",
+                alpha=0.1,
+                s=10,
+                label="Test Cells",
+            )
         # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age")
@@ -107,14 +130,22 @@ def save_marker_plots(
         # ---- 3: Raw dot plot ----
         fig, ax = plt.subplots(figsize=(10, 5))
         ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2)
-        ax.fill_between(t_plot,
-                        mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
-                        mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
-                        color="red", alpha=0.15)
+        ax.fill_between(
+            t_plot,
+            mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
+            mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
+            color="red",
+            alpha=0.15,
+        )
         ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=8)
         if test_mask is not None and test_mask.any():
-            ax.scatter(t_test_np[test_mask], x_test_np[test_mask, idx],
-                       color="green", alpha=0.1, s=8)
+            ax.scatter(
+                t_test_np[test_mask],
+                x_test_np[test_mask, idx],
+                color="green",
+                alpha=0.1,
+                s=8,
+            )
         # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age")
@@ -137,16 +168,21 @@ def save_marker_plots(
 
         # ---- 5: Violin ----
         fig, ax = plt.subplots(figsize=(12, 6))
-        ax.fill_between(t_plot,
-                        mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
-                        mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
-                        color="red", alpha=0.2)
+        ax.fill_between(
+            t_plot,
+            mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
+            mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
+            color="red",
+            alpha=0.2,
+        )
         ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2)
         uniq_train_ages = np.unique(t_train_np)
         train_data = [x_train_np[t_train_np == a, idx] for a in uniq_train_ages]
         if train_data:
             try:
-                parts = ax.violinplot(train_data, positions=uniq_train_ages, widths=3.0, showmeans=True)
+                parts = ax.violinplot(
+                    train_data, positions=uniq_train_ages, widths=3.0, showmeans=True
+                )
                 for pc in parts.get("bodies", []):
                     pc.set_facecolor("blue")
                     pc.set_alpha(0.3)
@@ -154,15 +190,21 @@ def save_marker_plots(
                 warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
         if test_mask is not None and test_mask.any():
             uniq_test_ages = np.unique(t_test_np[test_mask])
-            test_data = [x_test_np[(t_test_np == a) & test_mask, idx] for a in uniq_test_ages]
+            test_data = [
+                x_test_np[(t_test_np == a) & test_mask, idx] for a in uniq_test_ages
+            ]
             if test_data:
                 try:
-                    parts_t = ax.violinplot(test_data, positions=uniq_test_ages, widths=3.0, showmeans=True)
+                    parts_t = ax.violinplot(
+                        test_data, positions=uniq_test_ages, widths=3.0, showmeans=True
+                    )
                     for pc in parts_t.get("bodies", []):
                         pc.set_facecolor("green")
                         pc.set_alpha(0.3)
                 except Exception as exc:
-                    warnings.warn(f"Failed to render test violin plot for {marker!r}: {exc}")
+                    warnings.warn(
+                        f"Failed to render test violin plot for {marker!r}: {exc}"
+                    )
         # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Decoded Trajectory & Cell Distribution: {marker}")
         ax.set_xlabel("Age")
@@ -177,7 +219,11 @@ def save_marker_plots(
                 corrs.append(-1.0)
                 continue
             ti = mean_pred_x[:, gi]
-            r = pearsonr(marker_traj, ti)[0] if (np.std(ti) > 1e-6 and np.std(marker_traj) > 1e-6) else 0.0
+            r = (
+                pearsonr(marker_traj, ti)[0]
+                if (np.std(ti) > 1e-6 and np.std(marker_traj) > 1e-6)
+                else 0.0
+            )
             corrs.append(r)
         corrs = np.array(corrs)
         n_genes = 3
@@ -185,15 +231,32 @@ def save_marker_plots(
         colors_sim = ["blue", "green", "orange"]
 
         fig, ax = plt.subplots(figsize=(10, 5))
-        ax.fill_between(t_plot, marker_traj - 2 * std_pred_x[:, idx],
-                        marker_traj + 2 * std_pred_x[:, idx], color="black", alpha=0.1)
-        ax.plot(t_plot, marker_traj, color="black", linewidth=3, label=f"{marker} (Target)")
+        ax.fill_between(
+            t_plot,
+            marker_traj - 2 * std_pred_x[:, idx],
+            marker_traj + 2 * std_pred_x[:, idx],
+            color="black",
+            alpha=0.1,
+        )
+        ax.plot(
+            t_plot, marker_traj, color="black", linewidth=3, label=f"{marker} (Target)"
+        )
         for j, gi in enumerate(top_idx):
             sim = mean_pred_x[:, gi]
-            ax.fill_between(t_plot, sim - 2 * std_pred_x[:, gi], sim + 2 * std_pred_x[:, gi],
-                            color=colors_sim[j], alpha=0.1)
-            ax.plot(t_plot, sim, color=colors_sim[j], linestyle="--",
-                    label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
+            ax.fill_between(
+                t_plot,
+                sim - 2 * std_pred_x[:, gi],
+                sim + 2 * std_pred_x[:, gi],
+                color=colors_sim[j],
+                alpha=0.1,
+            )
+            ax.plot(
+                t_plot,
+                sim,
+                color=colors_sim[j],
+                linestyle="--",
+                label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})",
+            )
         # ax.set_ylim(marker_traj.min() - 0.1, marker_traj.max() + 0.1)
         ax.set_title(f"Trajectories Similar to {marker}")
         ax.set_xlabel("Age")
@@ -201,7 +264,7 @@ def save_marker_plots(
         ax.legend(bbox_to_anchor=(1.05, 1), loc="upper right")
         _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw.png"))
 
-        n_genes = 10 # ここを好きな数に変更（または関数の引数 cfg.plots.n_similar_genes などにする）
+        n_genes = 10  # ここを好きな数に変更（または関数の引数 cfg.plots.n_similar_genes などにする）
         top_idx = np.argsort(corrs)[-n_genes:][::-1]
 
         # カラーマップから、n_genesの数だけ均等に色を取得する
@@ -213,22 +276,40 @@ def save_marker_plots(
         fig, ax = plt.subplots(figsize=(10, 5))
 
         # ターゲット遺伝子(黒)の描画
-        ax.fill_between(t_plot, marker_traj - 2 * std_pred_x[:, idx],
-                        marker_traj + 2 * std_pred_x[:, idx], color="black", alpha=0.15)
-        ax.plot(t_plot, marker_traj, color="black", linewidth=3, label=f"{marker} (Target)")
+        ax.fill_between(
+            t_plot,
+            marker_traj - 2 * std_pred_x[:, idx],
+            marker_traj + 2 * std_pred_x[:, idx],
+            color="black",
+            alpha=0.15,
+        )
+        ax.plot(
+            t_plot, marker_traj, color="black", linewidth=3, label=f"{marker} (Target)"
+        )
 
         # 似ている遺伝子たちの描画
         for j, gi in enumerate(top_idx):
             sim = mean_pred_x[:, gi]
-            c = colors_sim[j] # 動的に割り当てた色を使用
+            c = colors_sim[j]  # 動的に割り当てた色を使用
 
             # 不確実性の帯（重なりすぎを防ぐため alpha=0.1 と薄めに設定）
-            ax.fill_between(t_plot, sim - 2 * std_pred_x[:, gi], sim + 2 * std_pred_x[:, gi],
-                            color=c, alpha=0.1)
+            ax.fill_between(
+                t_plot,
+                sim - 2 * std_pred_x[:, gi],
+                sim + 2 * std_pred_x[:, gi],
+                color=c,
+                alpha=0.1,
+            )
 
             # 軌跡の線
-            ax.plot(t_plot, sim, color=c, linestyle="--", linewidth=2,
-                    label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})")
+            ax.plot(
+                t_plot,
+                sim,
+                color=c,
+                linestyle="--",
+                linewidth=2,
+                label=f"{adata_train.var_names[gi]} (r={corrs[gi]:.2f})",
+            )
 
         # Y軸の範囲を少し広げて見やすくする（オプション）
         # all_vals = np.concatenate([marker_traj, mean_pred_x[:, top_idx].flatten()])
@@ -238,7 +319,9 @@ def save_marker_plots(
         ax.set_title(f"Trajectories Similar to {marker}")
         ax.set_xlabel("Age")
         ax.set_ylabel("Expression Level")
-        ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left") # upper rightだと枠外に見切れることがあるのでleftを推奨
+        ax.legend(
+            bbox_to_anchor=(1.05, 1), loc="upper left"
+        )  # upper rightだと枠外に見切れることがあるのでleftを推奨
 
         _save(fig, os.path.join(out_dir, f"similar_to_{marker}_raw_{n_genes}.png"))
 
@@ -270,15 +353,28 @@ def save_marker_plots(
                 fig, ax = plt.subplots(figsize=(10, 5))
                 for gi in cluster_gene_idx:
                     if gi != idx:
-                        ax.plot(t_plot, gene_trajectories[gi], color="gray", alpha=0.05, linewidth=1)
-                ax.plot(t_plot, gene_trajectories[idx], color="red", linewidth=3,
-                        label=f"{marker} (Target)")
+                        ax.plot(
+                            t_plot,
+                            gene_trajectories[gi],
+                            color="gray",
+                            alpha=0.05,
+                            linewidth=1,
+                        )
+                ax.plot(
+                    t_plot,
+                    gene_trajectories[idx],
+                    color="red",
+                    linewidth=3,
+                    label=f"{marker} (Target)",
+                )
                 # ax.set_ylim(gene_trajectories[cluster_gene_idx].min() - 0.1, gene_trajectories[cluster_gene_idx].max() + 0.1)
                 ax.set_title(f"Cluster {c_label} Trajectories (Target: {marker})")
                 ax.set_xlabel("Age")
                 ax.set_ylabel("Expression Level")
                 ax.legend(bbox_to_anchor=(1.05, 1), loc="upper left")
-                _save(fig, os.path.join(out_dir, f"cluster_{c_label}_traj_{marker}.png"))
+                _save(
+                    fig, os.path.join(out_dir, f"cluster_{c_label}_traj_{marker}.png")
+                )
             except Exception as exc:
                 warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
 
@@ -320,13 +416,17 @@ def plot_marker_cluster_summary(
 
     # 横軸を時間(T)、縦軸をマーカー遺伝子にしてヒートマップを描画
     fig, ax = plt.subplots(figsize=(10, max(4, len(marker_indices) * 0.3)))
-    im = ax.imshow(heatmap_data, cmap='RdBu_r', aspect='auto', vmin=-1, vmax=1)
-    ax.set_xlabel('Time Step', fontsize=11)
-    ax.set_ylabel('Marker Gene (and its Cluster Mean)', fontsize=11)
+    im = ax.imshow(heatmap_data, cmap="RdBu_r", aspect="auto", vmin=-1, vmax=1)
+    ax.set_xlabel("Time Step", fontsize=11)
+    ax.set_ylabel("Marker Gene (and its Cluster Mean)", fontsize=11)
     ax.set_yticks(range(len(marker_indices)))
     ax.set_yticklabels(available_markers, fontsize=9)
-    ax.set_title('Cluster Mean Trajectories containing Marker Genes', fontweight='bold', fontsize=12)
-    plt.colorbar(im, ax=ax, label='Mean Normalized Expression')
+    ax.set_title(
+        "Cluster Mean Trajectories containing Marker Genes",
+        fontweight="bold",
+        fontsize=12,
+    )
+    plt.colorbar(im, ax=ax, label="Mean Normalized Expression")
     plt.tight_layout()
     save_plot(fig, os.path.join(out_dir, "marker_cluster_summary.png"))
 
@@ -367,14 +467,22 @@ def plot_marker_trajectory_comparison(
         mean_norm = (mean_traj - m) / s
         std_norm = std_traj / s
 
-        ax.plot(t_plot, mean_norm, color=color, linewidth=2.5, label=marker, zorder=10-idx)
-        ax.fill_between(t_plot, mean_norm - std_norm, mean_norm + std_norm,
-                        color=color, alpha=0.2, zorder=1)
+        ax.plot(
+            t_plot, mean_norm, color=color, linewidth=2.5, label=marker, zorder=10 - idx
+        )
+        ax.fill_between(
+            t_plot,
+            mean_norm - std_norm,
+            mean_norm + std_norm,
+            color=color,
+            alpha=0.2,
+            zorder=1,
+        )
 
-    ax.set_xlabel('Timepoint', fontsize=11)
-    ax.set_ylabel('Expression', fontsize=11)
-    ax.set_title('Multi-Marker Trajectory Comparison', fontweight='bold', fontsize=12)
-    ax.legend(loc='best', fontsize=10)
+    ax.set_xlabel("Timepoint", fontsize=11)
+    ax.set_ylabel("Expression", fontsize=11)
+    ax.set_title("Multi-Marker Trajectory Comparison", fontweight="bold", fontsize=12)
+    ax.legend(loc="best", fontsize=10)
     ax.grid(True, alpha=0.3)
 
     save_plot(fig, os.path.join(out_dir, "marker_trajectory_comparison.png"))
@@ -418,14 +526,18 @@ def plot_target_gene_rank_table(
         cellText=cell_text,
         colLabels=["Rank", "Gene", "Trajectory Variance"],
         loc="center",
-        cellLoc='center'
+        cellLoc="center",
     )
     table.auto_set_font_size(False)
     table.set_fontsize(10)
     table.scale(1, 2)
 
-    ax.set_title("Target Gene Rankings by Trajectory Variance",
-                pad=20, fontweight='bold', fontsize=12)
+    ax.set_title(
+        "Target Gene Rankings by Trajectory Variance",
+        pad=20,
+        fontweight="bold",
+        fontsize=12,
+    )
 
     save_plot(fig, os.path.join(out_dir, "target_gene_rank_table.png"))
 
@@ -445,23 +557,27 @@ def plot_similar_genes_correlation_heatmap(
 
     # Compute Pearson correlation matrix
     selected_trajs = mean_pred_x[:, top_indices]  # [T, top_n]
-    corr_matrix = np.corrcoef(selected_trajs.T)   # [top_n, top_n]
+    corr_matrix = np.corrcoef(selected_trajs.T)  # [top_n, top_n]
 
     fig, ax = plt.subplots(figsize=(12, 10))
-    im = ax.imshow(corr_matrix, cmap='coolwarm', aspect='auto', vmin=-1, vmax=1)
+    im = ax.imshow(corr_matrix, cmap="coolwarm", aspect="auto", vmin=-1, vmax=1)
 
     gene_labels = [adata_train.var_names[i] for i in top_indices]
     ax.set_xticks(range(top_n_genes))
     ax.set_yticks(range(top_n_genes))
-    ax.set_xticklabels(gene_labels, rotation=45, ha='right', fontsize=8)
+    ax.set_xticklabels(gene_labels, rotation=45, ha="right", fontsize=8)
     ax.set_yticklabels(gene_labels, fontsize=8)
 
-    ax.set_title(f'Co-Expression Heatmap (Top {top_n_genes} Genes)',
-                fontweight='bold', fontsize=12)
-    plt.colorbar(im, ax=ax, label='Pearson Correlation')
+    ax.set_title(
+        f"Co-Expression Heatmap (Top {top_n_genes} Genes)",
+        fontweight="bold",
+        fontsize=12,
+    )
+    plt.colorbar(im, ax=ax, label="Pearson Correlation")
     plt.tight_layout()
 
     save_plot(fig, os.path.join(out_dir, "similar_genes_correlation_heatmap.png"))
+
 
 def plot_high_kinematic_score_genes(
     adata_train,
@@ -469,7 +585,7 @@ def plot_high_kinematic_score_genes(
     mean_pred_x: np.ndarray,
     t_continuous: np.ndarray,
     out_dir: str,
-    top_n_genes = 30,
+    top_n_genes=30,
 ) -> None:
     """
     Line plot of high kinematic score genes over time.
@@ -496,7 +612,7 @@ def plot_high_kinematic_score_genes(
     # ==========================================
     # mean_pred_x: [100, 56200]
     dx = np.diff(mean_pred_x, axis=0)  # [99, 56200]
-    gene_velocity = dx / dt[:, None]   # [99, 56200]
+    gene_velocity = dx / dt[:, None]  # [99, 56200]
 
     # ==========================================
     # 3. キネマティックスコアの算出
@@ -519,7 +635,9 @@ def plot_high_kinematic_score_genes(
     for top_n_genes in top_n_genes_list:
         # 今回は「ピーク時の速度(アプローチA)」でランキング
         n_rank_order = np.argsort(kinematic_score_peak)[::-1]
-        top_n_gene_names = [adata_train.var_names[i] for i in n_rank_order[:top_n_genes]]
+        top_n_gene_names = [
+            adata_train.var_names[i] for i in n_rank_order[:top_n_genes]
+        ]
         print(f"Top Kinematic Genes: {top_n_gene_names}")
 
         # ==========================================
@@ -528,11 +646,16 @@ def plot_high_kinematic_score_genes(
         fig, axes = plt.subplots(1, 2, figsize=(15, 5))
 
         # --- Plot 1: System Plasticity (脳全体の可塑性の推移) ---
-        axes[0].plot(t_vals[:-1], system_velocity, color='black', linewidth=2)
-        axes[0].axvline(x=peak_age, color='red', linestyle='--', label=f'Peak Plasticity ({peak_age:.1f}y)')
-        axes[0].set_title('System-wide Brain Plasticity ($||dz/dt||$)')
-        axes[0].set_xlabel('Age (Time)')
-        axes[0].set_ylabel('Latent Velocity')
+        axes[0].plot(t_vals[:-1], system_velocity, color="black", linewidth=2)
+        axes[0].axvline(
+            x=peak_age,
+            color="red",
+            linestyle="--",
+            label=f"Peak Plasticity ({peak_age:.1f}y)",
+        )
+        axes[0].set_title("System-wide Brain Plasticity ($||dz/dt||$)")
+        axes[0].set_xlabel("Age (Time)")
+        axes[0].set_ylabel("Latent Velocity")
         axes[0].legend()
         axes[0].grid(True, alpha=0.3)
 
@@ -541,15 +664,26 @@ def plot_high_kinematic_score_genes(
         colors = plt.cm.tab10(np.linspace(0, 1, top_n_genes))
         for idx, gene_idx in enumerate(n_rank_order[:top_n_genes]):
             gene_name = adata_train.var_names[gene_idx]
-            axes[1].plot(t_vals, mean_pred_x[:, gene_idx], label=gene_name, color=colors[idx], linewidth=2)
+            axes[1].plot(
+                t_vals,
+                mean_pred_x[:, gene_idx],
+                label=gene_name,
+                color=colors[idx],
+                linewidth=2,
+            )
 
-        axes[1].axvline(x=peak_age, color='red', linestyle='--', alpha=0.5)
-        axes[1].set_title('Top Driver Genes by Kinematic Score')
-        axes[1].set_xlabel('Age (Time)')
-        axes[1].set_ylabel('Decoded Expression Level')
+        axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
+        axes[1].set_title("Top Driver Genes by Kinematic Score")
+        axes[1].set_xlabel("Age (Time)")
+        axes[1].set_ylabel("Decoded Expression Level")
         axes[1].legend()
         axes[1].grid(True, alpha=0.3)
 
         plt.tight_layout()
-        plt.savefig(os.path.join(out_dir, f"kinematic_score_genes_trajectory_top{top_n_genes}.png"), dpi=300)
+        plt.savefig(
+            os.path.join(
+                out_dir, f"kinematic_score_genes_trajectory_top{top_n_genes}.png"
+            ),
+            dpi=300,
+        )
         plt.close()

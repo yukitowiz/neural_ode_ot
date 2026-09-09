@@ -23,11 +23,15 @@ def compute_continuity(traj: np.ndarray) -> float:
 def compute_local_continuity(traj: np.ndarray) -> float:
     """scTRAM implementation from modules/pipeline_logic.py."""
     traj_mean = traj.mean(axis=1) if traj.ndim == 3 else traj
-    local_vars = [np.var(traj_mean[i+1] - traj_mean[i]) for i in range(len(traj_mean)-1)]
+    local_vars = [
+        np.var(traj_mean[i + 1] - traj_mean[i]) for i in range(len(traj_mean) - 1)
+    ]
     return float(1.0 / (1.0 + np.mean(local_vars) + 1e-10))
 
 
-def compute_all_metrics(pred_traj: np.ndarray, target_dist: np.ndarray) -> dict[str, float]:
+def compute_all_metrics(
+    pred_traj: np.ndarray, target_dist: np.ndarray
+) -> dict[str, float]:
     return {
         "emd": compute_emd(pred_traj, target_dist),
         "smoothness": compute_smoothness(pred_traj),
