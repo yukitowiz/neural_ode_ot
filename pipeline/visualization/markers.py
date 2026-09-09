@@ -4,7 +4,6 @@ import os
 import warnings
 import numpy as np
 import matplotlib.pyplot as plt
-from sklearn.preprocessing import StandardScaler
 from scipy.stats import pearsonr
 
 from .base import save_plot

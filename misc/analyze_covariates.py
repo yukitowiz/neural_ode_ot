@@ -1,4 +1,3 @@
-import sys
 import anndata as ad
 import pandas as pd
 

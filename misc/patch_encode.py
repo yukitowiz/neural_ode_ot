@@ -10,7 +10,6 @@ old_block = """                    if getattr(self.cfg.ae, "use_condition", Fals
                         else:
                             z_test = ae_model.encode(x_test.to(self.cfg.device)).cpu()"""
 
-from pipeline.core.models import VariationalAutoencoder
 
 new_block = """                    from pipeline.core.models import VariationalAutoencoder, TimeAwareAutoencoder, TimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedTimeAwareTransformer
                     is_vae = isinstance(ae_model, VariationalAutoencoder)

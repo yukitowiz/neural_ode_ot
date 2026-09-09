@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 old_block = """            if getattr(self.cfg.node, "use_condition", False) and conditions_train is not None:
                 node_vf = ConditionedVectorFieldNet(latent_dim, conditions_train.shape[1], dropout_p=self.cfg.node.dropout_p)
                 node_model = ConditionedODERunner(node_vf, conditions_train[0:1]) # Dummy condition, overridden later

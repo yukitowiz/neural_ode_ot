@@ -1,7 +1,6 @@
 import anndata as ad
 import scanpy as sc
 import matplotlib.pyplot as plt
-import os
 import numpy as np
 
 def filter_low_variance_genes(adata, percentile=30.0):

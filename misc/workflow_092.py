@@ -27,7 +27,6 @@ import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from sklearn.preprocessing import StandardScaler
 from torchdiffeq import odeint
 from tqdm.auto import tqdm
 
@@ -40,9 +39,7 @@ from pipeline.analysis import (
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
-from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
-    load_tf_names,
     run_decoupler_ulm,
     run_full_grn_inference,
     run_go_enrichment,
@@ -53,14 +50,12 @@ from pipeline.config import Config
 from pipeline.core import (
     build_ot_trajectory_highres,
     load_data,
-    train_autoencoder,
-    train_node,
 )
 from pipeline.core.models import ConditionedODERunner
 from pipeline.core.evaluation import compute_trajectory_metrics
 from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
-from pipeline.models.binn import BINNPredictor, MaskedLinear, train_binn_model
+from pipeline.models.binn import BINNPredictor, MaskedLinear
 from pipeline.utils import Logger
 from pipeline.visualization import (
     plot_cluster_markers_multi_gene_boxplot,
@@ -357,7 +352,7 @@ class NeuralODEPipeline:
             self.logger.info("Skipping model training, loading models...")
             from pipeline.core.models import TimeAwareTransformer, TimeAwareAutoencoder, VariationalAutoencoder, RobustCellAutoencoder
             from pipeline.core.models import ConditionedTimeAwareTransformer, ConditionedTimeAwareAutoencoder, ConditionedAutoencoder
-            from pipeline.core.models import VectorFieldNet, ConditionedVectorFieldNet, ConditionedODERunner
+            from pipeline.core.models import VectorFieldNet, ConditionedVectorFieldNet
             
             load_dir = self.cfg.model_load_dir if getattr(self.cfg, "model_load_dir", None) else checkpoint_dir
             
@@ -691,20 +686,20 @@ class NeuralODEPipeline:
                         )
                         
                         if self.cfg.outputs.cache_distance_matrix and os.path.exists(distance_matrix_cache_pos_path) and os.path.exists(distance_matrix_cache_vel_path) and os.path.exists(distance_matrix_cache_acc_path):
-                            self.logger.info(f"Loading cached distance matrices for position, velocity, and acceleration...")
+                            self.logger.info("Loading cached distance matrices for position, velocity, and acceleration...")
                             distance_matrix_pos = np.load(distance_matrix_cache_pos_path)
                             distance_matrix_vel = np.load(distance_matrix_cache_vel_path)
                             distance_matrix_acc = np.load(distance_matrix_cache_acc_path)
                         else:
-                            self.logger.info(f"Computing distance matrix for position...")
+                            self.logger.info("Computing distance matrix for position...")
                             distance_matrix_pos = (
                                 analyzer.compute_integrated_kinematic_distance_closed(x_traj)
                             )
-                            self.logger.info(f"Computing distance matrix for velocity...")
+                            self.logger.info("Computing distance matrix for velocity...")
                             distance_matrix_vel = (
                                 analyzer.compute_integrated_kinematic_distance_closed(v_traj)
                             )
-                            self.logger.info(f"Computing distance matrix for acceleration...")
+                            self.logger.info("Computing distance matrix for acceleration...")
                             distance_matrix_acc = (
                                 analyzer.compute_integrated_kinematic_distance_closed(a_traj)
                             )
@@ -714,7 +709,7 @@ class NeuralODEPipeline:
                                     np.save(distance_matrix_cache_pos_path, distance_matrix_pos)
                                     np.save(distance_matrix_cache_vel_path, distance_matrix_vel)
                                     np.save(distance_matrix_cache_acc_path, distance_matrix_acc)
-                                    self.logger.info(f"Saved distance matrices to cache.")
+                                    self.logger.info("Saved distance matrices to cache.")
 
                         distance_matrix = (
                             distance_matrix_pos + distance_matrix_vel + distance_matrix_acc
@@ -1668,7 +1663,7 @@ class NeuralODEPipeline:
                                         self.logger.warning(
                                             f"Kinematic Pathway Velocity plot failed: {e}"
                                         )
-                            except Exception as e:
+                            except Exception:
                                 self.logger.error(
                                     f"GO enrichment failed:\n{traceback.format_exc()}"
                                 )
@@ -1691,7 +1686,7 @@ class NeuralODEPipeline:
                             run_decoupler_ulm(grn_adata, grn_out_dir, net_source="progeny")
 
                             self.logger.info("Saved decoupler results to grn/")
-                        except Exception as e:
+                        except Exception:
                             self.logger.error(
                                 f"decoupler analysis failed:\n{traceback.format_exc()}"
                             )
@@ -1730,7 +1725,7 @@ class NeuralODEPipeline:
                                     self.logger.warning(
                                         f"GRN Phase Portrait visualization failed: {e}"
                                     )
-                        except Exception as e:
+                        except Exception:
                             self.logger.error(
                                 f"GRN visualization failed:\n{traceback.format_exc()}"
                             )
@@ -1744,12 +1739,12 @@ class NeuralODEPipeline:
                         try:
                             plot_enrichment_map(go_res, grn_out_dir)
                             self.logger.info("Saved GO enrichment map")
-                        except Exception as e:
+                        except Exception:
                             self.logger.error(
                                 f"Enrichment map visualization failed:\n{traceback.format_exc()}"
                             )
 
-                except Exception as e:
+                except Exception:
                     self.logger.error(
                         f"GRN inference pipeline failed:\n{traceback.format_exc()}"
                     )

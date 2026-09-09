@@ -1,7 +1,6 @@
 with open("pipeline/config.py", "r") as f:
     config_content = f.read()
 
-import re
 config_content = config_content.replace(
     "filter_low_variance: bool = True\n    variance_percentile: float = 30.0",
     "filter_low_variance: bool = True\n    variance_percentile: float = 30.0\n    filter_mitochondrial_genes: bool = True"

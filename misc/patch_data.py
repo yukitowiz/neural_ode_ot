@@ -150,7 +150,6 @@ new_batch_correction = """        # (事前準備) age_group 共変量の作成
                 print(f"Failed exact post-correction eval: {e}")
 """
 
-import re
 # Use regex to find the block between "        # 1. Batch Correction" and "        # 2. Z-score"
 pattern = re.compile(r'        # 1\. Batch Correction.*?        # 2\. Z-score', re.DOTALL)
 content = pattern.sub(new_batch_correction + '\n        # 2. Z-score', content)

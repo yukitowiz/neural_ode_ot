@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.optim as optim
 import numpy as np
 import scanpy as sc
 import anndata
@@ -8,7 +7,6 @@ from torch.utils.data import Dataset, DataLoader
 from torchdiffeq import odeint
 from sklearn.preprocessing import StandardScaler
 from geomloss import SamplesLoss
-import scipy.stats as stats
 import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
 
@@ -44,7 +42,7 @@ class TimeSeriesSingleCellDataset(Dataset):
             self.train_mask = ~np.isin(self.times, hold_out_time)
             self.val_mask = np.isin(self.times, hold_out_time)
             
-            print(f"--- Data Split Report ---")
+            print("--- Data Split Report ---")
             print(f"Held-out time points: {hold_out_time}")
             print(f"Training samples: {sum(self.train_mask)}")
             print(f"Validation samples (Hidden): {sum(self.val_mask)}")
@@ -213,7 +211,7 @@ def validate_interpolation(model, dataset, held_out_time, device):
     print(f"Wasserstein Dist: {w_dist:.4f}")
 
 def validate_perturbation_response(model, control_data, treated_data_true, device):
-    print(f"\n--- Validation 3: Perturbation Response (Control -> Treated) ---")
+    print("\n--- Validation 3: Perturbation Response (Control -> Treated) ---")
     model.eval()
     control_data = control_data.to(device)
     treated_data_true = treated_data_true.to(device)

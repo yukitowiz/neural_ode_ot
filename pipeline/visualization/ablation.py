@@ -99,7 +99,7 @@ def plot_kinematic_ablation_umap(
         sc_age = ax.scatter(umap_embedding[:, 0], umap_embedding[:, 1],
                             c=peak_ages, cmap="turbo", s=15, alpha=0.7)
 
-        ax.set_title(f"Kinematic Trajectory UMAP\n(Colored by Peak Expression Age)", fontsize=14, fontweight="bold")
+        ax.set_title("Kinematic Trajectory UMAP\n(Colored by Peak Expression Age)", fontsize=14, fontweight="bold")
         ax.set_xlabel("UMAP 1")
         ax.set_ylabel("UMAP 2")
 

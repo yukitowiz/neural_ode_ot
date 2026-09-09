@@ -14,9 +14,9 @@ patterns = [
 ]
 
 for p in patterns:
-    print(f"\n======================================")
+    print("\n======================================")
     print(f"RUNNING PATTERN: Scope={p['scope']}, Covs={p['covs']}")
-    print(f"======================================")
+    print("======================================")
     
     cfg = Config()
     cfg.data.use_integrated_data = True
@@ -32,7 +32,7 @@ for p in patterns:
     try:
         load_data(cfg.data)
         print(f"SUCCESS for pattern: {p}")
-    except Exception as e:
+    except Exception:
         import traceback
         traceback.print_exc()
         print(f"FAILED for pattern: {p}")

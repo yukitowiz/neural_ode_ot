@@ -1,4 +1,3 @@
-import re
 
 with open("pipeline/analysis/regional.py", "r") as f:
     content = f.read()

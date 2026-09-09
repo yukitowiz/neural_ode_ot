@@ -1,7 +1,6 @@
 with open("pipeline/visualization/heatmaps.py", "r") as f:
     content = f.read()
 
-import re
 
 # Add filename_suffix parameter
 content = content.replace(

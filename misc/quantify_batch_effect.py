@@ -1,7 +1,6 @@
 import anndata as ad
 import scanpy as sc
 import numpy as np
-import pandas as pd
 from sklearn.metrics import silhouette_score
 import warnings
 warnings.filterwarnings('ignore')

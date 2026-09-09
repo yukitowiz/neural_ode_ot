@@ -1,5 +1,3 @@
-import cuml
-import cupy as cp
 import numpy as np
 from cuml.manifold.umap import UMAP
 import matplotlib.pyplot as plt

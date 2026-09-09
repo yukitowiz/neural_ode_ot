@@ -5,7 +5,6 @@ Analyzes 79 experiments and generates detailed statistical reports
 """
 
 import pandas as pd
-import numpy as np
 import json
 import os
 import re
@@ -524,7 +523,7 @@ class ExperimentAnalyzer:
         if 'nonzero_terms_dist' in sindy_analysis and sindy_analysis['nonzero_terms_dist']:
             nz = sindy_analysis['nonzero_terms_dist']
             if 'stats' in nz:
-                report.append(f"### Nonzero Terms Distribution")
+                report.append("### Nonzero Terms Distribution")
                 report.append(f"- **Mean**: {nz['stats']['mean']:.2f}")
                 report.append(f"- **Median**: {nz['stats']['median']:.2f}")
                 report.append(f"- **Std Dev**: {nz['stats']['std']:.2f}")
@@ -533,7 +532,7 @@ class ExperimentAnalyzer:
         if 'max_coeff_dist' in sindy_analysis and sindy_analysis['max_coeff_dist']:
             mc = sindy_analysis['max_coeff_dist']
             if 'stats' in mc:
-                report.append(f"### Maximum Coefficient Distribution")
+                report.append("### Maximum Coefficient Distribution")
                 report.append(f"- **Mean**: {mc['stats']['mean']:.6f}")
                 report.append(f"- **Median**: {mc['stats']['median']:.6f}")
                 report.append(f"- **Range**: [{mc['stats']['min']:.6f}, {mc['stats']['max']:.6f}]")
@@ -542,13 +541,13 @@ class ExperimentAnalyzer:
         if 'forward_sim_success_rate' in sindy_analysis and sindy_analysis['forward_sim_success_rate']:
             fsr = sindy_analysis['forward_sim_success_rate']
             success_count = sum(1 for v in fsr.values() if v > 0.5)
-            report.append(f"### Forward Simulation Bounded (Success Rate)")
+            report.append("### Forward Simulation Bounded (Success Rate)")
             report.append(f"- **Clusters with >50% Success**: {success_count}/{len(fsr)}")
             report.append("")
 
         if 'trapping_analysis' in sindy_analysis and sindy_analysis['trapping_analysis']:
             trap = sindy_analysis['trapping_analysis']
-            report.append(f"### SINDy Trapping Effect")
+            report.append("### SINDy Trapping Effect")
             report.append(f"- **Trapping Enabled Experiments**: {trap.get('trapping_enabled_count', 0)}")
             report.append(f"- **Trapping EMD Mean**: {trap.get('trapping_emd_mean', 0):.6f}")
             report.append(f"- **Baseline EMD Mean**: {trap.get('baseline_emd_mean', 0):.6f}")

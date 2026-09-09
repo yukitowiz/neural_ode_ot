@@ -1,9 +1,6 @@
 import os
 import torch
 import anndata as ad
-import matplotlib.pyplot as plt
-import numpy as np
-import pickle
 
 out_dir = "exp_031_streamlined_optimal_20260907_131735_1265852_position_leiden_integrated/global"
 

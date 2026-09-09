@@ -1,4 +1,3 @@
-import os
 
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()

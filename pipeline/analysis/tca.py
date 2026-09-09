@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import os
 import warnings
 import pandas as pd
-import numpy as np
 
 try:
     import rpy2.robjects as ro

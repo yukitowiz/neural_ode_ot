@@ -2,11 +2,7 @@
 # 目的: BrainSpanおよびscRNA-seqデータの取得、QC、AnnDataオブジェクトへの変換
 
 import scanpy as sc
-import pandas as pd
-import numpy as np
 import os
-import urllib.request
-from scipy import sparse
 
 # 1. 環境設定とディレクトリ作成
 DATA_DIR = "./data/raw"

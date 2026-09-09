@@ -2,7 +2,6 @@
 # 目的: scVeloを用いた転写ダイナミクスと将来状態の予測
 
 import scvelo as scv
-import scanpy as sc
 
 def run_velocity_analysis(adata_path):
     # 1. データの読み込み（Spliced/Unsplicedカウントが含まれているloomファイル等が必要）

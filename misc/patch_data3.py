@@ -1,7 +1,6 @@
 with open("pipeline/core/data.py", "r") as f:
     content = f.read()
 
-import re
 
 # We need to swap the filter blocks and batch correction blocks.
 # Let's extract the raw code blocks.

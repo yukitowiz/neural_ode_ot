@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import torch
-import numpy as np
 import yaml
 from scipy.interpolate import interp1d
 

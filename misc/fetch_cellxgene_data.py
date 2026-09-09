@@ -1,6 +1,4 @@
 import cellxgene_census
-import scanpy as sc
-import pandas as pd
 
 def fetch_brain_aging_data():
     print("Opening CELLxGENE Census...")

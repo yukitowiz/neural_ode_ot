@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 
 old_block = """            # Also we need ot_trajs[0] and t_continuous for inference. 
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's test set or train set.

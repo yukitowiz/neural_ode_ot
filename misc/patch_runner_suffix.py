@@ -1,7 +1,6 @@
 with open("runners/unified_pipeline_runner.py", "r") as f:
     content = f.read()
 
-import re
 # Find the suffix appending logic
 old_block = """    # Pre-append the model and data suffix to base_out_dir so that regional subfolders are created inside it
     suffix = f"_{cfg.target_name}_{cfg.method_name}"

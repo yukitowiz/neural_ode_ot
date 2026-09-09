@@ -1,5 +1,4 @@
 import scanpy as sc
-import numpy as np
 from sklearn.metrics import silhouette_score
 import warnings
 warnings.filterwarnings('ignore')

@@ -1,8 +1,6 @@
-import sys
 import scanpy as sc
-import pandas as pd
 from pipeline.config import DataConfig
-from pipeline.core.data import load_data, _prepare_and_integrate_data
+from pipeline.core.data import load_data
 
 print("Initializing DataConfig...")
 cfg = DataConfig()

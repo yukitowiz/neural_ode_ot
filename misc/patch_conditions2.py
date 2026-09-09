@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 old_block = """                # If we are doing regional zero-shot inference, we MUST fit the encoder on the FULL dataset
                 # so the condition dimension matches the global model.
                 if getattr(self.cfg.data, "target_region", None) is not None and not getattr(self.cfg.stages, "train_models", True):"""

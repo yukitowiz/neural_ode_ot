@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.optim as optim
 import numpy as np
 import scanpy as sc
 import anndata
@@ -49,7 +48,7 @@ class TimeSeriesSingleCellDataset(Dataset):
             self.train_mask = ~np.isin(self.times, hold_out_time)
             self.val_mask = np.isin(self.times, hold_out_time)
             
-            print(f"--- Data Split Report ---")
+            print("--- Data Split Report ---")
             print(f"Held-out time points: {hold_out_time}")
             print(f"Training samples: {sum(self.train_mask)}")
             print(f"Validation samples (Hidden): {sum(self.val_mask)}")
@@ -186,7 +185,7 @@ def validate_interpolation(model, dataset, held_out_time, device):
     print(f"Gene Trend Corr : {pearson_r:.4f}")
 
 def validate_trajectory_smoothness(model, seed_data, t_start, t_end, device, steps=20):
-    print(f"\n--- Validation 2: Trajectory Smoothness ---")
+    print("\n--- Validation 2: Trajectory Smoothness ---")
     model.eval()
     x_seed = seed_data[:50].to(device) if len(seed_data) > 50 else seed_data.to(device)
     t_eval = torch.linspace(t_start, t_end, steps=steps).to(device)
@@ -204,7 +203,7 @@ def validate_perturbation_response(model, control_data, treated_data_true, devic
     検証シナリオ3: 摂動応答予測 (t=0 -> t=End)
     Control細胞をODEで時間発展させ、Treated状態(t=End)の分布と一致するか検証する。
     """
-    print(f"\n--- Validation 3: Perturbation Response (Control -> Treated) ---")
+    print("\n--- Validation 3: Perturbation Response (Control -> Treated) ---")
     model.eval()
     
     control_data = control_data.to(device)
@@ -235,8 +234,6 @@ def validate_perturbation_response(model, control_data, treated_data_true, devic
 import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
 
-import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
 
 def visualize_results(model, dataset, device):
     """

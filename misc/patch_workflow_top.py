@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 
 # Add import scanpy as sc to the top
 if "import scanpy as sc" not in content:

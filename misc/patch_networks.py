@@ -1,7 +1,6 @@
 with open("pipeline/visualization/networks.py", "r") as f:
     content = f.read()
 
-import re
 
 old_draw_code = """    # Draw nodes
     nx.draw_networkx_nodes(G, pos, node_size=2000, node_color="lightblue", alpha=0.8)

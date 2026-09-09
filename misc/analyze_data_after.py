@@ -1,7 +1,4 @@
-import sys
 import anndata as ad
-import pandas as pd
-import numpy as np
 
 print("Loading data...")
 adata = ad.read_h5ad("data/brain_aging_integrated_filtered.h5ad")

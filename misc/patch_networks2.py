@@ -1,7 +1,6 @@
 with open("pipeline/visualization/networks.py", "r") as f:
     content = f.read()
 
-import re
 
 # We need to replace the whole drawing block to fix the node size logic and pass node_size to edges
 old_block = """    # Calculate out-degree for node sizes (to highlight drivers)

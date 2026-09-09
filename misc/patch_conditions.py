@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 old_block = """        if (getattr(self.cfg.ae, "use_condition", False) or getattr(self.cfg.node, "use_condition", False)) and getattr(self.cfg.node, "condition_columns", None):
             cond_cols = list(self.cfg.node.condition_columns)
             if all(col in adata_train.obs.columns for col in cond_cols):

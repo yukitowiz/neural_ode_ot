@@ -11,16 +11,14 @@ expression space (Genes x Samples). UMAP is used strictly for visual rendering.
 from __future__ import annotations
 
 import os
-import logging
 from pathlib import Path
 import numpy as np
-from scipy.spatial.distance import pdist, squareform
+from scipy.spatial.distance import pdist
 from scipy.cluster.hierarchy import linkage, cophenet, fcluster, dendrogram
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.cm as cm
 
 # cuml for fast GPU dimension reduction
 from cuml.decomposition import PCA as cuPCA

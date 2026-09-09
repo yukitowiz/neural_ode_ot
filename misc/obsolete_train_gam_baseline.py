@@ -13,19 +13,14 @@ Reference:
 
 import argparse
 import os
-import sys
 import json
 import yaml
 from datetime import datetime
-from pathlib import Path
-import io
 
 import numpy as np
 import pandas as pd
 import anndata as ad
-import scanpy as sc
 import scipy.sparse
-import torch
 from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import r2_score
 from tqdm.auto import tqdm
@@ -41,7 +36,7 @@ except ImportError:
 import warnings
 warnings.filterwarnings('ignore')
 
-from target_gene_sets import TARGET_GENE_GROUPS, flatten_target_genes, genes_in_data
+from target_gene_sets import flatten_target_genes
 
 # ==========================================
 # Utilities

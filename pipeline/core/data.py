@@ -4,7 +4,6 @@ import os
 import logging
 import traceback
 import anndata as ad
-from dataclasses import dataclass
 from pathlib import Path
 
 import scanpy as sc
@@ -12,8 +11,6 @@ import pandas as pd
 
 import numpy as np
 import torch
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import silhouette_score
 import matplotlib.pyplot as plt
 
 from pipeline.config import DataConfig

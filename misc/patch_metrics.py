@@ -1,7 +1,6 @@
 with open("pipeline/workflow.py", "r") as f:
     content = f.read()
 
-import re
 
 old_block = """        if self.cfg.stages.evaluate_metrics:
             self.logger.info("Evaluating metrics")
