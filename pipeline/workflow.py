@@ -51,8 +51,6 @@ from pipeline.config import Config
 from pipeline.core import (
     build_ot_trajectory_highres,
     load_data,
-    train_autoencoder,
-    train_node,
 )
 from pipeline.core.models import ConditionedODERunner
 from pipeline.core.evaluation import compute_trajectory_metrics
@@ -802,6 +800,28 @@ class NeuralODEPipeline:
 
                 # ループ直前に元のUMAP座標を退避（ディープコピー推奨）
                 base_umap_embedding = umap_embedding.copy()
+
+                # --- 遺伝子の発現ピーク年齢で色分けしたUMAPを描画 ---
+                try:
+                    from pipeline.visualization.ablation import plot_kinematic_peak_age_umap
+                    t_plot = t_continuous.numpy() if hasattr(t_continuous, "numpy") else np.array(t_continuous)
+
+                    # x_traj_target は shape [genes, T]
+                    x_traj_target = target_trajectory if target_name != "integrated" else target_trajectory[0]
+                    # mean_pred_x として転置 [T, genes] を渡す
+                    mean_pred_x = x_traj_target.T
+
+                    plot_kinematic_peak_age_umap(
+                        mean_pred_x=mean_pred_x,
+                        t_continuous=t_plot,
+                        umap_embedding=base_umap_embedding,
+                        filename=f"kinematic_umap_{target_name}_peak_age_{distance}.png",
+                        out_dir=kinematics_dir,
+                        logger=self.logger
+                    )
+                except Exception as e:
+                    self.logger.warning(f"plot_kinematic_peak_age_umap failed: {e}")
+
                 # 2. 比較する手法の定義 (画像1〜3のクラスタ数に合わせてk=8としています)
                 methods = {
                     # "leiden_precomputed": lambda: analyzer.cluster_leiden(

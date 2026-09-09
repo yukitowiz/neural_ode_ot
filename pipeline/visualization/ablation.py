@@ -72,8 +72,7 @@ def plot_umap(
         ax.grid(True, alpha=0.3)
         save_plot(fig, os.path.join(out_dir, filename))
 
-# TODO
-def plot_kinematic_ablation_umap(
+def plot_kinematic_peak_age_umap(
     mean_pred_x: np.ndarray,
     t_continuous: np.ndarray,
     umap_embedding: np.ndarray,
