@@ -4,6 +4,7 @@ import os
 import warnings
 import traceback
 import logging
+import re
 from typing import Optional
 
 import matplotlib.pyplot as plt
@@ -52,7 +53,6 @@ def plot_kinematic_pathways(go_res_df, adata_train, mean_pred_x, t_plot, out_dir
         raw_genes = row.get(genes_col, "")
         if isinstance(raw_genes, str):
             # ';' や ',' など複数の区切り文字に対応し、余計な空白を削除
-            import re
             genes = [g.strip() for g in re.split(r'[;,]', raw_genes) if g.strip()]
         else:
             genes = list(raw_genes)

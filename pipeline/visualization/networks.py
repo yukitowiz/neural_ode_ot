@@ -3,6 +3,11 @@ from __future__ import annotations
 import os
 import numpy as np
 import matplotlib.pyplot as plt
+try:
+    import networkx as nx
+except ImportError:
+    nx = None
+
 from .base import save_plot
 
 
@@ -16,9 +21,7 @@ def plot_causal_network(
     Visualizes Granger causality matrix as a directed network diagram.
     Significant causal edges (p < p_threshold) are drawn as arrows.
     """
-    try:
-        import networkx as nx
-    except ImportError:
+    if nx is None:
         print("[WARN] networkx not installed; skipping plot_causal_network.")
         return
 

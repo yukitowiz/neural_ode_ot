@@ -78,7 +78,6 @@ def plot_hierarchical_clustermap(
     if not _HAVE_SNS:
         return
 
-    import pandas as pd
     gene_trajs = pred_x_node.mean(axis=1).T  # [genes, T]
 
     # FIX: Calculate variance on raw data

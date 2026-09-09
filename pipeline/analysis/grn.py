@@ -8,6 +8,7 @@ from typing import List
 
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 
 logger = logging.getLogger(__name__)
 
@@ -232,7 +233,6 @@ def run_full_grn_inference(adata, tf_list_path: str, out_dir: str, seed: int = 4
             for n in top_nodes:
                 sub_nodes.update(list(G_grn.successors(n)))
             G_sub = G_grn.subgraph(list(sub_nodes)).copy()
-            import matplotlib.pyplot as plt
             plt.figure(figsize=(8, 8))
             pos = nx.spring_layout(G_sub, k=0.5, seed=seed)
             node_colors = ["red" if n in top_nodes else "skyblue" for n in G_sub.nodes()]

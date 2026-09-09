@@ -2087,7 +2087,6 @@ class NeuralODEPipeline:
                 
                 real_names = None
                 try:
-                    import pickle
                     if os.path.exists(cond_encoder_path):
                         with open(cond_encoder_path, "rb") as f:
                             enc = pickle.load(f)

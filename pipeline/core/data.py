@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import logging
+import traceback
 import anndata as ad
 from dataclasses import dataclass
 from pathlib import Path
@@ -227,9 +228,6 @@ def filter_protein_coding_genes(adata, hgnc_protein_coding_file="data/protein-co
 
 
 def evaluate_combat_artifacts(adata_pre, adata_post, suffix, cfg):
-    import pandas as pd
-    import numpy as np
-    import os
     
     gtex_mask = adata_pre.obs['batch'] == 'GTEx'
     if not gtex_mask.any(): return
@@ -300,7 +298,6 @@ def load_data(cfg: DataConfig):
             adata_brain = adata_brain[:, mask].copy()
 
         # 共通領野（GTExとBrainSpan両方に存在する領野）のみに絞り込む
-        import pandas as pd
         cross_tab = pd.crosstab(adata_brain.obs[cfg.region_column], adata_brain.obs['batch'])
         valid_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
         adata_brain = adata_brain[adata_brain.obs[cfg.region_column].isin(valid_regions)].copy()
@@ -391,7 +388,6 @@ def load_data(cfg: DataConfig):
                 evaluate_combat_artifacts(adata_brain_before_combat, adata_brain, suffix, cfg)
                 
             except Exception as e:
-                import traceback
                 traceback.print_exc()
                 print(f"Failed exact post-correction eval: {e}")
 

@@ -1,6 +1,8 @@
 import argparse
 import os
 import sys
+import copy
+import scanpy as sc
 from datetime import datetime
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -40,8 +42,7 @@ def main():
         cfg.output_dir = args.out_dir
     else:
         config_name = os.path.basename(args.config).replace('.yaml', '') if args.config else 'exp'
-        import os as os_module
-        pid = os_module.getpid()
+        pid = os.getpid()
         cfg.output_dir = f"./{config_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{pid}"
 
     # Pre-append the model and data suffix to base_out_dir so that regional subfolders are created inside it
@@ -55,8 +56,6 @@ def main():
 
 
     if getattr(cfg.data, "global_model_regional_inference", False):
-        import copy
-        import scanpy as sc
         
         # 1. Run Global Training
         cfg_global = copy.deepcopy(cfg)
@@ -89,9 +88,6 @@ def main():
                 print(f"[ERROR] Inference failed for region {region}: {e}")
 
     elif getattr(cfg.data, "run_per_region", False):
-
-        import copy
-        import scanpy as sc
         
         # 1. Run Global
         cfg_global = copy.deepcopy(cfg)
