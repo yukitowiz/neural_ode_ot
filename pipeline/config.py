@@ -267,7 +267,9 @@ class DiscoveryConfig:
 
 @dataclass
 class StagesConfig:
-    core: bool = True  # Phase 1: Data, OT, NODE, Trajectory Simulation & Decoding
+    train_models: bool = True
+    run_inference: bool = True
+    evaluate_metrics: bool = True
     downstream: bool = True  # Phase 2: Downstream Analysis (Kinematics, SINDy, GRN, BINN, etc.)
     # Fine-grained controls for downstream
     clustering: bool = True
@@ -320,6 +322,10 @@ def _read_structured(path: str) -> dict[str, Any]:
 
 
 def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    # 0. pop metadata keys that are not in Config
+    payload.pop("name", None)
+    payload.pop("notes", None)
+
     # 1. gene_filtering block -> data.filtering
     if "gene_filtering" in payload:
         gf = payload.pop("gene_filtering")
@@ -407,4 +413,6 @@ def _merge_config(obj: Any, payload: dict[str, Any]) -> Any:
                 _merge_config(current, value)
             else:
                 setattr(obj, key, value)
+        else:
+            raise ValueError(f"Unknown configuration key '{key}' for {obj.__class__.__name__}")
     return obj

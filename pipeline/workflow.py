@@ -294,7 +294,7 @@ class NeuralODEPipeline:
                 )
 
                 if (
-                    not getattr(self.cfg.stages, "core", True)
+                    not getattr(self.cfg.stages, "train_models", True)
                     and enc_path
                     and os.path.exists(enc_path)
                 ):
@@ -305,7 +305,7 @@ class NeuralODEPipeline:
                     # so the condition dimension matches the global model.
                     if (
                         getattr(self.cfg.data, "target_region", None) is not None
-                        and not getattr(self.cfg.stages, "core", True)
+                        and not getattr(self.cfg.stages, "train_models", True)
                         and getattr(
                             self.cfg.data, "global_model_regional_inference", False
                         )
@@ -402,7 +402,7 @@ class NeuralODEPipeline:
         # Step 1.2: Optimal Transport (OT) Alignment & Step 1.3: Neural ODE (NODE) Training
         # (Autoencoder training is also wrapped here)
         # ------------------------------------------------------------------
-        if self.cfg.stages.core:
+        if getattr(self.cfg.stages, "train_models", True):
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
             ae_model, z_train = train_autoencoder(
                 x_train,
@@ -528,7 +528,7 @@ class NeuralODEPipeline:
             # Also we need ot_trajs[0] and t_continuous for inference.
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
             # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
-            if getattr(self.cfg.stages, "core", True):
+            if getattr(self.cfg.stages, "run_inference", True):
                 self.logger.info(
                     "Building initial state for inference from current dataset..."
                 )
@@ -585,7 +585,7 @@ class NeuralODEPipeline:
         # ------------------------------------------------------------------
         # Step 1.4: Trajectory Simulation
         # ------------------------------------------------------------------
-        if getattr(self.cfg.stages, "core", True):
+        if getattr(self.cfg.stages, "run_inference", True):
             self.logger.info("Running NODE inference")
             t_continuous = torch.linspace(
                 t_train.min().item(),
@@ -729,7 +729,7 @@ class NeuralODEPipeline:
                     scoring_method=method,
                 )
 
-        if self.cfg.stages.core:
+        if getattr(self.cfg.stages, "evaluate_metrics", True):
             self.logger.info("Evaluating metrics on training data")
             metrics = compute_all_metrics(pred_x_node, x_train.numpy())
 
