@@ -14,10 +14,10 @@ adata = sc.read("./data/processed/sc_cortex_processed.h5ad")
 # 2. 可塑性関連遺伝子セットの定義 (Literature-based)
 # 参考文献 等から選定
 PLASTICITY_GENES = {
-    'Synaptic_Plasticity':,
-    'Immediate_Early_Genes':,
-    'Inhibitory_Plasticity':,
-    'Neurogenesis':
+    'Synaptic_Plasticity': [],
+    'Immediate_Early_Genes': [],
+    'Inhibitory_Plasticity': [],
+    'Neurogenesis': []
 }
 
 def calculate_plasticity_scores(adata, gene_sets):
@@ -42,7 +42,7 @@ def analyze_age_correlations(adata):
         np.random.seed(42)
         adata.obs['age'] = np.random.randint(0, 80, size=adata.n_obs)
     
-    results =
+    results = {}
     score_cols = [col for col in adata.obs.columns if col.startswith('score_')]
     
     for score in score_cols:

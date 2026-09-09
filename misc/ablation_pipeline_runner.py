@@ -250,7 +250,7 @@ def build_default_configs() -> List[Dict[str, Any]]:
     thresholds = [1e-2, 1e-3, 1e-4]
     diffs = ["smoothed", "finite"]
     scales = [True, False]
-    degrees = [1, 2]
+    
 
     # we construct a reasonable small cross of params (not full Cartesian to save time)
     for thr in thresholds:

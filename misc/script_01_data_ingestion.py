@@ -13,7 +13,7 @@ os.makedirs(PROCESSED_DIR, exist_ok=True)
 # 2. BrainSpanデータのダウンロード (例: Developmental Transcriptome)
 # 実際のURLはBrainSpan公式サイトのAPIエンドポイントを使用
 def download_brainspan():
-    url = "http://www.brainspan.org/api/v2/well_known_file_download/267666525"
+    # url = "http://www.brainspan.org/api/v2/well_known_file_download/267666525"
     target_path = os.path.join(DATA_DIR, "brainspan_expression.csv")
     if not os.path.exists(target_path):
         print("Downloading BrainSpan data...")

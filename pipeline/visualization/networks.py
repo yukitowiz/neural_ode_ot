@@ -99,7 +99,7 @@ def plot_causal_network(
     nx.draw_networkx_labels(G_plot, pos, font_size=10, font_weight="bold")
 
     # Draw edges: MUST pass node_size so arrows terminate at the boundary
-    edge_draw = nx.draw_networkx_edges(
+    nx.draw_networkx_edges(
         G_plot,
         pos,
         edgelist=list(edges_plot),

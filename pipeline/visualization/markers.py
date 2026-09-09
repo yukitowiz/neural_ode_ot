@@ -586,46 +586,46 @@ def plot_high_kinematic_score_genes(
     t_continuous: np.ndarray,
     out_dir: str,
     top_n_genes=30,
+    scoring_method: str = "peak",
 ) -> None:
     """
-    Line plot of high kinematic score genes over time.
+    Line plot of high kinematic score genes over time using specified scoring method.
+    scoring_method: "peak" (Approach A), "tv" (Approach B), or "accel" (Approach C).
     """
     # ==========================================
     # 1. System Velocity (潜在空間の速度) の計算
     # ==========================================
-    # pred_z_samples: [30, 100, 70, 64] -> MCと細胞で平均 -> [100, 64]
     z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
     t_vals = t_continuous.cpu().numpy()
     dt = np.diff(t_vals)  # [99]
 
-    # zの差分(dz)をとってノルムを計算
     dz = np.diff(z_mean_traj, axis=0)  # [99, 64]
     system_velocity = np.linalg.norm(dz, axis=1) / dt  # [99]
 
-    # 最も可塑性が高い年齢（ピーク）を特定
     peak_idx = np.argmax(system_velocity)
     peak_age = t_vals[peak_idx]
-    print(f"System velocity peaks at age: {peak_age:.2f}")
 
     # ==========================================
     # 2. Gene Velocity (遺伝子発現の速度) の計算
     # ==========================================
-    # mean_pred_x: [100, 56200]
     dx = np.diff(mean_pred_x, axis=0)  # [99, 56200]
     gene_velocity = dx / dt[:, None]  # [99, 56200]
 
     # ==========================================
     # 3. キネマティックスコアの算出
     # ==========================================
-    # アプローチA: ピークキネマティクス (脳が最も変化する時期の速度)
-    kinematic_score_peak = np.abs(gene_velocity[peak_idx, :])
-
-    # アプローチB: 生涯の総変動量 (Total Variation: 軌跡の道のり)
-    kinematic_score_tv = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
-
-    # アプローチC: 最大加速度 (最も急激にスイッチが入る遺伝子)
-    dv = np.diff(gene_velocity, axis=0)  # [98, 56200]
-    kinematic_score_accel = np.max(np.abs(dv), axis=0)
+    if scoring_method == "peak":
+        score = np.abs(gene_velocity[peak_idx, :])
+        score_label = "Peak Velocity (Approach A)"
+    elif scoring_method == "tv":
+        score = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
+        score_label = "Total Variation (Approach B)"
+    elif scoring_method == "accel":
+        dv = np.diff(gene_velocity, axis=0)
+        score = np.max(np.abs(dv), axis=0)
+        score_label = "Max Acceleration (Approach C)"
+    else:
+        raise ValueError(f"Unknown scoring_method: {scoring_method}")
 
     top_n_genes_list = list()
     if type(top_n_genes) == int:
@@ -633,12 +633,11 @@ def plot_high_kinematic_score_genes(
     elif type(top_n_genes) == list:
         top_n_genes_list.extend(top_n_genes)
     for top_n_genes in top_n_genes_list:
-        # 今回は「ピーク時の速度(アプローチA)」でランキング
-        n_rank_order = np.argsort(kinematic_score_peak)[::-1]
+        n_rank_order = np.argsort(score)[::-1]
         top_n_gene_names = [
             adata_train.var_names[i] for i in n_rank_order[:top_n_genes]
         ]
-        print(f"Top Kinematic Genes: {top_n_gene_names}")
+        print(f"Top Kinematic Genes ({scoring_method}): {top_n_gene_names}")
 
         # ==========================================
         # 4. 可視化 (プロット関数)
@@ -673,7 +672,7 @@ def plot_high_kinematic_score_genes(
             )
 
         axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
-        axes[1].set_title("Top Driver Genes by Kinematic Score")
+        axes[1].set_title(f"Top Driver Genes by Kinematic Score ({score_label})")
         axes[1].set_xlabel("Age (Time)")
         axes[1].set_ylabel("Decoded Expression Level")
         axes[1].legend()
@@ -682,7 +681,7 @@ def plot_high_kinematic_score_genes(
         plt.tight_layout()
         plt.savefig(
             os.path.join(
-                out_dir, f"kinematic_score_genes_trajectory_top{top_n_genes}.png"
+                out_dir, f"kinematic_score_genes_{scoring_method}_trajectory_top{top_n_genes}.png"
             ),
             dpi=300,
         )

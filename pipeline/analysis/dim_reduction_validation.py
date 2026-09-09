@@ -705,7 +705,7 @@ def evaluate_dimension_reduction(
     # ---- Markdown Report ----
     if logger:
         logger.info("Validation: Generating markdown report")
-    report_path = generate_validation_report(
+    generate_validation_report(
         pca_stats,
         cophenetic_cosine,
         validation_dir,

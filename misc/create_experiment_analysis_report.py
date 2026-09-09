@@ -657,7 +657,7 @@ class ExperimentAnalyzer:
         groups = self.group_by_type()
         groups_perf = self.analyze_group_performance(groups)
         sindy_analysis = self.analyze_sindy_equations()
-        gene_data = self.extract_gene_marker_data()
+        # gene_data = self.extract_gene_marker_data()  # Extracted but not currently used in the report
         comparison = self.compare_baseline_vs_best(rankings)
 
         # Generate reports

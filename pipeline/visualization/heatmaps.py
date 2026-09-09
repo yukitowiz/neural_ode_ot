@@ -347,13 +347,13 @@ def plot_hierarchical_clustermap_sindy_annotated(
     # Only set y-ticks for the actual number of visible rows after clustering
     n_genes_visible = len(ordered_genes)
     if n_genes_visible > 0:
-        tick_positions = np.linspace(
-            0, n_genes_visible - 1, min(n_genes_visible, 20), dtype=int
-        )
-        tick_labels = [
-            ordered_labels[i] if i < len(ordered_labels) else f"Gene {i}"
-            for i in tick_positions
-        ]
+        # tick_positions = np.linspace(
+        #     0, n_genes_visible - 1, min(n_genes_visible, 20), dtype=int
+        # )
+        # tick_labels = [
+        #     ordered_labels[i] if i < len(ordered_labels) else f"Gene {i}"
+        #     for i in tick_positions
+        # ]
         # g.ax_heatmap.set_yticks(tick_positions)
         # g.ax_heatmap.set_yticklabels(tick_labels, fontsize=5)
         g.ax_heatmap.tick_params(axis="y", labelsize=6)

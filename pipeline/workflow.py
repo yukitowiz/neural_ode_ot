@@ -694,15 +694,17 @@ class NeuralODEPipeline:
             )
             return
 
-        if checkpoint_data is not None and "pred_z_samples" in locals():
-            plot_high_kinematic_score_genes(
-                adata_train,
-                pred_z_samples,
-                mean_pred_x,
-                t_continuous,
-                out_dir,
-                top_n_genes=[30, 50, 100],
-            )
+        if getattr(self.cfg.plots, "kinematic_score", True) and "pred_z_samples" in locals() and pred_z_samples is not None:
+            for method in ["peak", "tv", "accel"]:
+                plot_high_kinematic_score_genes(
+                    adata_train,
+                    pred_z_samples,
+                    mean_pred_x,
+                    t_continuous,
+                    out_dir,
+                    top_n_genes=[30, 50, 100],
+                    scoring_method=method,
+                )
 
         # ------------------------------------------------------------------
         # 6. Metrics
