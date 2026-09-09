@@ -260,6 +260,10 @@ class NeuralODEPipeline:
         self.logger.info(
             f"Data loaded: x_train.shape={x_train.shape}, t_train.shape={t_train.shape}, x_test.shape={x_test.shape}, t_test.shape={t_test.shape}"
         )
+        
+        if x_train.shape[0] == 0:
+            self.logger.warning("No cells remaining after filtering for this region. Skipping pipeline.")
+            return {}
         marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
         gene_to_category = {}
         for category, genes in marker_data["categories"].items():

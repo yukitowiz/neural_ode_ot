@@ -329,9 +329,25 @@ def load_data(cfg: DataConfig):
     if filtered_brain_path.exists():
         print(f"Loading previously filtered dataset from {filtered_brain_path}")
         adata_brain = ad.read_h5ad(str(filtered_brain_path))
+        
+        qc_path = Path(filtered_brain_path).with_suffix(".qc.json")
+        if qc_path.exists():
+            import json
+            with open(qc_path, "r") as f:
+                qc_data = json.load(f)
+            print("\n=== Data QC Report ===")
+            print(f"Initial: {qc_data.get('initial_cells')} cells, {qc_data.get('initial_genes')} genes")
+            print(f"Final: {qc_data.get('final_cells')} cells, {qc_data.get('final_genes')} genes")
+            print(f"Kept Regions ({len(qc_data.get('kept_regions', []))}): {qc_data.get('kept_regions')}")
+            print(f"Dropped Regions ({len(qc_data.get('dropped_regions', []))}): {qc_data.get('dropped_regions')}")
+            print("======================\n")
     else:
         print(f"Loading base dataset from {brain_path} and applying filters...")
         adata_brain = ad.read_h5ad(str(brain_path))
+        
+        import json
+        adata_brain_initial_cells = adata_brain.n_obs
+        adata_brain_initial_genes = adata_brain.n_vars
 
         # === 1. 事前フィルタリング ===
         if getattr(cfg.filtering, "filter_protein_coding_genes_file_path", None):
@@ -360,9 +376,27 @@ def load_data(cfg: DataConfig):
             adata_brain.obs[cfg.region_column], adata_brain.obs["batch"]
         )
         valid_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
+        invalid_regions = cross_tab[~(cross_tab > 0).all(axis=1)].index.tolist()
+        
+        qc_report = {
+            "initial_cells": int(adata_brain_initial_cells),
+            "initial_genes": int(adata_brain_initial_genes),
+            "cross_tab_before_filter": cross_tab.to_dict(),
+            "kept_regions": valid_regions,
+            "dropped_regions": invalid_regions
+        }
+        
         adata_brain = adata_brain[
             adata_brain.obs[cfg.region_column].isin(valid_regions)
         ].copy()
+        
+        qc_report["final_cells"] = int(adata_brain.n_obs)
+        qc_report["final_genes"] = int(adata_brain.n_vars)
+        
+        qc_path = Path(filtered_brain_path).with_suffix(".qc.json")
+        with open(qc_path, "w") as f:
+            json.dump(qc_report, f, indent=4)
+        print(f"QC report saved to {qc_path}")
 
         # 1. Batch Correction
         if cfg.use_integrated_data:
