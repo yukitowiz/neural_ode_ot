@@ -330,6 +330,13 @@ def load_data(cfg: DataConfig):
         print(f"Loading previously filtered dataset from {filtered_brain_path}")
         adata_brain = ad.read_h5ad(str(filtered_brain_path))
         
+        qc_csv_path = Path(filtered_brain_path).with_suffix(".qc.csv")
+        if qc_csv_path.exists():
+            qc_df = pd.read_csv(qc_csv_path, index_col=0)
+            print("\n=== Data QC Report ===")
+            print(qc_df[["Initial", "Final"]])
+            print("======================\n")
+        
         qc_path = Path(filtered_brain_path).with_suffix(".qc.json")
         if qc_path.exists():
             import json
@@ -349,17 +356,27 @@ def load_data(cfg: DataConfig):
         adata_brain_initial_cells = adata_brain.n_obs
         adata_brain_initial_genes = adata_brain.n_vars
 
+        import json
+        
+        qc_steps = {}
+        def _get_region_counts(ad):
+            return ad.obs[cfg.region_column].value_counts(dropna=False).to_dict()
+            
+        qc_steps["Initial"] = _get_region_counts(adata_brain)
+
         # === 1. 事前フィルタリング ===
         if getattr(cfg.filtering, "filter_protein_coding_genes_file_path", None):
             print("Filtering protein coding genes BEFORE ComBat...")
             adata_brain = filter_protein_coding_genes(
                 adata_brain, cfg.filtering.filter_protein_coding_genes_file_path
             )
+        qc_steps["After_ProteinCoding"] = _get_region_counts(adata_brain)
 
         if getattr(cfg.filtering, "filter_mitochondrial_genes", True):
             print("Filtering mitochondrial genes (MT-) BEFORE ComBat...")
             mt_mask = ~adata_brain.var_names.str.startswith("MT-")
             adata_brain = adata_brain[:, mt_mask].copy()
+        qc_steps["After_MT"] = _get_region_counts(adata_brain)
 
         if getattr(cfg.filtering, "filter_low_variance", True):
             print("Filtering low variance genes BEFORE ComBat...")
@@ -370,48 +387,50 @@ def load_data(cfg: DataConfig):
             )
             mask, _ = filter_low_variance_genes(x_np, cfg.filtering.variance_percentile)
             adata_brain = adata_brain[:, mask].copy()
+        qc_steps["After_Variance"] = _get_region_counts(adata_brain)
 
-        # 共通領野（GTExとBrainSpan両方に存在する領野）のみに絞り込む
+        # Drop cells with NaN region before batch correction
+        valid_mask = adata_brain.obs[cfg.region_column].notna() & (adata_brain.obs[cfg.region_column] != "nan")
+        adata_brain = adata_brain[valid_mask].copy()
+        qc_steps["After_DropNaN"] = _get_region_counts(adata_brain)
+        
+        # Filter by min_cells_per_region
+        min_cells = getattr(cfg, "min_cells_per_region", 50)
+        if min_cells > 0:
+            counts = adata_brain.obs[cfg.region_column].value_counts()
+            valid_count_regions = counts[counts >= min_cells].index.tolist()
+            adata_brain = adata_brain[adata_brain.obs[cfg.region_column].isin(valid_count_regions)].copy()
+            qc_steps[f"After_MinCells_{min_cells}"] = _get_region_counts(adata_brain)
+        
+        # 共通領野（GTExとBrainSpan両方に存在する領野）と独自領野に分ける
         cross_tab = pd.crosstab(
             adata_brain.obs[cfg.region_column], adata_brain.obs["batch"]
         )
-        valid_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
-        invalid_regions = cross_tab[~(cross_tab > 0).all(axis=1)].index.tolist()
+        shared_regions = cross_tab[(cross_tab > 0).all(axis=1)].index.tolist()
+        unique_regions = cross_tab[~(cross_tab > 0).all(axis=1)].index.tolist()
         
-        qc_report = {
-            "initial_cells": int(adata_brain_initial_cells),
-            "initial_genes": int(adata_brain_initial_genes),
-            "cross_tab_before_filter": cross_tab.to_dict(),
-            "kept_regions": valid_regions,
-            "dropped_regions": invalid_regions
-        }
+        retain_unique = getattr(cfg, "retain_unique_regions", False)
+        if not retain_unique:
+            print(f"Dropping {len(unique_regions)} unique regions: {unique_regions}")
+            unique_regions = []
         
-        adata_brain = adata_brain[
-            adata_brain.obs[cfg.region_column].isin(valid_regions)
-        ].copy()
-        
-        qc_report["final_cells"] = int(adata_brain.n_obs)
-        qc_report["final_genes"] = int(adata_brain.n_vars)
-        
-        qc_path = Path(filtered_brain_path).with_suffix(".qc.json")
-        with open(qc_path, "w") as f:
-            json.dump(qc_report, f, indent=4)
-        print(f"QC report saved to {qc_path}")
+        adata_shared = adata_brain[adata_brain.obs[cfg.region_column].isin(shared_regions)].copy()
+        adata_unique = adata_brain[adata_brain.obs[cfg.region_column].isin(unique_regions)].copy()
 
         # 1. Batch Correction
         if cfg.use_integrated_data:
             correction_method = getattr(cfg, "batch_correction_method", "combat")
-            adata_brain_before_combat = adata_brain.copy()
+            adata_shared_before = adata_shared.copy()
 
-            if correction_method == "combat":
+            if correction_method == "combat" and len(shared_regions) > 0:
                 scope = getattr(cfg, "batch_correction_scope", "global")
 
                 if scope == "global":
                     covariates = getattr(cfg, "combat_covariates", [])
-                    print(f"Global ComBat with covariates: {covariates}")
+                    print(f"Global ComBat on shared regions with covariates: {covariates}")
                     if not covariates:
                         covariates = None
-                    sc.pp.combat(adata_brain, key="batch", covariates=covariates)
+                    sc.pp.combat(adata_shared, key="batch", covariates=covariates)
 
                 elif scope == "regional":
                     covariates = [
@@ -419,31 +438,36 @@ def load_data(cfg: DataConfig):
                         for c in getattr(cfg, "combat_covariates", [])
                         if c != "structure_acronym"
                     ]
-                    print(f"Regional ComBat with covariates: {covariates}")
+                    print(f"Regional ComBat on shared regions with covariates: {covariates}")
                     if not covariates:
                         covariates = None
 
                     corrected_adatas = []
-                    for region in valid_regions:
+                    for region in shared_regions:
                         print(f"  Running ComBat for region: {region}")
-                        adata_reg = adata_brain[
-                            adata_brain.obs[cfg.region_column] == region
+                        adata_reg = adata_shared[
+                            adata_shared.obs[cfg.region_column] == region
                         ].copy()
                         sc.pp.combat(adata_reg, key="batch", covariates=covariates)
                         corrected_adatas.append(adata_reg)
 
-                    adata_brain = ad.concat(corrected_adatas)
-                    adata_brain = adata_brain[
-                        adata_brain_before_combat.obs_names
+                    adata_shared = ad.concat(corrected_adatas)
+                    adata_shared = adata_shared[
+                        adata_shared_before.obs_names
                     ].copy()
+                    
             elif correction_method == "none":
-                print(
-                    "Skipping preprocessing batch correction. Relying on downstream models."
-                )
+                print("Skipping preprocessing batch correction. Relying on downstream models.")
+            elif correction_method == "combat":
+                print("No shared regions found for ComBat. Skipping.")
             else:
-                raise ValueError(
-                    f"Unknown batch_correction_method: {correction_method}"
-                )
+                raise ValueError(f"Unknown batch_correction_method: {correction_method}")
+            
+            # 再統合
+            print(f"Re-integrating {adata_unique.n_obs} cells from unique regions...")
+            adata_brain = ad.concat([adata_shared, adata_unique])
+            adata_brain_before_combat = ad.concat([adata_shared_before, adata_unique])
+            
 
             # --- EVALUATE BATCH CORRECTION EFFECT ON EXACT WORKFLOW DATA ---
             try:
@@ -548,6 +572,16 @@ def load_data(cfg: DataConfig):
 
         print(f"Saving filtered dataset to {filtered_brain_path}")
         adata_brain.write(str(filtered_brain_path))
+
+        qc_steps["Final"] = _get_region_counts(adata_brain)
+        
+        qc_df = pd.DataFrame(qc_steps).fillna(0).astype(int)
+        qc_csv_path = Path(filtered_brain_path).with_suffix(".qc.csv")
+        qc_df.to_csv(qc_csv_path)
+        print(f"Detailed QC report saved to {qc_csv_path}")
+        print("\n=== Region Retention Summary ===")
+        print(qc_df[["Initial", "Final"]])
+        print("================================")
 
     # [FIX] Subset by target_region if specified (Moved outside cache block)
     if getattr(cfg, "target_region", None) is not None:

@@ -83,7 +83,8 @@ class DataConfig:
     global_model_regional_inference: bool = False
     region_column: str = "structure_acronym"
     target_region: str | None = None
-
+    retain_unique_regions: bool = False
+    min_cells_per_region: int = 50
 
 @dataclass
 class AutoencoderConfig:
