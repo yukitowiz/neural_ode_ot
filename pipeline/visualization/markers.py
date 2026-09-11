@@ -593,7 +593,7 @@ def plot_high_kinematic_score_genes(
     scoring_method: "peak" (Approach A), "tv" (Approach B), or "accel" (Approach C).
     """
     # ==========================================
-    # 1. System Velocity (潜在空間の速度) の計算
+    # 1. 基本的な速度 (Velocity) の計算
     # ==========================================
     z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
     t_vals = t_continuous.cpu().numpy()
@@ -601,29 +601,61 @@ def plot_high_kinematic_score_genes(
 
     dz = np.diff(z_mean_traj, axis=0)  # [99, 64]
     system_velocity = np.linalg.norm(dz, axis=1) / dt  # [99]
-
-    peak_idx = np.argmax(system_velocity)
-    peak_age = t_vals[peak_idx]
-
-    # ==========================================
-    # 2. Gene Velocity (遺伝子発現の速度) の計算
-    # ==========================================
+    
     dx = np.diff(mean_pred_x, axis=0)  # [99, 56200]
     gene_velocity = dx / dt[:, None]  # [99, 56200]
 
     # ==========================================
-    # 3. キネマティックスコアの算出
+    # 2. 手法ごとの左図 (System Metric) と 右図 (Gene Score) の計算
     # ==========================================
     if scoring_method == "peak":
+        # Left side: System Velocity
+        left_t_vals = t_vals[:-1]
+        left_metric = system_velocity
+        left_title = "System-wide Brain Plasticity ($||dz/dt||$)"
+        left_ylabel = "Latent Velocity"
+        
+        peak_idx = np.argmax(left_metric)
+        peak_age = t_vals[peak_idx]
+        
+        # Right side: Gene Velocity at peak
         score = np.abs(gene_velocity[peak_idx, :])
         score_label = "Peak Velocity (Approach A)"
+        show_peak_line = True
+
     elif scoring_method == "tv":
+        # Left side: Cumulative System Variation
+        left_t_vals = t_vals[:-1]
+        left_metric = np.cumsum(system_velocity * dt)
+        left_title = "Cumulative System Variation ($\int ||dz/dt|| dt$)"
+        left_ylabel = "Cumulative Variation"
+        
+        peak_age = None
+        
+        # Right side: Total Variation of genes
         score = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
         score_label = "Total Variation (Approach B)"
+        show_peak_line = False
+
     elif scoring_method == "accel":
-        dv = np.diff(gene_velocity, axis=0)
-        score = np.max(np.abs(dv), axis=0)
+        # Left side: System Acceleration
+        dt_accel = np.diff(t_vals[:-1])
+        dv_sys = np.diff(system_velocity) # [98]
+        left_metric = np.abs(dv_sys) / dt_accel
+        left_t_vals = t_vals[:-2]
+        left_title = "System-wide Brain Acceleration ($||d^2z/dt^2||$)"
+        left_ylabel = "Latent Acceleration"
+        
+        peak_idx = np.argmax(left_metric)
+        peak_age = left_t_vals[peak_idx]
+        
+        # Right side: Max Acceleration of genes
+        dv_gene = np.diff(gene_velocity, axis=0) # [98, 56200]
+        accel_gene = dv_gene / dt_accel[:, None]
+        score = np.max(np.abs(accel_gene), axis=0)
         score_label = "Max Acceleration (Approach C)"
+        show_peak_line = True
+
     else:
         raise ValueError(f"Unknown scoring_method: {scoring_method}")
 
@@ -644,18 +676,20 @@ def plot_high_kinematic_score_genes(
         # ==========================================
         fig, axes = plt.subplots(1, 2, figsize=(15, 5))
 
-        # --- Plot 1: System Plasticity (脳全体の可塑性の推移) ---
-        axes[0].plot(t_vals[:-1], system_velocity, color="black", linewidth=2)
-        axes[0].axvline(
-            x=peak_age,
-            color="red",
-            linestyle="--",
-            label=f"Peak Plasticity ({peak_age:.1f}y)",
-        )
-        axes[0].set_title("System-wide Brain Plasticity ($||dz/dt||$)")
+        # --- Plot 1: System Metric (左側のシステム指標推移) ---
+        axes[0].plot(left_t_vals, left_metric, color="black", linewidth=2)
+        if show_peak_line and peak_age is not None:
+            axes[0].axvline(
+                x=peak_age,
+                color="red",
+                linestyle="--",
+                label=f"Peak ({peak_age:.1f}y)",
+            )
+        axes[0].set_title(left_title)
         axes[0].set_xlabel("Age (Time)")
-        axes[0].set_ylabel("Latent Velocity")
-        axes[0].legend()
+        axes[0].set_ylabel(left_ylabel)
+        if show_peak_line:
+            axes[0].legend()
         axes[0].grid(True, alpha=0.3)
 
         # --- Plot 2: Top Kinematic Genes (トップ遺伝子の軌跡) ---
@@ -671,7 +705,8 @@ def plot_high_kinematic_score_genes(
                 linewidth=2,
             )
 
-        axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
+        if show_peak_line and peak_age is not None:
+            axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
         axes[1].set_title(f"Top Driver Genes by Kinematic Score ({score_label})")
         axes[1].set_xlabel("Age (Time)")
         axes[1].set_ylabel("Decoded Expression Level")
