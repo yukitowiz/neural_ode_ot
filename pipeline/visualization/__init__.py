@@ -20,6 +20,7 @@ from .markers import (
     plot_target_gene_rank_table,
     plot_similar_genes_correlation_heatmap,
     plot_high_kinematic_score_genes,
+    plot_bifurcated_genes_grid,
 )
 from .ablation import (
     plot_kinematic_ablation_umap,
@@ -55,6 +56,8 @@ from .grn_viz import (
     plot_enrichment_map,
 )
 from .discovery_viz import plot_discovery_pair, plot_discovery_summary_panel
+from .training_curves import plot_training_loss_curves
+from .metrics_summary import plot_trajectory_dynamics_quality, plot_benchmark_radar_chart
 
 __all__ = [
     "save_plot",
@@ -99,4 +102,8 @@ __all__ = [
     "plot_enrichment_map",
     "plot_discovery_pair",
     "plot_discovery_summary_panel",
+    "plot_bifurcated_genes_grid",
+    "plot_training_loss_curves",
+    "plot_trajectory_dynamics_quality",
+    "plot_benchmark_radar_chart",
 ]

@@ -294,6 +294,15 @@ class StagesConfig:
 
 
 @dataclass
+class MLflowConfig:
+    enabled: bool = False
+    experiment_name: str = "brain_aging_neural_ode"
+    tracking_uri: str | None = None
+    run_name: str | None = None
+    log_artifacts: bool = True
+
+
+@dataclass
 class Config:
     stages: StagesConfig = field(default_factory=StagesConfig)
     data: DataConfig = field(default_factory=DataConfig)
@@ -310,6 +319,7 @@ class Config:
     gam: GAMConfig = field(default_factory=GAMConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
+    mlflow: MLflowConfig = field(default_factory=MLflowConfig)
     output_dir: str = "./results_merged"
     model_load_dir: str | None = None
     method_name: str = "leiden"

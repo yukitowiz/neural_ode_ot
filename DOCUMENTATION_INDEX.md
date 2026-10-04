@@ -23,7 +23,15 @@
    - Supercomputer integration (SLURM)
    - **Best for**: "How do I run this?"
 
-3. **[ARCHITECTURE.md](./ARCHITECTURE.md)** (Technical Reference)
+3. **[docs/MLFLOW_GUIDE.md](./docs/MLFLOW_GUIDE.md)** (MLflow Dashboard Reference)
+   - MLflow Web UI setup & launch instructions
+   - UI screen structure (Experiments, Runs table, Run details)
+   - Trajectory dynamics metrics interpretation (smoothness, local_continuity, emd)
+   - Visualizing artifact figures (training loss curves, quality dashboard, bifurcated trajectories)
+   - Multi-method comparative analysis (Compare Runs)
+   - **Best for**: "How do I view and compare results in the browser UI?"
+
+4. **[ARCHITECTURE.md](./ARCHITECTURE.md)** (Technical Reference)
    - Module breakdown
    - Data flow diagram
    - Configuration parameters

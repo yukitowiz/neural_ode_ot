@@ -148,6 +148,20 @@ exp_030_node_sde_strong_20260506_201311_XXXXX/
 └── sindy_best_model.pkl            # Serialized model (if available)
 ```
 
+### 🌐 Web UI Inspection (MLflow Dashboard)
+When MLflow logging is enabled (`mlflow.enabled: true`), all parameters, metrics (`smoothness`, `emd`, `local_continuity`), and high-resolution plots (`training_loss_curves.png`, `trajectory_dynamics_quality.png`, `kinematic_score_genes_*.png`) are automatically synced.
+
+Launch the interactive Web UI dashboard:
+```bash
+# Local / SSH port-forwarding:
+pixi run mlflow ui --port 5000
+
+# Direct remote access (bind to 0.0.0.0):
+pixi run mlflow ui --port 5000 --host 0.0.0.0 --allowed-hosts "*" --cors-allowed-origins "*"
+```
+Open **`http://localhost:5000`** (or `http://<server-ip>:5000`) in your browser. For detailed navigation, metric interpretation, and multi-run comparison techniques, refer to **[`docs/MLFLOW_GUIDE.md`](./docs/MLFLOW_GUIDE.md)**.
+
+
 ## 🔧 Troubleshooting
 
 ### Issue: "Module not found: pipeline"

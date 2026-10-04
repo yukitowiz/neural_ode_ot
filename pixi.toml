@@ -63,6 +63,7 @@ scvelo = ">=0.3.4,<0.4"
 cellxgene-census = ">=1.17.0,<2"
 hdbscan = { version = ">=0.8.44,<0.9", channel = "conda-forge" }
 einops = { version = ">=0.8.2,<0.9", channel = "conda-forge" }
+mlflow = ">=3.16.1,<4"
 
 [pypi-dependencies]
 elpigraph-python = "==0.3.4"

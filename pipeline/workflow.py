@@ -77,6 +77,7 @@ from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear
 from pipeline.utils import Logger
+from pipeline.utils.mlflow_logger import MLflowTracker
 from scipy.interpolate import interp1d
 from sklearn.metrics.pairwise import pairwise_distances
 from pipeline.visualization import plot_umap_kinematic_clusters, plot_causal_network
@@ -119,6 +120,8 @@ from pipeline.visualization import (
     plot_umap_trajectory_with_arrows,
     plot_uncertainty_bands_top_genes,
     save_marker_plots,
+    plot_training_loss_curves,
+    plot_trajectory_dynamics_quality,
 )
 from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
@@ -166,7 +169,16 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
 
             # 3. クラスタ内のすべての点同士の距離行列を計算（高次元で計算！）
             # dist_matrix は [N, N] の形状 (Nはクラスタ内の遺伝子数)
-            dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
+            if torch.cuda.is_available() and len(indices) > 50:
+                try:
+                    c_tensor = torch.as_tensor(
+                        cluster_data, dtype=torch.float32, device="cuda"
+                    )
+                    dist_matrix = torch.cdist(c_tensor, c_tensor).cpu().numpy()
+                except Exception:
+                    dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
+            else:
+                dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
 
             # 4. 各点について、「他のすべての点までの距離の合計」を計算
             sum_dists = dist_matrix.sum(axis=1)
@@ -266,6 +278,21 @@ class NeuralODEPipeline:
         # Print output directory explicitly
         self.logger.info(f"Output directory: {os.path.abspath(out_dir)}")
 
+        # Initialize MLflow tracker
+        tracker = MLflowTracker(getattr(self.cfg, "mlflow", None))
+        run_name = getattr(getattr(self.cfg, "mlflow", None), "run_name", None) or f"{self.cfg.method_name}_{getattr(self.cfg.node, 'trajectory_mode', 'single')}"
+        tracker.start_run(run_name=run_name)
+        tracker.log_params({
+            "target_name": self.cfg.target_name,
+            "method_name": self.cfg.method_name,
+            "training_method": getattr(self.cfg.node, "training_method", "trajectory_matching"),
+            "trajectory_mode": getattr(self.cfg.node, "trajectory_mode", "single"),
+            "learnable_branch_age": getattr(self.cfg.node, "learnable_branch_age", True),
+            "num_branches": getattr(self.cfg.node, "num_branches", 1),
+            "branch_age": getattr(self.cfg.node, "branch_age", 45.0),
+            "sb_diffusion_scale": getattr(self.cfg.node, "sb_diffusion_scale", 0.05),
+        })
+
         # ==================================================================
         # Phase 1: Trajectory Generation (Core Pipeline)
         # ==================================================================
@@ -283,6 +310,7 @@ class NeuralODEPipeline:
         
         if x_train.shape[0] == 0:
             self.logger.warning("No cells remaining after filtering for this region. Skipping pipeline.")
+            tracker.end_run()
             return {}
         marker_data = json.load(open(self.cfg.data.known_plasticity_markers, "r"))
         gene_to_category = {}
@@ -426,14 +454,17 @@ class NeuralODEPipeline:
         # Step 1.2: Optimal Transport (OT) Alignment & Step 1.3: Neural ODE (NODE) Training
         # (Autoencoder training is also wrapped here)
         # ------------------------------------------------------------------
+        ae_hist = None
+        node_hist = None
         if getattr(self.cfg.stages, "train_models", True):
             self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
-            ae_model, z_train = train_autoencoder(
+            ae_model, z_train, ae_hist = train_autoencoder(
                 x_train,
                 t_train,
                 self.cfg.ae,
                 self.cfg.device,
                 conditions=conditions_train,
+                return_history=True,
             )
             self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
@@ -454,12 +485,13 @@ class NeuralODEPipeline:
                 self.logger.info(
                     f"Training Vector Field with Flow Matching (trajectory_mode={self.cfg.node.trajectory_mode})"
                 )
-                node_model = train_flow_matching(
+                node_model, node_hist = train_flow_matching(
                     couplings,
                     self.cfg.node,
                     latent_dim=z_train.shape[1],
                     device=self.cfg.device,
                     conditions=conditions_train,
+                    return_history=True,
                 )
                 ot_trajs = [torch.tensor(couplings[0][0], dtype=torch.float32)]
                 c_binned_0 = (
@@ -484,13 +516,14 @@ class NeuralODEPipeline:
                 )
 
                 self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
-                node_model = train_node(
+                node_model, node_hist = train_node(
                     ot_trajs[0],
                     t_binned,
                     ot_trajs,
                     self.cfg.node,
                     self.cfg.device,
                     conditions=c_binned_0,
+                    return_history=True,
                 )
 
             # Save model checkpoints
@@ -503,6 +536,15 @@ class NeuralODEPipeline:
                     node_model.state_dict(),
                     os.path.join(checkpoint_dir, "node_model.pt"),
                 )
+
+            # Plot training loss curves
+            try:
+                curves_path = plot_training_loss_curves(ae_hist, node_hist, plots_dir)
+                if curves_path:
+                    self.logger.info(f"Training loss curves saved to {curves_path}")
+                    tracker.log_artifact(curves_path)
+            except Exception as e:
+                self.logger.warning(f"Failed to plot training loss curves: {e}")
         else:
             self.logger.info("Skipping model training, loading models...")
 
@@ -670,6 +712,7 @@ class NeuralODEPipeline:
             )
             sigma = getattr(self.cfg.node, "sb_diffusion_scale", 0.05)
 
+            # c_binned_0 comes from OT alignment (initial snapshot donor conditions).
             # Sample branch 0 (baseline trajectory)
             pred_z_samples = _sample_node_predictions(
                 node_model,
@@ -822,6 +865,7 @@ class NeuralODEPipeline:
             self.logger.warning(
                 "No trajectory predictions available. Skipping downstream evaluation stages."
             )
+            tracker.end_run()
             return {
                 "metrics": metrics,
                 "autoencoder": ae_model,
@@ -917,6 +961,29 @@ class NeuralODEPipeline:
             except Exception as e:
                 self.logger.debug(f"Saving metrics.json failed: {e}")
 
+            # Plot trajectory dynamics quality dashboard
+            try:
+                qual_path = plot_trajectory_dynamics_quality(
+                    metrics, pred_x_node, t_continuous, plots_dir
+                )
+                if qual_path:
+                    self.logger.info(f"Trajectory dynamics quality saved to {qual_path}")
+                    tracker.log_artifact(qual_path)
+            except Exception as e:
+                self.logger.warning(f"Failed to plot trajectory dynamics quality: {e}")
+
+            # Log numerical metrics to MLflow
+            try:
+                tracker.log_metrics(
+                    {
+                        k: float(v)
+                        for k, v in metrics.items()
+                        if isinstance(v, (int, float, np.number)) and not np.isnan(v)
+                    }
+                )
+            except Exception as e:
+                self.logger.warning(f"Failed to log metrics to MLflow: {e}")
+
 
         if self.cfg.stages.clustering:
             criterion = getattr(self.cfg.clustering, "novel_marker_criterion", "variance")
@@ -1001,6 +1068,7 @@ class NeuralODEPipeline:
 
         if not getattr(self.cfg.stages, "downstream", True):
             self.logger.info("Skipping Phase 2 (downstream=False).")
+            tracker.end_run()
             plt.close("all")
             return {
                 "metrics": metrics,
@@ -2649,6 +2717,7 @@ class NeuralODEPipeline:
         except Exception as e:
             self.logger.error(f"Downstream Analysis script failed: {e}")
 
+        tracker.end_run()
         plt.close("all")
         return {
             "metrics": metrics,

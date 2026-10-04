@@ -361,7 +361,15 @@ def train_autoencoder(
     x_all: torch.Tensor | None = None,
     t_all: torch.Tensor | None = None,
     conditions: torch.Tensor | None = None,
+    return_history: bool = False,
 ):
+
+    history: dict[str, list[float]] = {
+        "pretrain_loss": [],
+        "finetune_recon": [],
+        "finetune_cov": [],
+        "finetune_total": [],
+    }
 
     input_dim = x_train.shape[1]
     if cfg.use_condition and conditions is not None:
@@ -432,6 +440,7 @@ def train_autoencoder(
                 else:
                     recon = model.decode(z)
                 loss = F.smooth_l1_loss(recon, xa)
+            history["pretrain_loss"].append(float(loss.item()))
             loss.backward()
             opt_pre.step()
 
@@ -447,11 +456,12 @@ def train_autoencoder(
         opt_ft.zero_grad()
         if is_vae:
             recon, mu, logvar, z = model(xt)
-            loss = F.smooth_l1_loss(recon, xt)
+            loss_recon = F.smooth_l1_loss(recon, xt)
             loss_kl = (
                 -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xt.size(0)
             )
-            loss = loss + 0.01 * loss_kl
+            loss = loss_recon + 0.01 * loss_kl
+            history["finetune_recon"].append(float(loss_recon.item()))
         else:
             if cfg.use_condition and conditions is not None:
                 if is_transformer:
@@ -464,15 +474,21 @@ def train_autoencoder(
                 recon = model.decode(z, conditions.to(device))
             else:
                 recon = model.decode(z)
-            loss = F.smooth_l1_loss(recon, xt)
+            loss_recon = F.smooth_l1_loss(recon, xt)
+            loss = loss_recon
+            history["finetune_recon"].append(float(loss_recon.item()))
 
+        cov_val = 0.0
         if cfg.use_covariance_loss:
             # Using the optimized version in losses.py
-            loss = loss + correlation_preservation_loss(
+            c_loss = correlation_preservation_loss(
                 recon.squeeze(0) if is_transformer else recon,
                 xt.squeeze(0) if is_transformer else xt,
                 cfg.cov_loss_weight,
             )
+            cov_val = float(c_loss.item())
+            loss = loss + c_loss
+        history["finetune_cov"].append(cov_val)
 
         if cfg.use_distribution_matching and not is_vae:
             z_flat = z.reshape(-1, z.shape[-1])
@@ -481,6 +497,7 @@ def train_autoencoder(
                 z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight
             )
 
+        history["finetune_total"].append(float(loss.item()))
         loss.backward()
         opt_ft.step()
 
@@ -504,6 +521,9 @@ def train_autoencoder(
                 )
         else:
             z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
+
+    if return_history:
+        return model, z_train, history
     return model, z_train
 
 
@@ -514,7 +534,10 @@ def train_node(
     cfg: NodeConfig,
     device: str = "cpu",
     conditions: torch.Tensor | None = None,
+    return_history: bool = False,
 ):
+
+    history: dict[str, list[float]] = {"loss": []}
 
     if cfg.use_condition and conditions is not None:
         node_vf = ConditionedVectorFieldNet(
@@ -602,8 +625,12 @@ def train_node(
             penalty = torch.norm(node_vf.fc.weight * (1.0 - prior_mask), p=1)
             loss = loss + cfg.prior_penalty_weight * penalty
 
+        history["loss"].append(float(loss.item()))
         loss.backward()
         opt.step()
+
+    if return_history:
+        return node_vf, history
     return node_vf
 
 
@@ -658,7 +685,8 @@ def train_flow_matching(
     latent_dim: int,
     device: str = "cpu",
     conditions: torch.Tensor | None = None,
-) -> nn.Module:
+    return_history: bool = False,
+) -> nn.Module | tuple[nn.Module, dict[str, list[float]]]:
     """
     Simulation-free Flow Matching / Schrödinger Bridge matching training routine.
     Supports:
@@ -667,6 +695,13 @@ def train_flow_matching(
       - Axis 2-B: Branched Schrödinger Bridge (Brownian Bridge noise addition)
     """
     import numpy as np
+
+    history: dict[str, list[float]] = {
+        "loss": [],
+        "branch0_loss": [],
+        "branch1_loss": [],
+        "branch_age_history": [],
+    }
 
     is_branched = cfg.trajectory_mode in ("branched_mixture", "branched_sb")
     is_sb = cfg.trajectory_mode == "branched_sb"
@@ -701,6 +736,8 @@ def train_flow_matching(
     ):
         optimizer.zero_grad()
         epoch_loss = torch.tensor(0.0, device=device)
+        ep_b0 = 0.0
+        ep_b1 = 0.0
 
         # Iterate over all adjacent age snapshots
         for z1, z2, t1, t2, P, _, _ in couplings:
@@ -737,12 +774,16 @@ def train_flow_matching(
             if is_branched:
                 # Train branches: branch 0 is baseline/trunk path, branch 1 is alternate/diverged path
                 pred_v_0 = model(t_interp, z_t, branch_idx=0)
-                loss_step = F.mse_loss(pred_v_0, target_v)
+                l0 = F.mse_loss(pred_v_0, target_v)
+                loss_step = l0
+                ep_b0 += float(l0.item())
 
-                if cfg.num_branches > 1 and float(t2) > cfg.branch_age:
-                    # Provide slight perturbation to branch 1 target to break symmetry if unsupervised
+                if cfg.num_branches > 1 and float(t2) > getattr(model, "branch_age", torch.tensor(cfg.branch_age)).item():
+                    # Train branch 1 on divergent donor dynamics; backpropagates gradient to branch_age if learnable
                     pred_v_1 = model(t_interp, z_t, branch_idx=1)
-                    loss_step = loss_step + F.mse_loss(pred_v_1, target_v)
+                    l1 = F.mse_loss(pred_v_1, target_v)
+                    loss_step = loss_step + l1
+                    ep_b1 += float(l1.item())
             else:
                 pred_v = model(t_interp, z_t)
                 loss_step = F.mse_loss(pred_v, target_v)
@@ -752,5 +793,14 @@ def train_flow_matching(
         epoch_loss.backward()
         optimizer.step()
 
+        history["loss"].append(float(epoch_loss.item()))
+        if is_branched:
+            history["branch0_loss"].append(ep_b0 / max(len(couplings), 1))
+            history["branch1_loss"].append(ep_b1 / max(len(couplings), 1))
+            if hasattr(model, "branch_age"):
+                history["branch_age_history"].append(float(model.branch_age.item()))
+
+    if return_history:
+        return model, history
     return model
 
