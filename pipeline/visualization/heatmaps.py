@@ -401,3 +401,210 @@ def plot_hierarchical_clustermap_sindy_annotated(
         bbox_inches="tight",
     )
     plt.close(g.fig)
+
+
+def plot_hierarchical_clustermap_stratified_sindy_annotated(
+    pred_x_node: np.ndarray,
+    adata_train,
+    out_dir: str,
+    cluster_labels: np.ndarray | None = None,
+    sindy_cluster_results: dict | None = None,
+    n_per_category: int = 40,
+    metric: str = "euclidean",
+    filename_suffix: str = "",
+) -> None:
+    """Option A: Stratified clustermap selecting equal numbers (e.g. 40 each) of
+    Developmental Decrease, Aging Increase, and Transient Dynamic genes.
+    """
+    if not _HAVE_SNS:
+        return
+
+    gene_trajs = pred_x_node.mean(axis=1).T  # [G, T]
+    raw_gene_vars = np.var(gene_trajs, axis=1)
+    var_names = np.array(adata_train.var_names)
+
+    T = gene_trajs.shape[1]
+    t0 = gene_trajs[:, 0]
+    t_mid = gene_trajs[:, max(1, T // 5)]  # ~adolescence/early adulthood
+    t_end = gene_trajs[:, -1]
+
+    diff_overall = t_end - t0
+    diff_adult = t_end - t_mid
+
+    dec_mask = diff_overall < -0.3
+    inc_mask = (diff_overall > 0.3) | (diff_adult > 0.25)
+    peak_score = np.abs(t_mid - 0.5 * (t0 + t_end))
+    transient_mask = (~dec_mask) & (~inc_mask)
+
+    top_dec = np.where(dec_mask)[0][
+        np.argsort(raw_gene_vars[dec_mask])[-n_per_category:][::-1]
+    ]
+    top_inc = np.where(inc_mask)[0][
+        np.argsort(raw_gene_vars[inc_mask])[-n_per_category:][::-1]
+    ]
+    transient_metric = peak_score[transient_mask] * np.sqrt(
+        raw_gene_vars[transient_mask]
+    )
+    top_transient = np.where(transient_mask)[0][
+        np.argsort(transient_metric)[-n_per_category:][::-1]
+    ]
+
+    selected_idx = np.concatenate([top_dec, top_inc, top_transient])
+    gene_names = list(var_names[selected_idx])
+
+    scaler = StandardScaler()
+    gene_norm = scaler.fit_transform(gene_trajs.T).T
+    subset = gene_norm[selected_idx]
+
+    pattern_labels = (
+        ["Developmental Decrease"] * len(top_dec)
+        + ["Aging Increase"] * len(top_inc)
+        + ["Transient Dynamic"] * len(top_transient)
+    )
+    pattern_palette = {
+        "Developmental Decrease": "#e74c3c",
+        "Aging Increase": "#3498db",
+        "Transient Dynamic": "#2ecc71",
+    }
+
+    row_colors_dict: dict[str, list] = {
+        "Pattern": [pattern_palette[p] for p in pattern_labels]
+    }
+
+    if cluster_labels is not None and len(cluster_labels) > int(selected_idx.max()):
+        top_labels = np.asarray(cluster_labels)[selected_idx]
+        unique_labels = sorted({int(v) for v in top_labels.tolist()})
+        palette = sns.color_palette("tab20", n_colors=max(len(unique_labels), 1))
+        color_lookup = {
+            label: palette[i % len(palette)] for i, label in enumerate(unique_labels)
+        }
+        row_colors_dict["Kinematic cluster"] = [
+            color_lookup[int(lbl)] for lbl in top_labels
+        ]
+
+    row_colors = pd.DataFrame(row_colors_dict, index=gene_names)
+    df = pd.DataFrame(subset, index=gene_names, columns=[f"T{i}" for i in range(T)])
+
+    g = sns.clustermap(
+        df,
+        metric=metric,
+        cmap="vlag",
+        center=0,
+        z_score=None,
+        col_cluster=False,
+        row_cluster=True,
+        row_colors=row_colors,
+        figsize=(15, 14),
+        cbar_kws={"label": "Row Z-score"},
+    )
+    g.ax_heatmap.set_title(
+        "Time-Ordered Stratified Clustermap (40 Each)", pad=18, fontweight="bold"
+    )
+    g.ax_heatmap.set_xlabel("Timepoint")
+    g.ax_heatmap.set_ylabel("Gene")
+    g.ax_heatmap.tick_params(axis="y", labelsize=6)
+    g.fig.suptitle(
+        f"Stratified Hierarchical Clustermap ({len(top_dec)} Dec / {len(top_inc)} Inc / {len(top_transient)} Trans, Total {len(gene_names)})",
+        fontsize=15,
+        fontweight="bold",
+        y=1.02,
+    )
+    os.makedirs(out_dir, exist_ok=True)
+    g.savefig(
+        os.path.join(
+            out_dir,
+            f"hierarchical_clustermap_stratified_sindy_annotated{filename_suffix}.png",
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
+    plt.close(g.fig)
+
+
+def plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated(
+    pred_x_node: np.ndarray,
+    adata_train,
+    out_dir: str,
+    cluster_labels: np.ndarray | None = None,
+    sindy_cluster_results: dict | None = None,
+    target_total: int = 120,
+    metric: str = "euclidean",
+    filename_suffix: str = "",
+) -> None:
+    """Option B: Balanced clustermap selecting representative high-variance genes
+    equally from each Kinematic Cluster.
+    """
+    if not _HAVE_SNS or cluster_labels is None:
+        return
+
+    gene_trajs = pred_x_node.mean(axis=1).T  # [G, T]
+    raw_gene_vars = np.var(gene_trajs, axis=1)
+    var_names = np.array(adata_train.var_names)
+    T = gene_trajs.shape[1]
+
+    cluster_labels_arr = np.asarray(cluster_labels)
+    unique_clusters = sorted(list(set(cluster_labels_arr)))
+    if len(unique_clusters) == 0:
+        return
+
+    per_cluster = max(1, target_total // len(unique_clusters))
+    selected_idx_list = []
+    for c in unique_clusters:
+        c_genes = np.where(cluster_labels_arr == c)[0]
+        if len(c_genes) == 0:
+            continue
+        c_sorted = c_genes[np.argsort(raw_gene_vars[c_genes])[::-1]]
+        selected_idx_list.extend(c_sorted[:per_cluster].tolist())
+
+    selected_idx = np.array(selected_idx_list)
+    gene_names = list(var_names[selected_idx])
+
+    scaler = StandardScaler()
+    gene_norm = scaler.fit_transform(gene_trajs.T).T
+    subset = gene_norm[selected_idx]
+
+    top_labels = cluster_labels_arr[selected_idx]
+    palette = sns.color_palette("tab20", n_colors=max(len(unique_clusters), 1))
+    color_lookup = {
+        label: palette[i % len(palette)] for i, label in enumerate(unique_clusters)
+    }
+    row_colors = pd.DataFrame(
+        {"Kinematic cluster": [color_lookup[int(lbl)] for lbl in top_labels]},
+        index=gene_names,
+    )
+    df = pd.DataFrame(subset, index=gene_names, columns=[f"T{i}" for i in range(T)])
+
+    g = sns.clustermap(
+        df,
+        metric=metric,
+        cmap="vlag",
+        center=0,
+        z_score=None,
+        col_cluster=False,
+        row_cluster=True,
+        row_colors=row_colors,
+        figsize=(15, 14),
+        cbar_kws={"label": "Row Z-score"},
+    )
+    g.ax_heatmap.set_title(
+        "Time-Ordered Kinematic Balanced Clustermap", pad=18, fontweight="bold"
+    )
+    g.ax_heatmap.set_xlabel("Timepoint")
+    g.ax_heatmap.set_ylabel("Gene")
+    g.ax_heatmap.tick_params(axis="y", labelsize=6)
+    g.fig.suptitle(
+        f"Kinematic-Balanced Hierarchical Clustermap ({len(unique_clusters)} Clusters, Total {len(gene_names)} Genes)",
+        fontsize=15,
+        fontweight="bold",
+        y=1.02,
+    )
+    os.makedirs(out_dir, exist_ok=True)
+    g.savefig(
+        os.path.join(
+            out_dir,
+            f"hierarchical_clustermap_kinematic_balanced_sindy_annotated{filename_suffix}.png",
+        ),
+        dpi=300,
+        bbox_inches="tight",
+    )
+    plt.close(g.fig)

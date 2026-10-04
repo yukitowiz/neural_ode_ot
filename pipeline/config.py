@@ -138,6 +138,8 @@ class NodeConfig:
     use_condition: bool = False
     condition_columns: list[str] = field(default_factory=lambda: ["structure_acronym"])
 
+    batch_size: int = 64
+
     # --- Training Method (Axis 1: OT-FM) ---
     training_method: str = "trajectory_matching"  # "trajectory_matching" (legacy), "flow_matching" (Axis 1)
     ot_coupling_reg: float = 0.05

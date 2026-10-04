@@ -1,4 +1,5 @@
 from __future__ import annotations
+import numpy as np
 import pandas as pd
 
 import warnings
@@ -678,61 +679,143 @@ def train_node(
         params += list(diffusion_net.parameters())
 
     opt = optim.Adam(params, lr=cfg.lr)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(
+        opt, T_max=cfg.epochs, eta_min=cfg.lr * 0.01
+    )
     node_vf.train()
 
+    # Ensure ot_trajs is a 3D float tensor [T, N, D]
+    if isinstance(ot_trajs, list):
+        ot_trajs_tensor = torch.stack(
+            [torch.as_tensor(x, dtype=torch.float32) for x in ot_trajs]
+        )
+    elif isinstance(ot_trajs, np.ndarray):
+        ot_trajs_tensor = torch.as_tensor(ot_trajs, dtype=torch.float32)
+    else:
+        ot_trajs_tensor = ot_trajs.float()
+
+    num_samples = z0.shape[0]
+    batch_size = getattr(cfg, "batch_size", None)
+    use_minibatch = (
+        batch_size is not None and 0 < batch_size < num_samples
+    )
+
+    t_obs_dev = t_obs.to(device)
+
     for _ in tqdm(range(cfg.epochs), desc=f"Training {cfg.model_type.upper()}"):
-        opt.zero_grad()
+        epoch_losses: list[float] = []
         # Note: torchdiffeq only supports ODE. For SDE, we would need torchsde.
         # Here we follow the logic in modules/pipeline_logic.py which uses odeint even for SDE type
         # but adds a diffusion penalty.
-        if cfg.use_condition and conditions is not None:
-            runner = ConditionedODERunner(node_vf, conditions.to(device))
-            pred_z = odeint(runner, z0.to(device), t_obs.to(device), method=cfg.method)
+        if use_minibatch:
+            perm = torch.randperm(num_samples)
+            for i in range(0, num_samples, batch_size):
+                b_idx = perm[i : i + batch_size]
+                z0_b = z0[b_idx].to(device)
+                ot_trajs_b = ot_trajs_tensor[:, b_idx, :].to(device)
+                cond_b = (
+                    conditions[b_idx].to(device)
+                    if (cfg.use_condition and conditions is not None)
+                    else None
+                )
+
+                opt.zero_grad()
+                if cfg.use_condition and cond_b is not None:
+                    runner = ConditionedODERunner(node_vf, cond_b)
+                    pred_z = odeint(runner, z0_b, t_obs_dev, method=cfg.method)
+                else:
+                    pred_z = odeint(node_vf, z0_b, t_obs_dev, method=cfg.method)
+
+                loss = F.smooth_l1_loss(pred_z, ot_trajs_b)
+
+                if cfg.use_diversity_loss:
+                    loss = loss + diversity_loss(
+                        pred_z, z0_b, weight=cfg.diversity_weight
+                    )
+
+                if cfg.use_covariance_loss:
+                    loss = loss + correlation_preservation_loss(
+                        pred_z, ot_trajs_b, weight=cfg.cov_loss_weight
+                    )
+
+                if cfg.use_mmd_loss:
+                    loss = loss + mmd_loss(
+                        pred_z, ot_trajs_b, weight=cfg.mmd_loss_weight
+                    )
+
+                if cfg.use_swd_loss:
+                    loss = loss + sliced_wasserstein_loss(
+                        pred_z,
+                        ot_trajs_b,
+                        n_projections=cfg.swd_projections,
+                        weight=cfg.swd_loss_weight,
+                    )
+
+                if cfg.trapping_enabled:
+                    loss = loss + trapping_sindy_penalty(
+                        pred_z, margin=cfg.trapping_margin, weight=cfg.trapping_weight
+                    )
+
+                if cfg.model_type == "sde" and diffusion_net is not None:
+                    loss = loss + cfg.sde_diffusion_weight * diffusion_net(pred_z).mean()
+
+                if cfg.model_type == "phoenix" and prior_mask is not None:
+                    penalty = torch.norm(node_vf.fc.weight * (1.0 - prior_mask), p=1)
+                    loss = loss + cfg.prior_penalty_weight * penalty
+
+                loss.backward()
+                opt.step()
+                epoch_losses.append(float(loss.item()))
         else:
-            pred_z = odeint(node_vf, z0.to(device), t_obs.to(device), method=cfg.method)
-        loss = F.smooth_l1_loss(pred_z, ot_trajs.to(device))
+            opt.zero_grad()
+            if cfg.use_condition and conditions is not None:
+                runner = ConditionedODERunner(node_vf, conditions.to(device))
+                pred_z = odeint(runner, z0.to(device), t_obs_dev, method=cfg.method)
+            else:
+                pred_z = odeint(node_vf, z0.to(device), t_obs_dev, method=cfg.method)
+            loss = F.smooth_l1_loss(pred_z, ot_trajs_tensor.to(device))
 
-        if cfg.use_diversity_loss:
-            loss = loss + diversity_loss(
-                pred_z, z0.to(device), weight=cfg.diversity_weight
-            )
+            if cfg.use_diversity_loss:
+                loss = loss + diversity_loss(
+                    pred_z, z0.to(device), weight=cfg.diversity_weight
+                )
 
-        if cfg.use_covariance_loss:
-            loss = loss + correlation_preservation_loss(
-                pred_z, ot_trajs.to(device), weight=cfg.cov_loss_weight
-            )
+            if cfg.use_covariance_loss:
+                loss = loss + correlation_preservation_loss(
+                    pred_z, ot_trajs_tensor.to(device), weight=cfg.cov_loss_weight
+                )
 
-        if cfg.use_mmd_loss:
-            loss = loss + mmd_loss(
-                pred_z, ot_trajs.to(device), weight=cfg.mmd_loss_weight
-            )
+            if cfg.use_mmd_loss:
+                loss = loss + mmd_loss(
+                    pred_z, ot_trajs_tensor.to(device), weight=cfg.mmd_loss_weight
+                )
 
-        if cfg.use_swd_loss:
-            loss = loss + sliced_wasserstein_loss(
-                pred_z,
-                ot_trajs.to(device),
-                n_projections=cfg.swd_projections,
-                weight=cfg.swd_loss_weight,
-            )
+            if cfg.use_swd_loss:
+                loss = loss + sliced_wasserstein_loss(
+                    pred_z,
+                    ot_trajs_tensor.to(device),
+                    n_projections=cfg.swd_projections,
+                    weight=cfg.swd_loss_weight,
+                )
 
-        if cfg.trapping_enabled:
-            loss = loss + trapping_sindy_penalty(
-                pred_z, margin=cfg.trapping_margin, weight=cfg.trapping_weight
-            )
+            if cfg.trapping_enabled:
+                loss = loss + trapping_sindy_penalty(
+                    pred_z, margin=cfg.trapping_margin, weight=cfg.trapping_weight
+                )
 
-        if cfg.model_type == "sde" and diffusion_net is not None:
-            loss = loss + cfg.sde_diffusion_weight * diffusion_net(pred_z).mean()
+            if cfg.model_type == "sde" and diffusion_net is not None:
+                loss = loss + cfg.sde_diffusion_weight * diffusion_net(pred_z).mean()
 
-        if cfg.model_type == "phoenix" and prior_mask is not None:
-            # Soft constraint: penalty for edges NOT in the prior mask
-            # prior_mask is 1 for existing edges, 0 for non-existing
-            # We penalize weights where prior_mask is 0
-            penalty = torch.norm(node_vf.fc.weight * (1.0 - prior_mask), p=1)
-            loss = loss + cfg.prior_penalty_weight * penalty
+            if cfg.model_type == "phoenix" and prior_mask is not None:
+                penalty = torch.norm(node_vf.fc.weight * (1.0 - prior_mask), p=1)
+                loss = loss + cfg.prior_penalty_weight * penalty
 
-        history["loss"].append(float(loss.item()))
-        loss.backward()
-        opt.step()
+            loss.backward()
+            opt.step()
+            epoch_losses.append(float(loss.item()))
+
+        scheduler.step()
+        history["loss"].append(float(np.mean(epoch_losses)))
 
     if return_history:
         return node_vf, history
@@ -908,4 +991,3 @@ def train_flow_matching(
     if return_history:
         return model, history
     return model
-

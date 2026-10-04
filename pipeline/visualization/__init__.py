@@ -12,6 +12,8 @@ from .heatmaps import (
     plot_hierarchical_clustermap,
     plot_hierarchical_clustermap_time_ordered,
     plot_hierarchical_clustermap_sindy_annotated,
+    plot_hierarchical_clustermap_stratified_sindy_annotated,
+    plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated,
 )
 from .markers import (
     save_marker_plots,
@@ -71,6 +73,8 @@ __all__ = [
     "plot_hierarchical_clustermap",
     "plot_hierarchical_clustermap_time_ordered",
     "plot_hierarchical_clustermap_sindy_annotated",
+    "plot_hierarchical_clustermap_stratified_sindy_annotated",
+    "plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated",
     "save_marker_plots",
     "plot_marker_cluster_summary",
     "plot_marker_trajectory_comparison",

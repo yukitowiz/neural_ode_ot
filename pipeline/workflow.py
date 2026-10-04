@@ -104,6 +104,8 @@ from pipeline.visualization import (
     plot_global_ranked_genes_by_variance,
     plot_hierarchical_clustermap,
     plot_hierarchical_clustermap_sindy_annotated,
+    plot_hierarchical_clustermap_stratified_sindy_annotated,
+    plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated,
     plot_hierarchical_clustermap_time_ordered,
     plot_high_kinematic_score_genes,
     plot_kinematic_ablation_umap,
@@ -2479,6 +2481,34 @@ class NeuralODEPipeline:
                     )
                     self.logger.info(
                         "Saved hierarchical_clustermap_sindy_annotated.png"
+                    )
+
+                    # Option A: Stratified Clustermap (40 Decrease, 40 Increase, 40 Transient)
+                    plot_hierarchical_clustermap_stratified_sindy_annotated(
+                        pred_x_node,
+                        adata_train,
+                        kinematics_dir,
+                        cluster_labels=cluster_labels_dyn,
+                        sindy_cluster_results=sindy_cluster_results,
+                        n_per_category=40,
+                        metric=self.cfg.plots.clustermap_metric,
+                    )
+                    self.logger.info(
+                        "Saved hierarchical_clustermap_stratified_sindy_annotated.png"
+                    )
+
+                    # Option B: Kinematic-Balanced Clustermap (equally sampled from clusters)
+                    plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated(
+                        pred_x_node,
+                        adata_train,
+                        kinematics_dir,
+                        cluster_labels=cluster_labels_dyn,
+                        sindy_cluster_results=sindy_cluster_results,
+                        target_total=120,
+                        metric=self.cfg.plots.clustermap_metric,
+                    )
+                    self.logger.info(
+                        "Saved hierarchical_clustermap_kinematic_balanced_sindy_annotated.png"
                     )
                 else:
                     self.logger.debug(
