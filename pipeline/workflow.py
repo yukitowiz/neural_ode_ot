@@ -76,6 +76,7 @@ from pipeline.core.evaluation import compute_trajectory_metrics
 from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear
+from pipeline.models.gam import GAMModel
 from pipeline.utils import Logger
 from pipeline.utils.mlflow_logger import MLflowTracker
 from scipy.interpolate import interp1d
@@ -152,8 +153,9 @@ def fix_seeds(seed=42):
 
 
 def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
-    # クラスタごとに代表遺伝子を格納する辞書
+    # クラスタごとに代表遺伝子と距離を格納する辞書
     cluster_representative_genes = {}
+    cluster_top_dists = {}
 
     # ノイズ(-1)を除外してループを回す
     unique_labels = set(cluster_labels_dyn)
@@ -205,8 +207,9 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
             top_dists = dists[top_local_indices]
 
             cluster_representative_genes[i] = top_indices
+            cluster_top_dists[i] = top_dists
 
-    return cluster_representative_genes, top_dists
+    return cluster_representative_genes, cluster_top_dists
 
 
 def _sample_node_predictions(
@@ -459,18 +462,36 @@ class NeuralODEPipeline:
         ae_hist = None
         node_hist = None
         if getattr(self.cfg.stages, "train_models", True):
-            self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
-            ae_model, z_train, ae_hist = train_autoencoder(
-                x_train,
-                t_train,
-                self.cfg.ae,
-                self.cfg.device,
-                conditions=conditions_train,
-                return_history=True,
-            )
-            self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
+            if getattr(self.cfg.node, "model_type", "node") == "gam" and getattr(self.cfg.ae, "epochs", 50) == 0:
+                self.logger.info("GAM Pure mode: bypassing Autoencoder training")
+                ae_model = None
+                z_train = x_train
+                ae_hist = {"loss": []}
+            else:
+                self.logger.info(f"Training autoencoder ({self.cfg.ae.model_type})")
+                ae_model, z_train, ae_hist = train_autoencoder(
+                    x_train,
+                    t_train,
+                    self.cfg.ae,
+                    self.cfg.device,
+                    conditions=conditions_train,
+                    return_history=True,
+                )
+                self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
-            if (
+            if getattr(self.cfg.node, "model_type", "node") == "gam":
+                self.logger.info("Initializing GAM (Generalized Additive Model)...")
+                node_model = GAMModel(
+                    fit_space=getattr(self.cfg.gam, "fit_space", "gene"),
+                    spline_degree=getattr(self.cfg.gam, "spline_degree", 3),
+                    spline_df=getattr(self.cfg.gam, "spline_df", 5),
+                    smoothing_alpha=getattr(self.cfg.gam, "smoothing_alpha", 0.05),
+                    n_jobs=getattr(self.cfg.gam, "n_jobs", -1),
+                )
+                node_hist = {"loss": []}
+                ot_trajs = [z_train[:64]]
+                c_binned_0 = None
+            elif (
                 getattr(self.cfg.node, "training_method", "trajectory_matching")
                 == "flow_matching"
             ):
@@ -604,7 +625,15 @@ class NeuralODEPipeline:
                 "branched_mixture",
                 "branched_sb",
             )
-            if is_branched:
+            if getattr(self.cfg.node, "model_type", "node") == "gam":
+                node_model = GAMModel(
+                    fit_space=getattr(self.cfg.gam, "fit_space", "gene"),
+                    spline_degree=getattr(self.cfg.gam, "spline_degree", 3),
+                    spline_df=getattr(self.cfg.gam, "spline_df", 5),
+                    smoothing_alpha=getattr(self.cfg.gam, "smoothing_alpha", 0.05),
+                    n_jobs=getattr(self.cfg.gam, "n_jobs", -1),
+                )
+            elif is_branched:
                 node_model = BranchedVectorFieldNet(
                     latent_dim,
                     num_branches=self.cfg.node.num_branches,
@@ -697,91 +726,116 @@ class NeuralODEPipeline:
         # Step 1.4: Trajectory Simulation
         # ------------------------------------------------------------------
         if getattr(self.cfg.stages, "run_inference", True):
-            self.logger.info("Running NODE inference")
             t_continuous = torch.linspace(
                 t_train.min().item(),
                 t_train.max().item(),
                 steps=self.cfg.node.inference_time_step,
             )
 
-            is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
-                "branched_mixture",
-                "branched_sb",
-            )
-            is_sde = (
-                getattr(self.cfg.node, "trajectory_mode", "single")
-                == "branched_sb"
-            )
-            sigma = getattr(self.cfg.node, "sb_diffusion_scale", 0.05)
+            if getattr(self.cfg.node, "model_type", "node") == "gam":
+                self.logger.info(
+                    f"Running GAM inference (fit_space={getattr(self.cfg.gam, 'fit_space', 'gene')}, degree={getattr(self.cfg.gam, 'spline_degree', 3)})..."
+                )
+                mean_pred_x_np, std_pred_x_np, pred_x_train_np, pred_z_samples = node_model.fit_and_predict(
+                    x_train=x_train,
+                    t_train=t_train,
+                    t_continuous=t_continuous,
+                    ae_model=ae_model,
+                    device=self.cfg.device,
+                )
+                if pred_z_samples is None:
+                    # Provide dummy latent trajectory if AE was disabled
+                    pred_z_samples = torch.zeros(1, len(t_continuous), 1, getattr(self.cfg.ae, "hidden_dim", 64))
 
-            # c_binned_0 comes from OT alignment (initial snapshot donor conditions).
-            # Sample branch 0 (baseline trajectory)
-            pred_z_samples = _sample_node_predictions(
-                node_model,
-                ot_trajs[0],
-                t_continuous,
-                n_samples=self.cfg.mc_samples,
-                device=self.cfg.device,
-                conditions=c_binned_0,
-                branch_idx=0,
-                is_sde=is_sde,
-                sigma=sigma,
-            )
+                # Shape: [1, T, 1, genes]
+                pred_x_samples = torch.tensor(mean_pred_x_np, dtype=torch.float32).unsqueeze(0).unsqueeze(2)
+                pred_x_samples_b1 = None
+                gam_std_pred_x = torch.tensor(std_pred_x_np, dtype=torch.float32)
+            else:
+                self.logger.info("Running NODE inference")
+                is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
+                    "branched_mixture",
+                    "branched_sb",
+                )
+                is_sde = (
+                    getattr(self.cfg.node, "trajectory_mode", "single")
+                    == "branched_sb"
+                )
+                sigma = getattr(self.cfg.node, "sb_diffusion_scale", 0.05)
 
-            pred_z_samples_b1 = None
-            if is_branched and self.cfg.node.num_branches > 1:
-                self.logger.info("Sampling branch 1 trajectory...")
-                pred_z_samples_b1 = _sample_node_predictions(
+                # c_binned_0 comes from OT alignment (initial snapshot donor conditions).
+                # Sample branch 0 (baseline trajectory)
+                pred_z_samples = _sample_node_predictions(
                     node_model,
                     ot_trajs[0],
                     t_continuous,
                     n_samples=self.cfg.mc_samples,
                     device=self.cfg.device,
                     conditions=c_binned_0,
-                    branch_idx=1,
+                    branch_idx=0,
                     is_sde=is_sde,
                     sigma=sigma,
                 )
 
-            # ------------------------------------------------------------------
-            # Step 1.5: Decoding
-            # ------------------------------------------------------------------
-            self.logger.info("Decoding to expression space")
-            ae_model.eval()
+                pred_z_samples_b1 = None
+                if is_branched and self.cfg.node.num_branches > 1:
+                    self.logger.info("Sampling branch 1 trajectory...")
+                    pred_z_samples_b1 = _sample_node_predictions(
+                        node_model,
+                        ot_trajs[0],
+                        t_continuous,
+                        n_samples=self.cfg.mc_samples,
+                        device=self.cfg.device,
+                        conditions=c_binned_0,
+                        branch_idx=1,
+                        is_sde=is_sde,
+                        sigma=sigma,
+                    )
 
-            def _decode_samples(z_samples):
-                with torch.no_grad():
-                    n_samp, T, n_cells, zdim = z_samples.shape
-                    pred_x_list = []
-                    for s in range(n_samp):
-                        z_tensor = z_samples[s].to(self.cfg.device)
-                        if (
-                            getattr(self.cfg.ae, "use_condition", False)
-                            and c_binned_0 is not None
-                        ):
-                            T_steps = z_tensor.shape[0]
-                            c_expanded = (
-                                c_binned_0.unsqueeze(0)
-                                .expand(T_steps, -1, -1)
-                                .to(self.cfg.device)
-                            )
-                            decoded = ae_model.decode(z_tensor, c_expanded).cpu()
-                        else:
-                            decoded = ae_model.decode(z_tensor).cpu()
-                        pred_x_list.append(decoded.unsqueeze(0))
-                    return torch.cat(pred_x_list, dim=0)
+                # ------------------------------------------------------------------
+                # Step 1.5: Decoding
+                # ------------------------------------------------------------------
+                self.logger.info("Decoding to expression space")
+                ae_model.eval()
 
-            pred_x_samples = _decode_samples(pred_z_samples)
-            pred_x_samples_b1 = (
-                _decode_samples(pred_z_samples_b1)
-                if pred_z_samples_b1 is not None
-                else None
-            )
+                def _decode_samples(z_samples):
+                    with torch.no_grad():
+                        n_samp, T, n_cells, zdim = z_samples.shape
+                        pred_x_list = []
+                        for s in range(n_samp):
+                            z_tensor = z_samples[s].to(self.cfg.device)
+                            if (
+                                getattr(self.cfg.ae, "use_condition", False)
+                                and c_binned_0 is not None
+                            ):
+                                T_steps = z_tensor.shape[0]
+                                c_expanded = (
+                                    c_binned_0.unsqueeze(0)
+                                    .expand(T_steps, -1, -1)
+                                    .to(self.cfg.device)
+                                )
+                                decoded = ae_model.decode(z_tensor, c_expanded).cpu()
+                            else:
+                                decoded = ae_model.decode(z_tensor).cpu()
+                            pred_x_list.append(decoded.unsqueeze(0))
+                        return torch.cat(pred_x_list, dim=0)
+
+                pred_x_samples = _decode_samples(pred_z_samples)
+                pred_x_samples_b1 = (
+                    _decode_samples(pred_z_samples_b1)
+                    if pred_z_samples_b1 is not None
+                    else None
+                )
+                gam_std_pred_x = None
 
             checkpoint_data = {
                 "pred_z_samples": pred_z_samples.cpu(),
                 "mean_pred_x": pred_x_samples.mean(dim=(0, 2)).cpu(),
-                "std_pred_x": pred_x_samples.std(dim=(0, 2)).cpu(),
+                "std_pred_x": (
+                    gam_std_pred_x
+                    if gam_std_pred_x is not None
+                    else pred_x_samples.std(dim=(0, 2)).cpu()
+                ),
                 "pred_x_node": pred_x_samples.mean(dim=0).cpu(),
                 "pred_x_samples_viz": torch.stack(
                     [
@@ -1553,7 +1607,7 @@ class NeuralODEPipeline:
                         self.logger.info(
                             f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
                         )
-            cluster_representative_genes, top_dists = compute_medoid(
+            cluster_representative_genes, cluster_top_dists = compute_medoid(
                 cluster_labels_dyn, plot_trajectory, self.cfg.plots.top_n_markers
             )
             self.logger.info(
@@ -1563,6 +1617,11 @@ class NeuralODEPipeline:
                 cluster_representative_genes.items(),
                 desc="Generating Cluster Summaries",
             ):
+                top_dists = (
+                    cluster_top_dists.get(i, [])
+                    if isinstance(cluster_top_dists, dict)
+                    else cluster_top_dists
+                )
                 cluster_to_target_with_category = {}
                 gene_names_list = list(adata_train.var_names)
 

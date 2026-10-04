@@ -273,6 +273,8 @@ class GAMConfig:
     extrapolation_grid_points: int = 100
     predict_intervals: bool = True
     interval_alpha: float = 0.05
+    fit_space: str = "gene"  # "gene" or "latent"
+    n_jobs: int = -1
 
 
 @dataclass
@@ -428,6 +430,12 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
         n = payload["node"]
         if "swd_num_projections" in n:
             n["swd_projections"] = n.pop("swd_num_projections")
+
+    # 5. legacy model block mapping (e.g. model: type: gam)
+    if "model" in payload and isinstance(payload["model"], dict):
+        m = payload.pop("model")
+        if m.get("type") == "gam":
+            payload.setdefault("node", {})["model_type"] = "gam"
 
     return payload
 

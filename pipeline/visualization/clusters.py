@@ -33,7 +33,7 @@ def plot_cluster_summary_panel(
     axes[0].axis("off")
     # axes[0].set_title(f"Cluster {c_label} Top Genes", pad=12, fontweight="bold")
     cell_text = [
-        [f"{r + 1}", gene_names[r], f"{distances[r]:.4f}"]
+        [f"{r + 1}", gene_names[r], f"{distances[r]:.4f}" if (distances is not None and r < len(distances)) else "N/A"]
         for r in range(len(gene_names))
     ]
     table = axes[0].table(
@@ -107,7 +107,7 @@ def plot_cluster_ranked_genes_table(
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.axis("off")
     cell_text = [
-        [f"{r + 1}", gene_names[r], f"{distances[r]:.4f}"]
+        [f"{r + 1}", gene_names[r], f"{distances[r]:.4f}" if (distances is not None and r < len(distances)) else "N/A"]
         for r in range(len(gene_names))
     ]
     table = ax.table(

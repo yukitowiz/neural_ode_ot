@@ -1,33 +1,15 @@
-_comment: "train_timeseries_uncertainty_merged_tier3.py 相当 (MMD/SWD 分布マッチング損失を追加)"
-output_dir: "./results_merged_tier3"
-device: "cpu"
-verbose: true
-ae:
-  hidden_dim: 64
-  epochs: 50
-  lr: 0.001
-  use_covariance_loss: true
-  cov_loss_weight: 0.05
-  use_distribution_matching: true
-  mmd_weight: 0.05
-  swd_weight: 0.05
-ot:
-  num_bins: 30
-  reg_start: 0.1
-  reg_end: 0.01
-  normalize_cells: true
-  smooth: true
-node:
-  dropout_p: 0.1
-  epochs: 150
-  lr: 0.001
-  use_diversity_loss: true
-  diversity_weight: 0.1
-  method: "rk4"
-sindy:
-  degree: 2
-  include_interaction: false
-  thresholds_grid: [0.01, 0.001, 0.0001]
-outputs:
-  enable_tier3_viz: true
-  enable_tier4_viz: false
+tier3_experiments:
+- experiments/configs/exp_015_node_covloss_0_1_improved.yaml
+- experiments/configs/exp_016_node_covloss_0_5_improved.yaml
+- experiments/configs/exp_017_ot_eps_0_05_improved.yaml
+- experiments/configs/exp_018_ot_eps_0_5_improved.yaml
+- experiments/configs/exp_019_node_mmd_0_1_improved.yaml
+- experiments/configs/exp_020_node_mmd_0_5_improved.yaml
+- experiments/configs/exp_021_node_swd_0_1_improved.yaml
+- experiments/configs/exp_022_node_swd_0_5_improved.yaml
+- experiments/configs/exp_023_node_swd_0_1_improved.yaml
+- experiments/configs/exp_024_node_swd_0_5_improved.yaml
+- experiments/configs/exp_025_unbalanced_ot_eps_0_05_improved.yaml
+- experiments/configs/exp_026_unbalanced_ot_eps_0_05_regm_2_improved.yaml
+- experiments/configs/exp_027_trapping_sindy_degree1_improved.yaml
+- experiments/configs/exp_028_trapping_sindy_degree2_improved.yaml
