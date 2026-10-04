@@ -92,6 +92,7 @@ class AutoencoderConfig:
     hidden_dim: int = 64
     epochs: int = 30
     lr: float = 1e-3
+    batch_size: int = 64
     use_covariance_loss: bool = False
     cov_loss_weight: float = 0.05
     use_distribution_matching: bool = False

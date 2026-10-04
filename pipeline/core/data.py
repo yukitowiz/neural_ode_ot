@@ -598,9 +598,10 @@ def load_data(cfg: DataConfig):
     )
     if cfg.are_all_data_used_for_train:
         adata_train = adata_brain.copy()
+        adata_test = adata_brain.copy()
     else:
         adata_train = adata_brain[~test_mask].copy()
-    adata_test = adata_brain[test_mask].copy()
+        adata_test = adata_brain[test_mask].copy()
 
     # --- Tensor 変換 ---
     x_tr_sc = (

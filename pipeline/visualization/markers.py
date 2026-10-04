@@ -23,6 +23,7 @@ def save_marker_plots(
     out_dir: str,
     test_age_min: float | None = None,
     test_age_max: float | None = None,
+    are_all_data_used_for_train: bool = True,
 ) -> None:
     """
     Save per-marker trajectory/uncertainty/cluster plots.
@@ -49,7 +50,11 @@ def save_marker_plots(
     x_train_np = x_train.numpy() if hasattr(x_train, "numpy") else np.asarray(x_train)
     x_test_np = x_test.numpy() if hasattr(x_test, "numpy") else np.asarray(x_test)
     test_mask = None
-    if test_age_min is not None and test_age_max is not None:
+    if (
+        not are_all_data_used_for_train
+        and test_age_min is not None
+        and test_age_max is not None
+    ):
         test_mask = (t_test_np >= test_age_min) & (t_test_np <= test_age_max)
 
     def _save(fig, path):
@@ -186,6 +191,10 @@ def save_marker_plots(
                 for pc in parts.get("bodies", []):
                     pc.set_facecolor("blue")
                     pc.set_alpha(0.3)
+                for k in ["cbars", "cmaxes", "cmins", "cmeans"]:
+                    if k in parts:
+                        parts[k].set_color("blue")
+                        parts[k].set_linewidth(1.0)
             except Exception as exc:
                 warnings.warn(f"Failed to render violin plot for {marker!r}: {exc}")
         if test_mask is not None and test_mask.any():
@@ -201,6 +210,10 @@ def save_marker_plots(
                     for pc in parts_t.get("bodies", []):
                         pc.set_facecolor("green")
                         pc.set_alpha(0.3)
+                    for k in ["cbars", "cmaxes", "cmins", "cmeans"]:
+                        if k in parts_t:
+                            parts_t[k].set_color("green")
+                            parts_t[k].set_linewidth(1.0)
                 except Exception as exc:
                     warnings.warn(
                         f"Failed to render test violin plot for {marker!r}: {exc}"
@@ -632,7 +645,7 @@ def plot_high_kinematic_score_genes(
         # Left side: Cumulative System Variation
         left_t_vals = t_vals[:-1]
         left_metric = np.cumsum(system_velocity * dt)
-        left_title = "Cumulative System Variation ($\int ||dz/dt|| dt$)"
+        left_title = r"Cumulative System Variation ($\int ||dz/dt|| dt$)"
         left_ylabel = "Cumulative Variation"
         
         peak_age = None

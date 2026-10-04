@@ -2107,8 +2107,15 @@ class NeuralODEPipeline:
                     x_test,
                     t_test,
                     markers_dir,
-                    test_age_min=self.cfg.data.test_age_min,
-                    test_age_max=self.cfg.data.test_age_max,
+                    test_age_min=self.cfg.data.test_age_min
+                    if not getattr(self.cfg.data, "are_all_data_used_for_train", True)
+                    else None,
+                    test_age_max=self.cfg.data.test_age_max
+                    if not getattr(self.cfg.data, "are_all_data_used_for_train", True)
+                    else None,
+                    are_all_data_used_for_train=getattr(
+                        self.cfg.data, "are_all_data_used_for_train", True
+                    ),
                 )
                 self.logger.info(
                     f"Saved known marker plots for: {', '.join(available_markers)}"
@@ -2131,8 +2138,15 @@ class NeuralODEPipeline:
                             x_test,
                             t_test,
                             novel_markers_dir,
-                            test_age_min=self.cfg.data.test_age_min,
-                            test_age_max=self.cfg.data.test_age_max,
+                            test_age_min=self.cfg.data.test_age_min
+                            if not getattr(self.cfg.data, "are_all_data_used_for_train", True)
+                            else None,
+                            test_age_max=self.cfg.data.test_age_max
+                            if not getattr(self.cfg.data, "are_all_data_used_for_train", True)
+                            else None,
+                            are_all_data_used_for_train=getattr(
+                                self.cfg.data, "are_all_data_used_for_train", True
+                            ),
                         )
                         self.logger.info(
                             f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes"
