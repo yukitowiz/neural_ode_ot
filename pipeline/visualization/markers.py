@@ -587,10 +587,15 @@ def plot_high_kinematic_score_genes(
     out_dir: str,
     top_n_genes=30,
     scoring_method: str = "peak",
+    mean_pred_x_branch1: np.ndarray | None = None,
+    std_pred_x: np.ndarray | None = None,
+    std_pred_x_branch1: np.ndarray | None = None,
+    branch_age: float | None = None,
 ) -> None:
     """
     Line plot of high kinematic score genes over time using specified scoring method.
-    scoring_method: "peak" (Approach A), "tv" (Approach B), or "accel" (Approach C).
+    Supports single trajectory, branched trajectories (Br0: solid, Br1: dashed),
+    and SDE diffusion uncertainty bands.
     """
     # ==========================================
     # 1. 基本的な速度 (Velocity) の計算
@@ -685,28 +690,76 @@ def plot_high_kinematic_score_genes(
                 linestyle="--",
                 label=f"Peak ({peak_age:.1f}y)",
             )
+        if branch_age is not None:
+            axes[0].axvline(
+                x=branch_age,
+                color="purple",
+                linestyle=":",
+                linewidth=2,
+                label=f"Branch ({branch_age:.1f}y)",
+            )
         axes[0].set_title(left_title)
         axes[0].set_xlabel("Age (Time)")
         axes[0].set_ylabel(left_ylabel)
-        if show_peak_line:
-            axes[0].legend()
+        axes[0].legend()
         axes[0].grid(True, alpha=0.3)
 
         # --- Plot 2: Top Kinematic Genes (トップ遺伝子の軌跡) ---
-        # 上位の遺伝子の発現変動を描画
+        # 上位の遺伝子の発現変動を描画 (Branch 0: 実線, Branch 1: 破線, SDE: 帯)
         colors = plt.cm.tab10(np.linspace(0, 1, top_n_genes))
         for idx, gene_idx in enumerate(n_rank_order[:top_n_genes]):
             gene_name = adata_train.var_names[gene_idx]
+            c = colors[idx]
+            lbl = f"{gene_name} (Br0)" if mean_pred_x_branch1 is not None else gene_name
             axes[1].plot(
                 t_vals,
                 mean_pred_x[:, gene_idx],
-                label=gene_name,
-                color=colors[idx],
+                label=lbl,
+                color=c,
                 linewidth=2,
             )
 
+            # SDE diffusion band for Branch 0
+            if std_pred_x is not None:
+                s0 = std_pred_x[:, gene_idx]
+                axes[1].fill_between(
+                    t_vals,
+                    mean_pred_x[:, gene_idx] - s0,
+                    mean_pred_x[:, gene_idx] + s0,
+                    color=c,
+                    alpha=0.15,
+                )
+
+            # Branch 1 trajectory (dashed line)
+            if mean_pred_x_branch1 is not None:
+                axes[1].plot(
+                    t_vals,
+                    mean_pred_x_branch1[:, gene_idx],
+                    linestyle="--",
+                    color=c,
+                    linewidth=2,
+                    alpha=0.85,
+                )
+                if std_pred_x_branch1 is not None:
+                    s1 = std_pred_x_branch1[:, gene_idx]
+                    axes[1].fill_between(
+                        t_vals,
+                        mean_pred_x_branch1[:, gene_idx] - s1,
+                        mean_pred_x_branch1[:, gene_idx] + s1,
+                        color=c,
+                        alpha=0.10,
+                    )
+
         if show_peak_line and peak_age is not None:
             axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
+        if branch_age is not None:
+            axes[1].axvline(
+                x=branch_age,
+                color="purple",
+                linestyle=":",
+                linewidth=2,
+                label=f"Branch ({branch_age:.1f}y)",
+            )
         axes[1].set_title(f"Top Driver Genes by Kinematic Score ({score_label})")
         axes[1].set_xlabel("Age (Time)")
         axes[1].set_ylabel("Decoded Expression Level")
@@ -716,8 +769,102 @@ def plot_high_kinematic_score_genes(
         plt.tight_layout()
         plt.savefig(
             os.path.join(
-                out_dir, f"kinematic_score_genes_{scoring_method}_trajectory_top{top_n_genes}.png"
+                out_dir,
+                f"kinematic_score_genes_{scoring_method}_trajectory_top{top_n_genes}.png",
             ),
             dpi=300,
         )
         plt.close()
+
+    # If branching is present, also generate a detailed 2x3 grid for top 6 divergent genes
+    if mean_pred_x_branch1 is not None:
+        plot_bifurcated_genes_grid(
+            adata_train,
+            mean_pred_x,
+            mean_pred_x_branch1,
+            t_vals,
+            out_dir,
+            n_rank_order[:6],
+            branch_age=branch_age if branch_age is not None else 45.0,
+            std_b0=std_pred_x,
+            std_b1=std_pred_x_branch1,
+        )
+
+
+def plot_bifurcated_genes_grid(
+    adata_train,
+    mean_pred_x_b0: np.ndarray,
+    mean_pred_x_b1: np.ndarray,
+    t_vals: np.ndarray,
+    out_dir: str,
+    gene_indices: list[int] | np.ndarray,
+    branch_age: float = 45.0,
+    std_b0: np.ndarray | None = None,
+    std_b1: np.ndarray | None = None,
+) -> None:
+    """Generates an individual 2x3 panel plot for top bifurcated genes."""
+    n_plots = min(len(gene_indices), 6)
+    fig, axes = plt.subplots(2, 3, figsize=(16, 9))
+    axes = axes.flatten()
+
+    for i in range(n_plots):
+        idx = gene_indices[i]
+        gene_name = adata_train.var_names[idx]
+        ax = axes[i]
+
+        # Branch 0 (e.g. Healthy / Baseline)
+        ax.plot(
+            t_vals,
+            mean_pred_x_b0[:, idx],
+            color="tab:blue",
+            linewidth=2.5,
+            label="Branch 0 (Baseline)",
+        )
+        if std_b0 is not None:
+            ax.fill_between(
+                t_vals,
+                mean_pred_x_b0[:, idx] - std_b0[:, idx],
+                mean_pred_x_b0[:, idx] + std_b0[:, idx],
+                color="tab:blue",
+                alpha=0.2,
+            )
+
+        # Branch 1 (e.g. Diverged / Accelerated)
+        ax.plot(
+            t_vals,
+            mean_pred_x_b1[:, idx],
+            color="tab:orange",
+            linestyle="--",
+            linewidth=2.5,
+            label="Branch 1 (Diverged)",
+        )
+        if std_b1 is not None:
+            ax.fill_between(
+                t_vals,
+                mean_pred_x_b1[:, idx] - std_b1[:, idx],
+                mean_pred_x_b1[:, idx] + std_b1[:, idx],
+                color="tab:orange",
+                alpha=0.15,
+            )
+
+        ax.axvline(
+            x=branch_age,
+            color="purple",
+            linestyle=":",
+            linewidth=2,
+            label=f"Branching ({branch_age:.1f}y)",
+        )
+        ax.set_title(f"Gene: {gene_name}", fontsize=12, fontweight="bold")
+        ax.set_xlabel("Age (Time)")
+        ax.set_ylabel("Expression Level")
+        ax.legend(fontsize=9)
+        ax.grid(True, alpha=0.3)
+
+    plt.suptitle("Bifurcated Aging Trajectories Across Top Divergent Genes", fontsize=14, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(
+        os.path.join(out_dir, "bifurcated_genes_trajectory_grid.png"),
+        dpi=300,
+    )
+    plt.close()
+

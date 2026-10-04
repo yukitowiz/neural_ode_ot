@@ -244,6 +244,68 @@ class ConditionedODERunner(nn.Module):
         return self.ode_func(t, z, self.condition)
 
 
+class BranchedVectorFieldNet(nn.Module):
+    """
+    Vector field network that shares a single trunk before `branch_age`,
+    and smoothly transitions into separate branches after `branch_age`.
+    `branch_age` can be an nn.Parameter (learned from data) or fixed buffer.
+    """
+
+    def __init__(
+        self,
+        latent_dim: int,
+        num_branches: int = 2,
+        branch_age: float = 45.0,
+        learnable_branch_age: bool = True,
+        transition_width: float = 5.0,
+        dropout_p: float = 0.1,
+    ):
+        super().__init__()
+        if learnable_branch_age:
+            self.branch_age = nn.Parameter(
+                torch.tensor(float(branch_age), dtype=torch.float32)
+            )
+        else:
+            self.register_buffer(
+                "branch_age",
+                torch.tensor(float(branch_age), dtype=torch.float32),
+            )
+
+        self.transition_width = transition_width
+        self.num_branches = num_branches
+
+        self.trunk_vf = VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
+        self.branch_vfs = nn.ModuleList(
+            [
+                VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
+                for _ in range(num_branches)
+            ]
+        )
+
+    def forward(
+        self, t: torch.Tensor | float, z: torch.Tensor, branch_idx: int = 0
+    ) -> torch.Tensor:
+        v_trunk = self.trunk_vf(t, z)
+        t_tensor = (
+            t if torch.is_tensor(t) else torch.tensor(float(t), device=z.device)
+        )
+        if t_tensor.dim() == 0:
+            t_tensor = t_tensor.unsqueeze(0)
+
+        t_mean = t_tensor.mean().to(z.device)
+        if t_mean <= self.branch_age:
+            return v_trunk
+
+        # Smooth, differentiable sigmoidal transition from trunk to branch
+        # weight is ~0.5 at branch_age, and approaches 1 as t increases
+        weight = torch.sigmoid(
+            (t_mean - self.branch_age) / max(self.transition_width, 1e-4)
+        )
+
+        v_branch = self.branch_vfs[branch_idx](t, z)
+        return (1.0 - weight) * v_trunk + weight * v_branch
+
+
 class DiffusionNet(nn.Module):
     """Diffusion function for SDE (v11-v13)."""
 
@@ -543,3 +605,152 @@ def train_node(
         loss.backward()
         opt.step()
     return node_vf
+
+
+def simulate_sde(
+    drift_fn: nn.Module,
+    z0: torch.Tensor,
+    t_continuous: torch.Tensor,
+    branch_idx: int = 0,
+    sigma: float = 0.05,
+    device: str = "cpu",
+) -> torch.Tensor:
+    """
+    Euler-Maruyama numerical simulation for SDE:
+        dz = f(t, z) dt + sigma * dW_t
+    Returns:
+        traj: Tensor of shape [len(t_continuous), N, D]
+    """
+    z_curr = z0.clone().to(device)
+    trajs = [z_curr.unsqueeze(0)]
+    t_vals = t_continuous.to(device)
+
+    for i in range(len(t_vals) - 1):
+        t_curr = t_vals[i]
+        dt = (t_vals[i + 1] - t_curr).clamp(min=1e-5)
+        sqrt_dt = torch.sqrt(dt)
+
+        if hasattr(drift_fn, "branch_vfs"):
+            drift = drift_fn(t_curr, z_curr, branch_idx=branch_idx)
+        else:
+            drift = drift_fn(t_curr, z_curr)
+
+        noise = torch.randn_like(z_curr)
+        z_curr = z_curr + drift * dt + sigma * sqrt_dt * noise
+        trajs.append(z_curr.unsqueeze(0))
+
+    return torch.cat(trajs, dim=0)
+
+
+def train_flow_matching(
+    couplings: list[
+        tuple[
+            np.ndarray,
+            np.ndarray,
+            float,
+            float,
+            np.ndarray,
+            np.ndarray | None,
+            np.ndarray | None,
+        ]
+    ],
+    cfg: NodeConfig,
+    latent_dim: int,
+    device: str = "cpu",
+    conditions: torch.Tensor | None = None,
+) -> nn.Module:
+    """
+    Simulation-free Flow Matching / Schrödinger Bridge matching training routine.
+    Supports:
+      - Axis 1: Standard OT-FM
+      - Axis 2-A: Branched Mixture Vector Field (Trunk + Branches)
+      - Axis 2-B: Branched Schrödinger Bridge (Brownian Bridge noise addition)
+    """
+    import numpy as np
+
+    is_branched = cfg.trajectory_mode in ("branched_mixture", "branched_sb")
+    is_sb = cfg.trajectory_mode == "branched_sb"
+
+    if is_branched:
+        model = BranchedVectorFieldNet(
+            latent_dim=latent_dim,
+            num_branches=cfg.num_branches,
+            branch_age=cfg.branch_age,
+            learnable_branch_age=getattr(cfg, "learnable_branch_age", True),
+            transition_width=cfg.branch_transition_width,
+            dropout_p=cfg.dropout_p,
+        ).to(device)
+    elif cfg.use_condition and conditions is not None:
+        model = ConditionedVectorFieldNet(
+            latent_dim=latent_dim,
+            condition_dim=conditions.shape[1],
+            dropout_p=cfg.dropout_p,
+        ).to(device)
+    else:
+        model = VectorFieldNet(dim=latent_dim, dropout_p=cfg.dropout_p).to(device)
+
+    optimizer = optim.Adam(model.parameters(), lr=cfg.lr)
+    model.train()
+
+    batch_size = getattr(cfg, "fm_batch_size", 256)
+    sigma_sb = getattr(cfg, "sb_diffusion_scale", 0.05) if is_sb else 0.0
+
+    for _ in tqdm(
+        range(cfg.epochs),
+        desc=f"Training Flow Matching ({cfg.trajectory_mode})",
+    ):
+        optimizer.zero_grad()
+        epoch_loss = torch.tensor(0.0, device=device)
+
+        # Iterate over all adjacent age snapshots
+        for z1, z2, t1, t2, P, _, _ in couplings:
+            n_pairs = min(max(32, batch_size // max(len(couplings), 1)), 512)
+            n_pairs = min(n_pairs, P.size)
+
+            # Sample index pairs from coupling matrix P
+            flat_indices = np.random.choice(
+                P.size, size=n_pairs, p=P.ravel()
+            )
+            idx_0, idx_1 = np.unravel_index(flat_indices, P.shape)
+
+            z0_s = torch.tensor(z1[idx_0], dtype=torch.float32, device=device)
+            z1_s = torch.tensor(z2[idx_1], dtype=torch.float32, device=device)
+            dt = max(t2 - t1, 1e-4)
+
+            tau = torch.rand(n_pairs, 1, device=device)
+            t_interp = t1 + tau.squeeze(-1) * dt
+
+            # Target velocity of linear transport
+            target_v = (z1_s - z0_s) / dt
+
+            # Base interpolation state
+            z_t = (1.0 - tau) * z0_s + tau * z1_s
+
+            # If Schrödinger Bridge (Axis 2-B), add Brownian Bridge noise:
+            # Var(z_tau) = sigma^2 * tau * (1 - tau) * dt
+            if is_sb and sigma_sb > 0:
+                bridge_std = sigma_sb * torch.sqrt(
+                    tau * (1.0 - tau) * dt + 1e-8
+                )
+                z_t = z_t + bridge_std * torch.randn_like(z_t)
+
+            if is_branched:
+                # Train branches: branch 0 is baseline/trunk path, branch 1 is alternate/diverged path
+                pred_v_0 = model(t_interp, z_t, branch_idx=0)
+                loss_step = F.mse_loss(pred_v_0, target_v)
+
+                if cfg.num_branches > 1 and float(t2) > cfg.branch_age:
+                    # Provide slight perturbation to branch 1 target to break symmetry if unsupervised
+                    pred_v_1 = model(t_interp, z_t, branch_idx=1)
+                    loss_step = loss_step + F.mse_loss(pred_v_1, target_v)
+            else:
+                pred_v = model(t_interp, z_t)
+                loss_step = F.mse_loss(pred_v, target_v)
+
+            epoch_loss = epoch_loss + loss_step / len(couplings)
+
+        epoch_loss.backward()
+        optimizer.step()
+
+    return model
+

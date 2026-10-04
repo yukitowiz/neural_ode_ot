@@ -128,3 +128,97 @@ def build_ot_trajectory_highres(
         torch.tensor(np.asarray(t_binned, dtype=np.float32)),
         c_out,
     )
+
+
+def compute_binned_ot_couplings(
+    z: torch.Tensor,
+    t: torch.Tensor,
+    c: torch.Tensor | None = None,
+    num_bins: int = 15,
+    sinkhorn_eps: float = 0.05,
+    unbalanced: bool = False,
+    reg_m: float = 1.0,
+) -> tuple[
+    list[
+        tuple[
+            np.ndarray,
+            np.ndarray,
+            float,
+            float,
+            np.ndarray,
+            np.ndarray | None,
+            np.ndarray | None,
+        ]
+    ],
+    list[float],
+]:
+    """
+    Computes pairwise Optimal Transport (Sinkhorn) couplings between adjacent age bins
+    for simulation-free Flow Matching / Schrödinger Bridge matching.
+
+    Returns:
+        couplings: list of tuples: (z_start, z_end, t_start, t_end, P_coupling, c_start, c_end)
+        t_binned: list of mean bin ages
+    """
+    z_np = z.detach().cpu().numpy() if isinstance(z, torch.Tensor) else np.asarray(z)
+    t_np = (
+        t.detach().cpu().numpy()
+        if isinstance(t, torch.Tensor)
+        else np.asarray(t).flatten()
+    )
+
+    edges = np.histogram_bin_edges(t_np, bins=num_bins)
+    age_bins = np.digitize(t_np, bins=edges)
+    unique_bins = np.unique(age_bins)
+
+    z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
+    t_binned = [
+        float(t_np[age_bins == b].mean()) for b in unique_bins if np.any(age_bins == b)
+    ]
+    c_binned = (
+        [
+            c.detach().cpu().numpy()[age_bins == b]
+            for b in unique_bins
+            if np.any(age_bins == b)
+        ]
+        if c is not None
+        else None
+    )
+
+    couplings = []
+    mismatch_penalty = 1e6
+
+    for i in range(len(z_binned) - 1):
+        z1, z2 = z_binned[i], z_binned[i + 1]
+        t1, t2 = t_binned[i], t_binned[i + 1]
+        a, b = np.ones(len(z1)) / len(z1), np.ones(len(z2)) / len(z2)
+        m = cdist(z1, z2, metric="sqeuclidean")
+
+        if c_binned is not None:
+            c1, c2 = c_binned[i], c_binned[i + 1]
+            mismatch_mask = c1.argmax(axis=-1)[:, None] != c2.argmax(axis=-1)[None, :]
+            m[mismatch_mask] += mismatch_penalty
+        else:
+            c1, c2 = None, None
+
+        if m.max() > 0:
+            m = m / m.max()
+
+        if unbalanced:
+            try:
+                p = ot.unbalanced.sinkhorn_knopp_unbalanced(
+                    a, b, m, sinkhorn_eps, reg_m
+                )
+            except Exception as exc:
+                warnings.warn(
+                    f"Unbalanced Sinkhorn failed in coupling; fallback to balanced: {exc}"
+                )
+                p = ot.sinkhorn(a, b, m, sinkhorn_eps)
+        else:
+            p = ot.sinkhorn(a, b, m, sinkhorn_eps)
+
+        p = p / (p.sum() + 1e-12)
+        couplings.append((z1, z2, t1, t2, p, c1, c2))
+
+    return couplings, t_binned
+

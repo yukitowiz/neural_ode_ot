@@ -137,6 +137,19 @@ class NodeConfig:
     use_condition: bool = False
     condition_columns: list[str] = field(default_factory=lambda: ["structure_acronym"])
 
+    # --- Training Method (Axis 1: OT-FM) ---
+    training_method: str = "trajectory_matching"  # "trajectory_matching" (legacy), "flow_matching" (Axis 1)
+    ot_coupling_reg: float = 0.05
+    fm_batch_size: int = 256
+
+    # --- Trajectory Mode (Axis 2: Mixture / Branched SB) ---
+    trajectory_mode: str = "single"  # "single" (legacy), "branched_mixture" (2-A), "branched_sb" (2-B)
+    num_branches: int = 2
+    branch_age: float = 45.0             # 分岐初期年齢 (years)
+    learnable_branch_age: bool = True    # データから分岐年齢を学習するかどうか
+    branch_transition_width: float = 5.0
+    sb_diffusion_scale: float = 0.05
+
 
 @dataclass
 class TCAConfig:

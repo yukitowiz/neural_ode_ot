@@ -54,15 +54,14 @@ from pipeline.core import (
     build_ot_trajectory_highres,
     load_data,
 )
-from pipeline.core.models import ConditionedODERunner
-from pipeline.core.evaluation import compute_trajectory_metrics
-from pipeline.core.downstream_analysis import run_downstream_analysis
-from pipeline.export import save_top_gene_ranks_text
-from pipeline.models.binn import BINNPredictor, MaskedLinear
-from pipeline.utils import Logger
+from pipeline.core.ot import compute_binned_ot_couplings
 from pipeline.core.models import (
+    ConditionedODERunner,
     train_autoencoder,
     train_node,
+    train_flow_matching,
+    simulate_sde,
+    BranchedVectorFieldNet,
     TimeAwareTransformer,
     TimeAwareAutoencoder,
     VariationalAutoencoder,
@@ -73,6 +72,11 @@ from pipeline.core.models import (
     VectorFieldNet,
     ConditionedVectorFieldNet,
 )
+from pipeline.core.evaluation import compute_trajectory_metrics
+from pipeline.core.downstream_analysis import run_downstream_analysis
+from pipeline.export import save_top_gene_ranks_text
+from pipeline.models.binn import BINNPredictor, MaskedLinear
+from pipeline.utils import Logger
 from scipy.interpolate import interp1d
 from sklearn.metrics.pairwise import pairwise_distances
 from pipeline.visualization import plot_umap_kinematic_clusters, plot_causal_network
@@ -198,22 +202,38 @@ def _sample_node_predictions(
     n_samples: int = 30,
     device: str = "cpu",
     conditions: torch.Tensor | None = None,
+    branch_idx: int = 0,
+    is_sde: bool = False,
+    sigma: float = 0.05,
 ) -> torch.Tensor:
-    """MC-Dropout sampling. Returns [n_samples, T, cells, zdim]."""
+    """MC-Dropout sampling or SDE stochastic sampling. Returns [n_samples, T, cells, zdim]."""
     node_vf.train()  # enable dropout
-    if conditions is not None:
-        runner = ConditionedODERunner(node_vf, conditions.to(device))
-    else:
-        runner = node_vf
     preds = []
     with torch.no_grad():
         for _ in range(n_samples):
             z0_noisy = z0 + torch.randn_like(z0) * 0.1
-            pred_z = odeint(
-                runner, z0_noisy.to(device), t_continuous.to(device), method="rk4"
-            )
+            if is_sde:
+                pred_z = simulate_sde(
+                    node_vf,
+                    z0_noisy,
+                    t_continuous,
+                    branch_idx=branch_idx,
+                    sigma=sigma,
+                    device=device,
+                )
+            else:
+                if hasattr(node_vf, "branch_vfs"):
+                    runner = lambda t, z: node_vf(t, z, branch_idx=branch_idx)
+                elif conditions is not None:
+                    runner = ConditionedODERunner(node_vf, conditions.to(device))
+                else:
+                    runner = node_vf
+                pred_z = odeint(
+                    runner, z0_noisy.to(device), t_continuous.to(device), method="rk4"
+                )
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
+
 
 
 class NeuralODEPipeline:
@@ -417,30 +437,61 @@ class NeuralODEPipeline:
             )
             self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
-            self.logger.info("Building OT trajectory")
-            ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
-                z_train,
-                t_train,
-                c=conditions_train,
-                num_bins=self.cfg.ot.num_bins,
-                reg_start=self.cfg.ot.reg_start,
-                reg_end=self.cfg.ot.reg_end,
-                sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
-                unbalanced=self.cfg.ot.unbalanced,
-                reg_m=self.cfg.ot.reg_m,
-                normalize_cells=self.cfg.ot.normalize_cells,
-                smooth=self.cfg.ot.smooth,
-            )
+            if (
+                getattr(self.cfg.node, "training_method", "trajectory_matching")
+                == "flow_matching"
+            ):
+                self.logger.info("Computing OT couplings for Flow Matching...")
+                couplings, t_binned = compute_binned_ot_couplings(
+                    z_train,
+                    t_train,
+                    c=conditions_train,
+                    num_bins=self.cfg.ot.num_bins,
+                    sinkhorn_eps=getattr(self.cfg.node, "ot_coupling_reg", 0.05),
+                    unbalanced=self.cfg.ot.unbalanced,
+                    reg_m=self.cfg.ot.reg_m,
+                )
+                self.logger.info(
+                    f"Training Vector Field with Flow Matching (trajectory_mode={self.cfg.node.trajectory_mode})"
+                )
+                node_model = train_flow_matching(
+                    couplings,
+                    self.cfg.node,
+                    latent_dim=z_train.shape[1],
+                    device=self.cfg.device,
+                    conditions=conditions_train,
+                )
+                ot_trajs = [torch.tensor(couplings[0][0], dtype=torch.float32)]
+                c_binned_0 = (
+                    torch.tensor(couplings[0][5], dtype=torch.float32)
+                    if couplings[0][5] is not None
+                    else None
+                )
+            else:
+                self.logger.info("Building OT trajectory")
+                ot_trajs, t_binned, c_binned_0 = build_ot_trajectory_highres(
+                    z_train,
+                    t_train,
+                    c=conditions_train,
+                    num_bins=self.cfg.ot.num_bins,
+                    reg_start=self.cfg.ot.reg_start,
+                    reg_end=self.cfg.ot.reg_end,
+                    sinkhorn_eps=self.cfg.ot.sinkhorn_eps,
+                    unbalanced=self.cfg.ot.unbalanced,
+                    reg_m=self.cfg.ot.reg_m,
+                    normalize_cells=self.cfg.ot.normalize_cells,
+                    smooth=self.cfg.ot.smooth,
+                )
 
-            self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
-            node_model = train_node(
-                ot_trajs[0],
-                t_binned,
-                ot_trajs,
-                self.cfg.node,
-                self.cfg.device,
-                conditions=c_binned_0,
-            )
+                self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
+                node_model = train_node(
+                    ot_trajs[0],
+                    t_binned,
+                    ot_trajs,
+                    self.cfg.node,
+                    self.cfg.device,
+                    conditions=c_binned_0,
+                )
 
             # Save model checkpoints
             if hasattr(ae_model, "state_dict"):
@@ -505,7 +556,19 @@ class NeuralODEPipeline:
                 if hasattr(self.cfg.ae, "latent_dim")
                 else self.cfg.ae.hidden_dim
             )
-            if (
+            is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
+                "branched_mixture",
+                "branched_sb",
+            )
+            if is_branched:
+                node_model = BranchedVectorFieldNet(
+                    latent_dim,
+                    num_branches=self.cfg.node.num_branches,
+                    branch_age=self.cfg.node.branch_age,
+                    transition_width=self.cfg.node.branch_transition_width,
+                    dropout_p=self.cfg.node.dropout_p,
+                )
+            elif (
                 getattr(self.cfg.node, "use_condition", False)
                 and conditions_train is not None
             ):
@@ -597,7 +660,17 @@ class NeuralODEPipeline:
                 steps=self.cfg.node.inference_time_step,
             )
 
-            # c_binned_0 comes from OT.
+            is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
+                "branched_mixture",
+                "branched_sb",
+            )
+            is_sde = (
+                getattr(self.cfg.node, "trajectory_mode", "single")
+                == "branched_sb"
+            )
+            sigma = getattr(self.cfg.node, "sb_diffusion_scale", 0.05)
+
+            # Sample branch 0 (baseline trajectory)
             pred_z_samples = _sample_node_predictions(
                 node_model,
                 ot_trajs[0],
@@ -605,33 +678,60 @@ class NeuralODEPipeline:
                 n_samples=self.cfg.mc_samples,
                 device=self.cfg.device,
                 conditions=c_binned_0,
+                branch_idx=0,
+                is_sde=is_sde,
+                sigma=sigma,
             )
+
+            pred_z_samples_b1 = None
+            if is_branched and self.cfg.node.num_branches > 1:
+                self.logger.info("Sampling branch 1 trajectory...")
+                pred_z_samples_b1 = _sample_node_predictions(
+                    node_model,
+                    ot_trajs[0],
+                    t_continuous,
+                    n_samples=self.cfg.mc_samples,
+                    device=self.cfg.device,
+                    conditions=c_binned_0,
+                    branch_idx=1,
+                    is_sde=is_sde,
+                    sigma=sigma,
+                )
 
             # ------------------------------------------------------------------
             # Step 1.5: Decoding
             # ------------------------------------------------------------------
             self.logger.info("Decoding to expression space")
             ae_model.eval()
-            with torch.no_grad():
-                n_samp, T, n_cells, zdim = pred_z_samples.shape
-                pred_x_list = []
-                for s in range(n_samp):
-                    z_tensor = pred_z_samples[s].to(self.cfg.device)
-                    if (
-                        getattr(self.cfg.ae, "use_condition", False)
-                        and c_binned_0 is not None
-                    ):
-                        T_steps = z_tensor.shape[0]
-                        c_expanded = (
-                            c_binned_0.unsqueeze(0)
-                            .expand(T_steps, -1, -1)
-                            .to(self.cfg.device)
-                        )
-                        decoded = ae_model.decode(z_tensor, c_expanded).cpu()
-                    else:
-                        decoded = ae_model.decode(z_tensor).cpu()
-                    pred_x_list.append(decoded.unsqueeze(0))
-                pred_x_samples = torch.cat(pred_x_list, dim=0)
+
+            def _decode_samples(z_samples):
+                with torch.no_grad():
+                    n_samp, T, n_cells, zdim = z_samples.shape
+                    pred_x_list = []
+                    for s in range(n_samp):
+                        z_tensor = z_samples[s].to(self.cfg.device)
+                        if (
+                            getattr(self.cfg.ae, "use_condition", False)
+                            and c_binned_0 is not None
+                        ):
+                            T_steps = z_tensor.shape[0]
+                            c_expanded = (
+                                c_binned_0.unsqueeze(0)
+                                .expand(T_steps, -1, -1)
+                                .to(self.cfg.device)
+                            )
+                            decoded = ae_model.decode(z_tensor, c_expanded).cpu()
+                        else:
+                            decoded = ae_model.decode(z_tensor).cpu()
+                        pred_x_list.append(decoded.unsqueeze(0))
+                    return torch.cat(pred_x_list, dim=0)
+
+            pred_x_samples = _decode_samples(pred_z_samples)
+            pred_x_samples_b1 = (
+                _decode_samples(pred_z_samples_b1)
+                if pred_z_samples_b1 is not None
+                else None
+            )
 
             checkpoint_data = {
                 "pred_z_samples": pred_z_samples.cpu(),
@@ -646,7 +746,21 @@ class NeuralODEPipeline:
                 ),
                 "num_genes": pred_x_samples.size(-1),
                 "mc_samples": self.cfg.mc_samples,
+                "trajectory_mode": getattr(
+                    self.cfg.node, "trajectory_mode", "single"
+                ),
             }
+
+            if pred_x_samples_b1 is not None:
+                checkpoint_data["pred_z_branch1"] = pred_z_samples_b1.cpu()
+                checkpoint_data["mean_pred_x_branch1"] = pred_x_samples_b1.mean(
+                    dim=(0, 2)
+                ).cpu()
+                checkpoint_data["std_pred_x_branch1"] = pred_x_samples_b1.std(
+                    dim=(0, 2)
+                ).cpu()
+                del pred_x_samples_b1
+
             del pred_x_samples
 
             torch.save(checkpoint_data, pred_x_file)
@@ -722,6 +836,22 @@ class NeuralODEPipeline:
             }
 
         if getattr(self.cfg.plots, "kinematic_score", True) and "pred_z_samples" in locals() and pred_z_samples is not None:
+            mean_b1 = checkpoint_data.get("mean_pred_x_branch1", None) if isinstance(checkpoint_data, dict) else None
+            std_b0 = checkpoint_data.get("std_pred_x", None) if isinstance(checkpoint_data, dict) else None
+            std_b1 = checkpoint_data.get("std_pred_x_branch1", None) if isinstance(checkpoint_data, dict) else None
+            b_age = (
+                float(node_model.branch_age.item())
+                if hasattr(node_model, "branch_age")
+                else getattr(self.cfg.node, "branch_age", 45.0)
+            ) if mean_b1 is not None else None
+            if b_age is not None:
+                self.logger.info(f"Learned / Effective Branching Age: {b_age:.1f} years")
+
+            # Convert to numpy if tensor
+            mean_b1_np = mean_b1.numpy() if isinstance(mean_b1, torch.Tensor) else mean_b1
+            std_b0_np = std_b0.numpy() if isinstance(std_b0, torch.Tensor) else std_b0
+            std_b1_np = std_b1.numpy() if isinstance(std_b1, torch.Tensor) else std_b1
+
             for method in ["peak", "tv", "accel"]:
                 plot_high_kinematic_score_genes(
                     adata_train,
@@ -731,6 +861,10 @@ class NeuralODEPipeline:
                     out_dir,
                     top_n_genes=[30, 50, 100],
                     scoring_method=method,
+                    mean_pred_x_branch1=mean_b1_np,
+                    std_pred_x=std_b0_np,
+                    std_pred_x_branch1=std_b1_np,
+                    branch_age=b_age,
                 )
 
         if getattr(self.cfg.stages, "evaluate_metrics", True):
