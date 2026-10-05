@@ -1,7 +1,21 @@
-from __future__ import annotations
-
 import numpy as np
 from scipy.stats import wasserstein_distance
+
+from pipeline.analysis.theoretical_metrics import (
+    compute_coverage,
+    compute_dise,
+    compute_distance_to_design,
+    compute_gap_ise,
+    compute_interval_width,
+    compute_ise,
+    compute_largest_gap_mask,
+    compute_peak_age_error,
+    compute_sampling_geometry,
+    compute_turning_point_error,
+    compute_uncertainty_error_correlation,
+    evaluate_theoretical_metrics,
+    trapz_mean,
+)
 
 
 def compute_emd(pred_traj: np.ndarray, target_dist: np.ndarray) -> float:

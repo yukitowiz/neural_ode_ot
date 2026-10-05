@@ -46,6 +46,7 @@ class DataConfig:
     gtex_all_h5ad: str = f"{data_root}/gtex.h5ad"
     gtex_brain_h5ad: str = f"{data_root}/gtex_brain.h5ad"
     known_plasticity_markers: str = f"{data_root}/known_plasticity_markers.json"
+    ground_truth_grid_path: str | None = None
     are_all_data_used_for_train: bool = True
     test_age_min: float = 30.0
     test_age_max: float = 40.0
@@ -291,6 +292,7 @@ class StagesConfig:
     train_models: bool = True
     run_inference: bool = True
     evaluate_metrics: bool = True
+    evaluate_theoretical_metrics: bool = True
     downstream: bool = True  # Phase 2: Downstream Analysis (Kinematics, SINDy, GRN, BINN, etc.)
     # Fine-grained controls for downstream
     clustering: bool = True

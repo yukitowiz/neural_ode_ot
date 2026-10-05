@@ -39,6 +39,7 @@ from pipeline.analysis import (
     compute_all_metrics,
     compute_dynamic_features,
     evaluate_dimension_reduction,
+    evaluate_theoretical_metrics,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
@@ -1142,6 +1143,90 @@ class NeuralODEPipeline:
                     metrics.update(
                         {f"test_{k}": v for k, v in test_traj_metrics.items()}
                     )
+
+                # Theoretical ground-truth metrics (ISE, GapISE, DISE, Peak Age, Turning Point, Coverage)
+                truth_grid_path = getattr(self.cfg.data, "ground_truth_grid_path", None)
+                if (
+                    truth_grid_path
+                    and os.path.exists(truth_grid_path)
+                    and getattr(self.cfg.stages, "evaluate_theoretical_metrics", True)
+                ):
+                    self.logger.info(
+                        f"Evaluating theoretical metrics against ground truth grid: {truth_grid_path}"
+                    )
+                    truth_ad = ad.read_h5ad(truth_grid_path)
+
+                    pred_genes = list(adata_train.var_names)
+                    truth_genes = list(truth_ad.var_names)
+                    common_genes = [g for g in pred_genes if g in set(truth_genes)]
+
+                    if common_genes:
+                        pred_idx = [pred_genes.index(g) for g in common_genes]
+                        truth_idx = [truth_genes.index(g) for g in common_genes]
+
+                        if "age_scaled" in truth_ad.obs.columns:
+                            grid_t = truth_ad.obs["age_scaled"].to_numpy(dtype=float)
+                        elif "age_numerical" in truth_ad.obs.columns:
+                            from pipeline.analysis.theoretical_metrics import age_to_scaled
+
+                            grid_t = age_to_scaled(
+                                truth_ad.obs["age_numerical"].to_numpy(dtype=float)
+                            )
+                        else:
+                            grid_t = np.linspace(0, 1, len(truth_ad))
+
+                        t_cont_np = (
+                            t_continuous.numpy()
+                            if isinstance(t_continuous, torch.Tensor)
+                            else np.asarray(t_continuous)
+                        )
+                        f_pred = interp1d(
+                            t_cont_np,
+                            mean_pred_x[:, pred_idx],
+                            axis=0,
+                            fill_value="extrapolate",
+                        )
+                        pred_on_grid = f_pred(grid_t)
+
+                        std_on_grid = None
+                        if std_b0_np is not None:
+                            f_std = interp1d(
+                                t_cont_np,
+                                std_b0_np[:, pred_idx],
+                                axis=0,
+                                fill_value="extrapolate",
+                            )
+                            std_on_grid = np.maximum(f_std(grid_t), 0.0)
+
+                        truth_matrix = np.asarray(truth_ad.X)[:, truth_idx]
+                        obs_t_np = (
+                            t_train.numpy()
+                            if isinstance(t_train, torch.Tensor)
+                            else np.asarray(t_train)
+                        )
+
+                        theo_gene_df, theo_summary = evaluate_theoretical_metrics(
+                            pred=pred_on_grid,
+                            truth=truth_matrix,
+                            t=grid_t,
+                            observed_t=obs_t_np,
+                            std=std_on_grid,
+                            gene_names=common_genes,
+                            model_name=getattr(self.cfg.node, "model_type", "node"),
+                        )
+
+                        theo_csv_path = os.path.join(
+                            out_dir, "theoretical_gene_metrics.csv"
+                        )
+                        theo_gene_df.to_csv(theo_csv_path, index=False)
+                        self.logger.info(
+                            f"Theoretical Metrics - Median ISE: {theo_summary.get('median_ISE', 0.0):.6f} | "
+                            f"Median GapISE: {theo_summary.get('median_GapISE', 0.0):.6f} | "
+                            f"Median DISE: {theo_summary.get('median_DISE', 0.0):.6f} | "
+                            f"Fill dist: {theo_summary.get('geom_fill_distance', 0.0):.4f}"
+                        )
+                        metrics.update(theo_summary)
+                        tracker.log_artifact(theo_csv_path)
 
             self.logger.info(
                 f"EMD: {metrics.get('emd', 0.0):.6f} | "

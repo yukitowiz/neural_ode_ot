@@ -2,7 +2,10 @@
 from __future__ import annotations
 import numpy as np
 import pandas as pd
-from sampling_geometry import distance_to_design, largest_gap_mask
+try:
+    from sampling_geometry import distance_to_design, largest_gap_mask
+except ImportError:
+    from benchmark.lifelong_wfr_minimax_code.sampling_geometry import distance_to_design, largest_gap_mask
 
 
 def trapz_mean(x,t,mask=None):
@@ -11,15 +14,20 @@ def trapz_mean(x,t,mask=None):
     return np.trapz(x,t)/(t[-1]-t[0])
 
 
-def gene_metrics(model,pred,truth,t,observed_t,std=None):
+def gene_metrics(model,pred,truth,t,observed_t,std=None,gene_names=None):
     pred=np.asarray(pred); truth=np.asarray(truth); t=np.asarray(t)
     gap=largest_gap_mask(t,observed_t); dp=np.gradient(pred,t,axis=0); dt=np.gradient(truth,t,axis=0)
     rows=[]
     for g in range(pred.shape[1]):
         e=(pred[:,g]-truth[:,g])**2
-        row={'model':model,'gene_index':g,'ISE':trapz_mean(e,t),'GapISE':trapz_mean(e,t,gap),'DISE':trapz_mean((dp[:,g]-dt[:,g])**2,t),
-             'peak_age_error':abs(t[np.argmax(pred[:,g])]-t[np.argmax(truth[:,g])]),
-             'turning_point_error':abs(np.sum(np.diff(np.sign(dp[:,g]))!=0)-np.sum(np.diff(np.sign(dt[:,g]))!=0))}
+        row={'model':model,'gene_index':g}
+        if gene_names is not None and g < len(gene_names):
+            row['gene_id'] = gene_names[g]
+        row.update({
+            'ISE':trapz_mean(e,t),'GapISE':trapz_mean(e,t,gap),'DISE':trapz_mean((dp[:,g]-dt[:,g])**2,t),
+            'peak_age_error':abs(t[np.argmax(pred[:,g])]-t[np.argmax(truth[:,g])]),
+            'turning_point_error':abs(np.sum(np.diff(np.sign(dp[:,g]))!=0)-np.sum(np.diff(np.sign(dt[:,g]))!=0))
+        })
         if std is not None:
             lo=pred[:,g]-1.96*std[:,g]; hi=pred[:,g]+1.96*std[:,g]
             row['coverage']=np.mean((truth[:,g]>=lo)&(truth[:,g]<=hi)); row['gap_coverage']=np.mean(((truth[:,g]>=lo)&(truth[:,g]<=hi))[gap]) if gap.any() else np.nan

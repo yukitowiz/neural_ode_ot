@@ -62,9 +62,15 @@ def select_genes(obs, truth, metrics: Optional[pd.DataFrame], n_each: int = 2) -
 def plot_age_design(obs, out: Path) -> None:
     frame = obs.obs
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
-    for dataset, group in frame.groupby("dataset", observed=True):
-        axes[0].hist(group["age_years"], bins=35, alpha=0.55, label=str(dataset))
-        axes[1].hist(group["age_scaled"], bins=35, alpha=0.55, label=str(dataset))
+    dataset_col = "dataset" if "dataset" in frame.columns else ("batch" if "batch" in frame.columns else None)
+    age_col = "age_years" if "age_years" in frame.columns else "age_numerical"
+    if dataset_col:
+        for dataset, group in frame.groupby(dataset_col, observed=True):
+            axes[0].hist(group[age_col], bins=35, alpha=0.55, label=str(dataset))
+            axes[1].hist(group["age_scaled"], bins=35, alpha=0.55, label=str(dataset))
+    else:
+        axes[0].hist(frame[age_col], bins=35, alpha=0.55)
+        axes[1].hist(frame["age_scaled"], bins=35, alpha=0.55)
     axes[0].set(xlabel="Age (years; prenatal values are negative)", ylabel="Samples", title="Chronological-age design")
     axes[1].set(xlabel="Transformed age", ylabel="Samples", title="Model-time sampling density")
     for ax in axes: ax.legend(frameon=False)
@@ -96,12 +102,17 @@ def plot_gene_gallery(obs, truth, selected: Dict[str, List[str]], out: Path) -> 
     ncols = 2
     nrows = int(np.ceil(len(genes) / ncols))
     fig, axes = plt.subplots(nrows, ncols, figsize=(13, 3.8 * nrows), squeeze=False)
-    age = truth.obs["age_years"].to_numpy()
+    age_col = "age_years" if "age_years" in truth.obs.columns else "age_numerical"
+    age = truth.obs[age_col].to_numpy()
+    dataset_col = "dataset" if "dataset" in obs.obs.columns else ("batch" if "batch" in obs.obs.columns else None)
     for ax, gene, category in zip(axes.flat, genes, labels):
         j = truth.var_names.get_loc(gene); k = obs.var_names.get_loc(gene)
-        for dataset, group in obs.obs.groupby("dataset", observed=True):
-            rows = obs.obs_names.get_indexer(group.index)
-            ax.scatter(group["age_years"], np.asarray(obs.X)[rows, k], s=11, alpha=0.45, label=f"observed: {dataset}")
+        if dataset_col:
+            for dataset, group in obs.obs.groupby(dataset_col, observed=True):
+                rows = obs.obs_names.get_indexer(group.index)
+                ax.scatter(group[age_col], np.asarray(obs.X)[rows, k], s=11, alpha=0.45, label=f"observed: {dataset}")
+        else:
+            ax.scatter(obs.obs[age_col], np.asarray(obs.X)[:, k], s=11, alpha=0.45, label="observed")
         ax.plot(age, np.asarray(truth.X)[:, j], color="black", lw=2.2, label="truth")
         for model in models:
             pred = np.asarray(truth.layers[f"pred__{model}"])[:, j]
