@@ -203,9 +203,18 @@ def main():
             experiment_id=experiment.experiment_id,
             run_name=run_name,
         ) as run:
-            # Set source dir tag
+            # Set source dir and experiment tags
             mlflow.set_tag("source_dir", c)
             mlflow.set_tag("original_timestamp", datetime.fromtimestamp(ts_ms / 1000).strftime("%Y-%m-%d %H:%M:%S"))
+            if "/" in run_name:
+                exp_n, reg_n = run_name.split("/", 1)
+            else:
+                exp_n, reg_n = run_name, "global"
+            mlflow.set_tag("experiment_name", exp_n)
+            mlflow.set_tag("experiment_group", exp_n)
+            mlflow.set_tag("group", exp_n)
+            mlflow.set_tag("brain_region", reg_n)
+            mlflow.set_tag("region", reg_n)
 
             # Log parameters
             mlflow.log_params(params)

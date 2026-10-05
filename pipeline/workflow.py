@@ -257,12 +257,21 @@ def _sample_node_predictions(
 class NeuralODEPipeline:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        expected_suffix = f"_{self.cfg.target_name}_{self.cfg.method_name}"
-        if cfg.data.use_integrated_data:
-            expected_suffix += "_integrated"
+        # Only append suffix if output_dir is a standalone directory
+        # and its parent does not already contain experiment / suffix information
+        p = Path(self.cfg.output_dir)
+        parent_name = p.parent.name if len(p.parts) > 1 else ""
+        has_parent_suffix = any(
+            parent_name.startswith(pre) for pre in ["exp_", "exp"]
+        ) or "_integrated" in parent_name or "_leiden" in parent_name
 
-        if expected_suffix not in self.cfg.output_dir:
-            self.cfg.output_dir += expected_suffix
+        if not has_parent_suffix:
+            expected_suffix = f"_{self.cfg.target_name}_{self.cfg.method_name}"
+            if cfg.data.use_integrated_data:
+                expected_suffix += "_integrated"
+            if expected_suffix not in self.cfg.output_dir:
+                self.cfg.output_dir += expected_suffix
+
         Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
         self.logger = Logger(cfg.output_dir, cfg.verbose)
         fix_seeds(seed=self.cfg.seed)
@@ -293,18 +302,36 @@ class NeuralODEPipeline:
         clean_parent = re.sub(r"_\d{8}_\d{6}.*$", "", parent_name) if parent_name else ""
         clean_self = re.sub(r"_\d{8}_\d{6}.*$", "", p.name)
 
+        # Inferred experiment name
+        if clean_parent and clean_parent.startswith("exp"):
+            exp_name = clean_parent
+        elif clean_self.startswith("exp"):
+            exp_name = clean_self
+        elif getattr(self.cfg, "name", None):
+            exp_name = str(self.cfg.name)
+        else:
+            exp_name = self.cfg.method_name
+
         # Inferred region name from folder hierarchy or target_name
-        region_name = p.name if (clean_parent and (clean_parent.startswith("exp_") or clean_parent == "exp")) else getattr(self.cfg, "target_name", "all")
-        if region_name in ["position", "none", "null", ""]:
-            region_name = p.name
+        raw_region = p.name if (clean_parent and clean_parent.startswith("exp")) else getattr(self.cfg, "target_name", "all")
+        if raw_region in ["position", "none", "null", ""]:
+            raw_region = p.name
+
+        known_regions = {
+            "global", "str", "ocx", "dfc", "cb", "cbc", "hip", "mfc", "amy",
+            "stc", "vfc", "itc", "ipc", "v1c", "a1c", "ofc", "m1c", "s1c",
+            "md", "dth", "cge", "lge", "mge", "pcx", "url", "tcx", "m1c-s1c"
+        }
+        parts = raw_region.split("_")
+        if parts[0].lower() in known_regions:
+            region_name = parts[0].lower()
+        else:
+            region_name = re.sub(r"_(?:leiden|kmeans|hdbscan|integrated|position).*$", "", raw_region).lower()
+        if not region_name:
+            region_name = "global"
 
         if not run_name:
-            if clean_parent and clean_parent.startswith("exp_"):
-                run_name = f"{clean_parent}/{p.name}"
-            elif clean_self.startswith("exp_"):
-                run_name = f"{clean_self}/{region_name}"
-            else:
-                run_name = f"{self.cfg.method_name}/{region_name}"
+            run_name = f"{exp_name}/{region_name}"
 
         tracker.start_run(run_name=run_name)
 
@@ -320,7 +347,11 @@ class NeuralODEPipeline:
             model_family = "NeuralODE"
 
         tracker.set_tags({
+            "experiment_name": exp_name,
+            "experiment_group": exp_name,
+            "group": exp_name,
             "brain_region": region_name,
+            "region": region_name,
             "model_family": model_family,
             "method_name": self.cfg.method_name,
             "trajectory_mode": getattr(self.cfg.node, "trajectory_mode", "single"),
