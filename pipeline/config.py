@@ -281,7 +281,9 @@ class GAMConfig:
 class DiscoveryConfig:
     enabled: bool = True
     corr_threshold: float = 0.2
-    top_k: int = 10
+    top_k: int = 20
+    top_n_summary: int = 20
+    save_individual_plots: bool = True
 
 
 @dataclass
@@ -300,11 +302,14 @@ class StagesConfig:
 
 @dataclass
 class MLflowConfig:
-    enabled: bool = False
+    enabled: bool = True
     experiment_name: str = "brain_aging_neural_ode"
-    tracking_uri: str | None = None
+    tracking_uri: str | None = "sqlite:///mlflow.db"
     run_name: str | None = None
     log_artifacts: bool = True
+    log_system_metrics: bool = True
+    system_metrics_sampling_interval: int = 10
+    system_metrics_samples_before_logging: int = 1
 
 
 @dataclass

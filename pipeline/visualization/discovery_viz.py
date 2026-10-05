@@ -73,20 +73,38 @@ def plot_discovery_summary_panel(
     mean_pred_x: np.ndarray,
     t_continuous: np.ndarray,
     output_dir: str,
+    top_n: int = 20,
 ) -> None:
-    """Generates a 2x2 summary panel showing the trajectories of the top 4 discovered pairs."""
-    # We display up to 4 pairs
-    pairs_to_show = top_pairs_df.head(4)
+    """Generates an adaptive summary panel showing the trajectories of the top N discovered pairs."""
+    if top_pairs_df is None or len(top_pairs_df) == 0:
+        return
+
+    pairs_to_show = top_pairs_df.head(top_n)
     num_pairs = len(pairs_to_show)
     if num_pairs == 0:
         return
 
-    # Determine layout
-    nrows = 2 if num_pairs > 2 else 1
-    ncols = 2 if num_pairs > 1 else 1
+    # Determine layout dynamically based on num_pairs
+    if num_pairs <= 4:
+        nrows = 2 if num_pairs > 2 else 1
+        ncols = 2 if num_pairs > 1 else 1
+        figsize = (15, 10 if nrows > 1 else 5)
+    elif num_pairs <= 9:
+        nrows, ncols = int(np.ceil(num_pairs / 3)), 3
+        figsize = (18, max(10, nrows * 4.0))
+    elif num_pairs <= 16:
+        nrows, ncols = int(np.ceil(num_pairs / 4)), 4
+        figsize = (20, max(12, nrows * 3.8))
+    elif num_pairs <= 20:
+        nrows, ncols = 5, 4  # 5 rows x 4 cols = 20 panels
+        figsize = (20, 18)
+    else:
+        ncols = 5
+        nrows = int(np.ceil(num_pairs / ncols))
+        figsize = (22, max(18, nrows * 3.5))
 
-    fig, axes = plt.subplots(nrows, ncols, figsize=(15, 10 if nrows > 1 else 5))
-    axes_flat = axes.flatten() if num_pairs > 1 else [axes]
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize)
+    axes_flat = axes.flatten() if hasattr(axes, "flatten") else [axes]
 
     for idx, (_, row) in enumerate(pairs_to_show.iterrows()):
         ax = axes_flat[idx]
@@ -102,15 +120,17 @@ def plot_discovery_summary_panel(
         traj_i = mean_pred_x[:, idx_i]
         traj_j = mean_pred_x[:, idx_j]
 
-        ax.plot(t_continuous, traj_i, label=gene_i, color="#2563eb", linewidth=2.5)
-        ax.plot(t_continuous, traj_j, label=gene_j, color="#ea580c", linewidth=2.5)
-        ax.set_xlabel("Age")
-        ax.set_ylabel("Expression")
+        ax.plot(t_continuous, traj_i, label=gene_i, color="#2563eb", linewidth=2.0)
+        ax.plot(t_continuous, traj_j, label=gene_j, color="#ea580c", linewidth=2.0)
+        ax.set_xlabel("Age", fontsize=9)
+        ax.set_ylabel("Expression", fontsize=9)
         ax.set_title(
-            f"Rank {idx + 1}: {gene_i} & {gene_j}\n"
-            f"Raw R = {r_val:.3f} | DTW = {dtw_val:.3f} | Score = {score:.3f}"
+            f"#{idx + 1}: {gene_i} & {gene_j}\n"
+            f"R={r_val:.3f} | DTW={dtw_val:.3f} | Score={score:.3f}",
+            fontsize=10,
+            fontweight="bold",
         )
-        ax.legend(loc="best")
+        ax.legend(loc="best", fontsize=8)
         ax.grid(True, linestyle="--", alpha=0.5)
 
     # Turn off unused subplots
@@ -118,10 +138,10 @@ def plot_discovery_summary_panel(
         axes_flat[i].axis("off")
 
     fig.suptitle(
-        "Top Discovered Non-linear Synchronous Gene Pairs\n(High trajectory similarity in NODE despite low raw residual correlation)",
-        fontsize=16,
+        f"Top {num_pairs} Discovered Non-linear Synchronous Gene Pairs\n(High trajectory similarity in NODE despite low raw residual correlation)",
+        fontsize=15,
         fontweight="bold",
-        y=0.98,
+        y=0.99,
     )
     plt.tight_layout()
 

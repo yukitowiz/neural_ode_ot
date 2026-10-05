@@ -285,18 +285,92 @@ class NeuralODEPipeline:
 
         # Initialize MLflow tracker
         tracker = MLflowTracker(getattr(self.cfg, "mlflow", None))
-        run_name = getattr(getattr(self.cfg, "mlflow", None), "run_name", None) or f"{self.cfg.method_name}_{getattr(self.cfg.node, 'trajectory_mode', 'single')}"
+        run_name = getattr(getattr(self.cfg, "mlflow", None), "run_name", None)
+        if not run_name:
+            try:
+                p = Path(out_dir)
+                parent_name = p.parent.name if len(p.parts) > 1 else ""
+                clean_parent = re.sub(r"_\d{8}_\d{6}.*$", "", parent_name)
+                clean_self = re.sub(r"_\d{8}_\d{6}.*$", "", p.name)
+                if clean_parent and clean_parent.startswith("exp_"):
+                    run_name = f"{clean_parent}/{p.name}"
+                elif clean_self.startswith("exp_"):
+                    run_name = f"{clean_self}/{getattr(self.cfg, 'target_name', 'all')}"
+                else:
+                    run_name = f"{self.cfg.method_name}/{getattr(self.cfg, 'target_name', 'all')}"
+            except Exception:
+                run_name = f"{self.cfg.method_name}_{getattr(self.cfg.node, 'trajectory_mode', 'single')}"
+
         tracker.start_run(run_name=run_name)
-        tracker.log_params({
+
+        # Determine model family and tags for MLflow categorization
+        method_lower = self.cfg.method_name.lower()
+        if "gam" in method_lower:
+            model_family = "GAM"
+        elif "flow" in method_lower or getattr(self.cfg.node, "training_method", "") == "flow_matching":
+            model_family = "FlowMatching"
+        elif getattr(self.cfg.node, "trajectory_mode", "single") in ["mixture", "schrodinger_bridge"]:
+            model_family = "Branched"
+        else:
+            model_family = "NeuralODE"
+
+        tracker.set_tags({
+            "brain_region": self.cfg.target_name,
+            "model_family": model_family,
+            "method_name": self.cfg.method_name,
+            "trajectory_mode": getattr(self.cfg.node, "trajectory_mode", "single"),
+            "has_condition": str(getattr(self.cfg.node, "use_condition", False)),
+            "device": str(self.cfg.device),
+        })
+
+        # Log comprehensive hyperparameters for parallel coordinates and filtering
+        flat_params = {
             "target_name": self.cfg.target_name,
             "method_name": self.cfg.method_name,
+            "model_family": model_family,
             "training_method": getattr(self.cfg.node, "training_method", "trajectory_matching"),
             "trajectory_mode": getattr(self.cfg.node, "trajectory_mode", "single"),
-            "learnable_branch_age": getattr(self.cfg.node, "learnable_branch_age", True),
-            "num_branches": getattr(self.cfg.node, "num_branches", 1),
-            "branch_age": getattr(self.cfg.node, "branch_age", 45.0),
-            "sb_diffusion_scale": getattr(self.cfg.node, "sb_diffusion_scale", 0.05),
-        })
+            "device": str(self.cfg.device),
+        }
+        if hasattr(self.cfg, "ae") and self.cfg.ae:
+            flat_params.update({
+                "ae_latent_dim": getattr(self.cfg.ae, "latent_dim", None),
+                "ae_lr": getattr(self.cfg.ae, "lr", None),
+                "ae_pretrain_epochs": getattr(self.cfg.ae, "pretrain_epochs", None),
+                "ae_finetune_epochs": getattr(self.cfg.ae, "finetune_epochs", None),
+                "ae_use_condition": getattr(self.cfg.ae, "use_condition", None),
+            })
+        if hasattr(self.cfg, "node") and self.cfg.node:
+            flat_params.update({
+                "node_hidden_dim": getattr(self.cfg.node, "hidden_dim", None),
+                "node_num_layers": getattr(self.cfg.node, "num_layers", None),
+                "node_solver": getattr(self.cfg.node, "solver", None),
+                "node_epochs": getattr(self.cfg.node, "epochs", None),
+                "node_lr": getattr(self.cfg.node, "lr", None),
+                "node_weight_decay": getattr(self.cfg.node, "weight_decay", None),
+                "learnable_branch_age": getattr(self.cfg.node, "learnable_branch_age", True),
+                "num_branches": getattr(self.cfg.node, "num_branches", 1),
+                "branch_age": getattr(self.cfg.node, "branch_age", 45.0),
+                "sb_diffusion_scale": getattr(self.cfg.node, "sb_diffusion_scale", 0.05),
+            })
+        if hasattr(self.cfg, "ot") and self.cfg.ot:
+            flat_params.update({
+                "ot_method": getattr(self.cfg.ot, "ot_method", None),
+                "ot_reg_m": getattr(self.cfg.ot, "reg_m", None),
+                "ot_reg_eps": getattr(self.cfg.ot, "reg_eps", None),
+            })
+        if hasattr(self.cfg, "sindy") and self.cfg.sindy:
+            flat_params.update({
+                "sindy_degree": getattr(self.cfg.sindy, "degree", None),
+                "sindy_threshold": getattr(self.cfg.sindy, "threshold", None),
+            })
+        if hasattr(self.cfg, "discovery") and self.cfg.discovery:
+            flat_params.update({
+                "discovery_top_k": getattr(self.cfg.discovery, "top_k", None),
+                "discovery_top_n_summary": getattr(self.cfg.discovery, "top_n_summary", None),
+            })
+        clean_params = {k: v for k, v in flat_params.items() if v is not None}
+        tracker.log_params(clean_params)
 
         # ==================================================================
         # Phase 1: Trajectory Generation (Core Pipeline)
@@ -566,6 +640,21 @@ class NeuralODEPipeline:
                 if curves_path:
                     self.logger.info(f"Training loss curves saved to {curves_path}")
                     tracker.log_artifact(curves_path)
+
+                # Log time-series loss curves to MLflow for interactive charting
+                if ae_hist and isinstance(ae_hist, dict):
+                    for m_name, val_list in ae_hist.items():
+                        if isinstance(val_list, list):
+                            for ep, val in enumerate(val_list):
+                                if isinstance(val, (int, float)):
+                                    tracker.log_metric(f"ae_{m_name}", float(val), step=ep)
+
+                if node_hist and isinstance(node_hist, dict):
+                    for m_name, val_list in node_hist.items():
+                        if isinstance(val_list, list):
+                            for ep, val in enumerate(val_list):
+                                if isinstance(val, (int, float)):
+                                    tracker.log_metric(f"node_{m_name}", float(val), step=ep)
             except Exception as e:
                 self.logger.warning(f"Failed to plot training loss curves: {e}")
         else:
@@ -1833,31 +1922,42 @@ class NeuralODEPipeline:
                     )
 
                     # Plot individual top pairs
-                    for idx, (_, row) in enumerate(df_top.iterrows()):
-                        plot_discovery_pair(
-                            gene_i=row["gene_i"],
-                            gene_j=row["gene_j"],
-                            idx_i=int(row["idx_i"]),
-                            idx_j=int(row["idx_j"]),
-                            residuals=residuals,
-                            mean_pred_x=mean_pred_x,
-                            t_train=t_train.cpu().numpy(),
-                            t_continuous=t_continuous.numpy(),
-                            r_val=row["residual_corr"],
-                            dtw_val=row["dtw_distance"],
-                            discovery_score=row["discovery_score"],
-                            output_dir=discovery_dir,
-                            rank=idx + 1,
-                        )
+                    if getattr(self.cfg.discovery, "save_individual_plots", True):
+                        for idx, (_, row) in enumerate(df_top.iterrows()):
+                            plot_discovery_pair(
+                                gene_i=row["gene_i"],
+                                gene_j=row["gene_j"],
+                                idx_i=int(row["idx_i"]),
+                                idx_j=int(row["idx_j"]),
+                                residuals=residuals,
+                                mean_pred_x=mean_pred_x,
+                                t_train=t_train.cpu().numpy(),
+                                t_continuous=t_continuous.numpy(),
+                                r_val=row["residual_corr"],
+                                dtw_val=row["dtw_distance"],
+                                discovery_score=row["discovery_score"],
+                                output_dir=discovery_dir,
+                                rank=idx + 1,
+                            )
 
-                    # Plot summary panel of top 4 pairs
+                    # Plot summary panel of top N pairs
                     plot_discovery_summary_panel(
                         top_pairs_df=df_top,
                         residuals=residuals,
                         mean_pred_x=mean_pred_x,
                         t_continuous=t_continuous.numpy(),
                         output_dir=discovery_dir,
+                        top_n=getattr(self.cfg.discovery, "top_n_summary", 20),
                     )
+
+                    # Log discovery summary and CSV table to MLflow
+                    disc_summary_path = os.path.join(discovery_dir, "discovery_summary_panel.png")
+                    if os.path.exists(disc_summary_path):
+                        tracker.log_artifact(disc_summary_path)
+                    disc_csv_path = os.path.join(out_dir, "nonlinear_discovery_pairs.csv")
+                    if os.path.exists(disc_csv_path):
+                        tracker.log_artifact(disc_csv_path)
+
                     self.logger.info(
                         "Completed Non-linear Co-expression Discovery and saved plots"
                     )
@@ -1966,6 +2066,9 @@ class NeuralODEPipeline:
                         self.logger.info(
                             "Saved umap_gene_clusters_tier3_stratified.png"
                         )
+                        u3_path = os.path.join(kinematics_dir, "umap_gene_clusters_tier3_stratified.png")
+                        if os.path.exists(u3_path):
+                            tracker.log_artifact(u3_path)
                     except Exception as e:
                         self.logger.warning(
                             f"plot_umap_gene_trajectories_tier3_stratified failed: {e}"
@@ -2105,6 +2208,9 @@ class NeuralODEPipeline:
                     self.logger.info(
                         "Saved hierarchical_clustermap.png and custom-ticks variant"
                     )
+                    hc_path = os.path.join(kinematics_dir, "hierarchical_clustermap.png")
+                    if os.path.exists(hc_path):
+                        tracker.log_artifact(hc_path)
                 else:
                     self.logger.debug("hierarchical_clustermap disabled in cfg.plots")
             except Exception as e:
@@ -2120,6 +2226,9 @@ class NeuralODEPipeline:
                         metric=self.cfg.plots.clustermap_metric,
                     )
                     self.logger.info("Saved hierarchical_clustermap_time_ordered.png")
+                    hct_path = os.path.join(kinematics_dir, "hierarchical_clustermap_time_ordered.png")
+                    if os.path.exists(hct_path):
+                        tracker.log_artifact(hct_path)
                 else:
                     self.logger.debug(
                         "hierarchical_clustermap_time_ordered disabled in cfg.plots"
@@ -2133,6 +2242,9 @@ class NeuralODEPipeline:
             try:
                 plot_phase_portrait(pred_x_node, kinematics_dir)
                 self.logger.info("Saved phase_portrait.png")
+                pp_path = os.path.join(kinematics_dir, "phase_portrait.png")
+                if os.path.exists(pp_path):
+                    tracker.log_artifact(pp_path)
             except Exception as e:
                 self.logger.warning(f"plot_phase_portrait failed: {e}")
 
@@ -2140,6 +2252,9 @@ class NeuralODEPipeline:
             try:
                 plot_selected_genes_lineplot(pred_x_node, adata_train, kinematics_dir)
                 self.logger.info("Saved selected_genes_lineplot.png")
+                sg_path = os.path.join(kinematics_dir, "selected_genes_lineplot.png")
+                if os.path.exists(sg_path):
+                    tracker.log_artifact(sg_path)
             except Exception as e:
                 self.logger.warning(f"plot_selected_genes_lineplot failed: {e}")
 
@@ -2238,6 +2353,17 @@ class NeuralODEPipeline:
                         available_markers, adata_train, mean_pred_x, kinematics_dir
                     )
                     self.logger.info("Saved additional marker analysis plots")
+
+                    # Log key marker and cluster summary artifacts to MLflow
+                    mcs_path = os.path.join(kinematics_dir, "marker_cluster_summary.png")
+                    if os.path.exists(mcs_path):
+                        tracker.log_artifact(mcs_path)
+                    mtc_path = os.path.join(markers_dir, "marker_trajectory_comparison.png")
+                    if os.path.exists(mtc_path):
+                        tracker.log_artifact(mtc_path)
+                    bif_path = os.path.join(markers_dir, "bifurcated_genes_trajectory_grid.png")
+                    if os.path.exists(bif_path):
+                        tracker.log_artifact(bif_path)
                 except Exception as e:
                     self.logger.warning(f"Additional marker analysis failed: {e}")
 
@@ -2315,6 +2441,9 @@ class NeuralODEPipeline:
                                     try:
                                         plot_go_summary_barplot(go_res, grn_out_dir)
                                         self.logger.info("Saved GO summary barplot")
+                                        go_sum_path = os.path.join(grn_out_dir, "go_enrichment_summary.png")
+                                        if os.path.exists(go_sum_path):
+                                            tracker.log_artifact(go_sum_path)
                                     except Exception as e:
                                         self.logger.debug(
                                             f"GO summary barplot failed: {e}"
@@ -2333,6 +2462,9 @@ class NeuralODEPipeline:
                                         self.logger.info(
                                             "Saved Kinematic Pathway Velocity plot"
                                         )
+                                        kp_path = os.path.join(grn_out_dir, "kinematic_pathways_velocity.png")
+                                        if os.path.exists(kp_path):
+                                            tracker.log_artifact(kp_path)
                                     except Exception as e:
                                         self.logger.warning(
                                             f"Kinematic Pathway Velocity plot failed: {e}"
@@ -2374,6 +2506,9 @@ class NeuralODEPipeline:
                             if hubs:
                                 plot_grn_top_hubs_table(hubs, grn_out_dir)
                                 self.logger.info("Saved GRN top hubs visualization")
+                                gh_path = os.path.join(grn_out_dir, "grn_top_hubs.png")
+                                if os.path.exists(gh_path):
+                                    tracker.log_artifact(gh_path)
 
                             network_df = grn_res.get("network_df")
                             if network_df is not None:
@@ -2385,6 +2520,9 @@ class NeuralODEPipeline:
                                     top_n=self.cfg.grn.top_hubs_n,
                                 )
                                 self.logger.info("Saved GRN subnetwork visualization")
+                                gn_path = os.path.join(grn_out_dir, "grn_top_hub_subnetwork.png")
+                                if os.path.exists(gn_path):
+                                    tracker.log_artifact(gn_path)
                                 try:
                                     plot_grn_phase_portraits(
                                         network_df=network_df,
@@ -2397,6 +2535,9 @@ class NeuralODEPipeline:
                                     self.logger.info(
                                         "Saved GRN Phase Portrait visualization"
                                     )
+                                    gp_path = os.path.join(grn_out_dir, "grn_phase_portraits.png")
+                                    if os.path.exists(gp_path):
+                                        tracker.log_artifact(gp_path)
                                 except Exception as e:
                                     self.logger.warning(
                                         f"GRN Phase Portrait visualization failed: {e}"
@@ -2415,6 +2556,10 @@ class NeuralODEPipeline:
                         try:
                             plot_enrichment_map(go_res, grn_out_dir)
                             self.logger.info("Saved GO enrichment map")
+                            for em_file in ["enrichment_map_filtered.png", "enrichment_map_full.png"]:
+                                em_path = os.path.join(grn_out_dir, em_file)
+                                if os.path.exists(em_path):
+                                    tracker.log_artifact(em_path)
                         except Exception:
                             self.logger.error(
                                 f"Enrichment map visualization failed:\n{traceback.format_exc()}"
@@ -2541,6 +2686,9 @@ class NeuralODEPipeline:
                     self.logger.info(
                         "Saved hierarchical_clustermap_sindy_annotated.png"
                     )
+                    hcs_path = os.path.join(kinematics_dir, "hierarchical_clustermap_sindy_annotated.png")
+                    if os.path.exists(hcs_path):
+                        tracker.log_artifact(hcs_path)
 
                     # Option A: Stratified Clustermap (40 Decrease, 40 Increase, 40 Transient)
                     plot_hierarchical_clustermap_stratified_sindy_annotated(
@@ -2555,6 +2703,9 @@ class NeuralODEPipeline:
                     self.logger.info(
                         "Saved hierarchical_clustermap_stratified_sindy_annotated.png"
                     )
+                    strat_path = os.path.join(kinematics_dir, "hierarchical_clustermap_stratified_sindy_annotated.png")
+                    if os.path.exists(strat_path):
+                        tracker.log_artifact(strat_path)
 
                     # Option B: Kinematic-Balanced Clustermap (equally sampled from clusters)
                     plot_hierarchical_clustermap_kinematic_balanced_sindy_annotated(
@@ -2569,6 +2720,9 @@ class NeuralODEPipeline:
                     self.logger.info(
                         "Saved hierarchical_clustermap_kinematic_balanced_sindy_annotated.png"
                     )
+                    bal_path = os.path.join(kinematics_dir, "hierarchical_clustermap_kinematic_balanced_sindy_annotated.png")
+                    if os.path.exists(bal_path):
+                        tracker.log_artifact(bal_path)
                 else:
                     self.logger.debug(
                         "hierarchical_clustermap_sindy_annotated disabled in cfg.plots"
@@ -2644,6 +2798,9 @@ class NeuralODEPipeline:
                     out_dir=out_dir,
                 )
                 self.logger.info("Saved causal_network.png")
+                cn_path = os.path.join(out_dir, "causal_network.png")
+                if os.path.exists(cn_path):
+                    tracker.log_artifact(cn_path)
 
             except Exception as e:
                 self.logger.warning(f"Granger causality failed: {e}")
@@ -2810,6 +2967,27 @@ class NeuralODEPipeline:
             with open(summary_path, "w", encoding="utf-8") as fh:
                 fh.write("\n".join(summary_lines) + "\n")
             self.logger.info(f"Saved summary at: {summary_path}")
+            tracker.log_artifact(summary_path)
+
+            # Set rich markdown description for MLflow UI Run Overview
+            try:
+                md_note = (
+                    f"## Experiment Run: `{run_name}`\n\n"
+                    f"- **Region**: `{self.cfg.target_name}`\n"
+                    f"- **Model Family**: `{model_family}` (`{self.cfg.method_name}`)\n"
+                    f"- **Trajectory Mode**: `{getattr(self.cfg.node, 'trajectory_mode', 'single')}`\n\n"
+                    f"### Key Metrics\n"
+                    f"- **EMD**: `{metrics.get('emd', 'N/A')}`\n"
+                    f"- **Smoothness**: `{metrics.get('smoothness', 'N/A')}`\n"
+                    f"- **Local Continuity**: `{metrics.get('local_continuity', 'N/A')}`\n"
+                    f"- **R2 Mean**: `{metrics.get('r2_mean', 'N/A')}`\n\n"
+                    f"### Summary Report\n```text\n"
+                    + "\n".join(summary_lines[:25])
+                    + "\n```\n"
+                )
+                tracker.set_description(md_note)
+            except Exception as note_err:
+                self.logger.debug(f"Failed to set MLflow description note: {note_err}")
 
         self.logger.info("All done.")
 
