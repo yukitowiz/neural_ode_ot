@@ -66,11 +66,11 @@ def extract_timestamp(path_str: str) -> int:
         try:
             dt = datetime.strptime(f"{match.group(1)}_{match.group(2)}", "%Y%m%d_%H%M%S")
             return int(dt.timestamp() * 1000)
-        except Exception:
-            pass
+        except ValueError:
+            pass  # Regex matched digits that are not a valid datetime (e.g. invalid month)
     try:
         return int(os.path.getmtime(path_str) * 1000)
-    except Exception:
+    except (OSError, FileNotFoundError):
         return int(datetime.now().timestamp() * 1000)
 
 def find_candidate_experiments(search_roots, filter_kw=None):

@@ -98,8 +98,15 @@ def main():
         cfg_global.data.target_region = None
         cfg_global.stages.train_models = cfg.stages.train_models
         cfg_global.stages.run_inference = True
-        print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Model Training\n{'=' * 50}")
-        NeuralODEPipeline(cfg_global).run()
+        try:
+            NeuralODEPipeline(cfg_global).run()
+        finally:
+            try:
+                import mlflow
+                if mlflow.active_run() is not None:
+                    mlflow.end_run()
+            except Exception as end_err:
+                print(f"[ERROR] Failed to properly end global MLflow run: {end_err}", file=sys.stderr)
 
         # 2. Run Regional Inference
         print(
@@ -141,8 +148,8 @@ def main():
             try:
                 valid_counts = obs_col.value_counts().to_dict()
                 regions = [r for r in regions if valid_counts.get(r, 0) > 0]
-            except Exception:
-                pass
+            except Exception as vc_err:
+                print(f"[WARNING] Failed to extract cell counts per region: {vc_err}")
         print(f"[INFO] Found {len(regions)} valid regions with >0 cells in {target_h5ad}: {regions}")
 
         failed_regions = []
@@ -176,6 +183,13 @@ def main():
             except Exception as e:
                 print(f"[ERROR] Inference failed for region {region}:\n{traceback.format_exc()}")
                 failed_regions.append(region)
+            finally:
+                try:
+                    import mlflow
+                    if mlflow.active_run() is not None:
+                        mlflow.end_run(status="FAILED" if region in failed_regions else "FINISHED")
+                except Exception as end_err:
+                    print(f"[ERROR] Failed to properly end regional MLflow run for {region}: {end_err}", file=sys.stderr)
 
         if failed_regions:
             print(f"[FATAL] Regional inference completed with errors in regions: {failed_regions}")
@@ -187,7 +201,15 @@ def main():
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
         print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Analysis\n{'=' * 50}")
-        NeuralODEPipeline(cfg_global).run()
+        try:
+            NeuralODEPipeline(cfg_global).run()
+        finally:
+            try:
+                import mlflow
+                if mlflow.active_run() is not None:
+                    mlflow.end_run()
+            except Exception as end_err:
+                print(f"[ERROR] Failed to properly end GLOBAL MLflow run: {end_err}", file=sys.stderr)
 
         # 2. Extract regions dynamically from the AnnData
         print("[INFO] Extracting unique regions for region-specific runs...")
@@ -227,8 +249,8 @@ def main():
             try:
                 valid_counts = obs_col.value_counts().to_dict()
                 regions = [r for r in regions if valid_counts.get(r, 0) > 0]
-            except Exception:
-                pass
+            except Exception as vc_err:
+                print(f"[WARNING] Failed to extract cell counts per region: {vc_err}")
         print(f"[INFO] Found {len(regions)} valid regions with >0 cells in {target_h5ad}: {regions}")
 
         failed_regions = []
@@ -256,6 +278,13 @@ def main():
             except Exception as e:
                 print(f"[ERROR] Pipeline failed for region {region}:\n{traceback.format_exc()}")
                 failed_regions.append(region)
+            finally:
+                try:
+                    import mlflow
+                    if mlflow.active_run() is not None:
+                        mlflow.end_run(status="FAILED" if region in failed_regions else "FINISHED")
+                except Exception as end_err:
+                    print(f"[ERROR] Failed to properly end regional MLflow run for {region}: {end_err}", file=sys.stderr)
 
         if failed_regions:
             print(f"[FATAL] Regional analysis completed with errors in regions: {failed_regions}")
@@ -263,7 +292,15 @@ def main():
     else:
         # Standard run
         cfg.output_dir = base_out_dir
-        NeuralODEPipeline(cfg).run()
+        try:
+            NeuralODEPipeline(cfg).run()
+        finally:
+            try:
+                import mlflow
+                if mlflow.active_run() is not None:
+                    mlflow.end_run()
+            except Exception as end_err:
+                print(f"[ERROR] Failed to properly end standard MLflow run: {end_err}", file=sys.stderr)
 
 
 if __name__ == "__main__":

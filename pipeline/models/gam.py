@@ -52,7 +52,7 @@ def _fit_single_feature_spline(
         try:
             spline = UnivariateSpline(t_sorted, y_sorted, k=deg, s=s)
             break
-        except Exception:
+        except (ValueError, np.linalg.LinAlgError):
             continue
 
     if spline is not None:
@@ -62,8 +62,9 @@ def _fit_single_feature_spline(
             residuals = y - np.asarray(spline(t), dtype=np.float32)
             res_std = float(np.std(residuals))
             return pred_grid, pred_eval, res_std
-        except Exception:
-            pass
+        except (ValueError, np.linalg.LinAlgError):
+            # If spline evaluation fails on grid/eval points, fall back to linear fit
+            spline = None
 
     # Fallback to linear regression
     try:
@@ -73,7 +74,7 @@ def _fit_single_feature_spline(
         residuals = y - np.asarray(np.polyval(poly_coeffs, t), dtype=np.float32)
         res_std = float(np.std(residuals))
         return pred_grid, pred_eval, res_std
-    except Exception:
+    except (ValueError, np.linalg.LinAlgError):
         mean_val = float(np.mean(y))
         return (
             np.full_like(t_grid, mean_val, dtype=np.float32),

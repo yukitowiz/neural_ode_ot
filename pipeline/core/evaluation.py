@@ -17,8 +17,10 @@ def compute_trajectory_metrics(
         Dictionary containing r2_mean, r2_median, and mse metrics.
     """
     # 1. R2 Score (Mean and Median over all genes)
+    pred_clean = np.nan_to_num(pred_traj, nan=0.0)
+    true_clean = np.nan_to_num(true_traj, nan=0.0)
     with np.errstate(divide="ignore", invalid="ignore"):
-        r2_per_gene = r2_score(true_traj, pred_traj, multioutput="raw_values")
+        r2_per_gene = r2_score(true_clean, pred_clean, multioutput="raw_values")
 
     # Filter out NaNs if any zero-variance genes exist in true_traj
     r2_per_gene = r2_per_gene[~np.isnan(r2_per_gene)]

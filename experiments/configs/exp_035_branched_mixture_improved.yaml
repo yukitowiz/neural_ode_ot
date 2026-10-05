@@ -48,6 +48,7 @@ node:
   trapping_weight: 0.1
   trapping_margin: 0.0
   method: rk4
+  training_method: flow_matching
   trajectory_mode: branched_mixture
   num_branches: 2
 sindy:

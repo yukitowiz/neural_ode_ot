@@ -56,6 +56,14 @@ class MLflowTracker:
                 except Exception as sys_err:
                     print(f"[MLflowTracker] Note on system metrics setup: {sys_err}")
 
+            if self._mlflow.active_run() is not None:
+                active_id = getattr(self._mlflow.active_run().info, "run_id", "unknown")
+                print(f"[MLflowTracker WARNING] Leaked active run detected (ID: {active_id}) before starting '{run_name}'. Closing it as FAILED.")
+                try:
+                    self._mlflow.end_run(status="FAILED")
+                except Exception as end_err:
+                    print(f"[MLflowTracker ERROR] Failed to terminate leaked run {active_id}: {end_err}")
+
             self._active_run = self._mlflow.start_run(
                 run_name=run_name,
                 log_system_metrics=log_sys,

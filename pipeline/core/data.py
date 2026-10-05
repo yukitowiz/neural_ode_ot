@@ -47,8 +47,9 @@ def load_brainspan(data_dir):
                 return float(age_str.replace(" mos", "")) / 12
             if "yrs" in age_str:
                 return float(age_str.replace(" yrs", ""))
-        except ValueError:
-            pass
+            print(f"[WARNING] parse_age: Unrecognized age format '{age_str}', default to 0.0")
+        except ValueError as ve:
+            print(f"[WARNING] parse_age: Error parsing '{age_str}': {ve}")
         return 0.0
 
     obs["age_numerical"] = obs["age"].apply(parse_age)

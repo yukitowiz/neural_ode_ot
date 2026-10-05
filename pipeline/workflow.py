@@ -180,7 +180,8 @@ def compute_medoid(cluster_labels_dyn, plot_trajectory, top_n_markers):
                         cluster_data, dtype=torch.float32, device="cuda"
                     )
                     dist_matrix = torch.cdist(c_tensor, c_tensor).cpu().numpy()
-                except Exception:
+                except (torch.cuda.OutOfMemoryError, RuntimeError) as cuda_err:
+                    print(f"[WARNING] compute_medoid: GPU cdist failed ({cuda_err}), falling back to CPU cdist")
                     dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
             else:
                 dist_matrix = cdist(cluster_data, cluster_data, metric="euclidean")
@@ -339,10 +340,18 @@ class NeuralODEPipeline:
         method_lower = self.cfg.method_name.lower()
         if "gam" in method_lower:
             model_family = "GAM"
-        elif "flow" in method_lower or getattr(self.cfg.node, "training_method", "") == "flow_matching":
-            model_family = "FlowMatching"
-        elif getattr(self.cfg.node, "trajectory_mode", "single") in ["mixture", "schrodinger_bridge"]:
+        elif getattr(self.cfg.node, "trajectory_mode", "single") in [
+            "mixture",
+            "schrodinger_bridge",
+            "branched_mixture",
+            "branched_sb",
+        ]:
             model_family = "Branched"
+        elif (
+            "flow" in method_lower
+            or getattr(self.cfg.node, "training_method", "") == "flow_matching"
+        ):
+            model_family = "FlowMatching"
         else:
             model_family = "NeuralODE"
 
@@ -604,6 +613,8 @@ class NeuralODEPipeline:
             elif (
                 getattr(self.cfg.node, "training_method", "trajectory_matching")
                 == "flow_matching"
+                or getattr(self.cfg.node, "trajectory_mode", "single")
+                in ("branched_mixture", "branched_sb")
             ):
                 self.logger.info("Computing OT couplings for Flow Matching...")
                 couplings, t_binned = compute_binned_ot_couplings(
