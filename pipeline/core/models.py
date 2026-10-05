@@ -604,7 +604,7 @@ def train_autoencoder(
             xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
             if is_vae:
                 mu, _ = model.encode(xt)
-                z_train = mu.reshape(-1, cfg.hidden_dim).cpu()
+                z_train = mu.cpu()
             elif cfg.use_condition and conditions is not None:
                 z_train = (
                     model.encode(xt, tt, conditions.to(device))
@@ -618,7 +618,7 @@ def train_autoencoder(
             tt = t_train_2d.to(device)
             if is_vae:
                 mu, _ = model.encode(xt)
-                z_train = mu.reshape(-1, cfg.hidden_dim).cpu()
+                z_train = mu.cpu()
             elif cfg.use_condition and conditions is not None:
                 z_train = (
                     model.encode(xt, conditions.to(device))

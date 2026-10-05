@@ -1322,6 +1322,10 @@ class NeuralODEPipeline:
                 "integrated": (x_traj, v_traj, a_traj),
                 "dynamic_features": dynamic_features,
             }
+            # Initialize safe fallbacks in case target_name filter has no match
+            cluster_labels_dyn = None
+            plot_trajectory = x_traj
+
             # distances = ("l1", "cosine")
             distances = ("l1",)
             for target_trajectory_kv, distance in itertools.product(
@@ -1732,6 +1736,13 @@ class NeuralODEPipeline:
                         self.logger.info(
                             f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
                         )
+            if cluster_labels_dyn is None:
+                self.logger.warning(
+                    f"No clustering match found for target_name='{self.cfg.target_name}', using default single cluster"
+                )
+                cluster_labels_dyn = np.zeros(x_traj.shape[0], dtype=int)
+                plot_trajectory = x_traj
+
             cluster_representative_genes, cluster_top_dists = compute_medoid(
                 cluster_labels_dyn, plot_trajectory, self.cfg.plots.top_n_markers
             )
@@ -3015,7 +3026,7 @@ class NeuralODEPipeline:
             try:
                 md_note = (
                     f"## Experiment Run: `{run_name}`\n\n"
-                    f"- **Region**: `{self.cfg.target_name}`\n"
+                    f"- **Region**: `{region_name}`\n"
                     f"- **Model Family**: `{model_family}` (`{self.cfg.method_name}`)\n"
                     f"- **Trajectory Mode**: `{getattr(self.cfg.node, 'trajectory_mode', 'single')}`\n\n"
                     f"### Key Metrics\n"

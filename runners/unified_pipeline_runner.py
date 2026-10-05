@@ -96,7 +96,6 @@ def main():
         cfg_global = copy.deepcopy(cfg)
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
-        cfg_global.target_name = "global"
         cfg_global.stages.train_models = cfg.stages.train_models
         cfg_global.stages.run_inference = True
         print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Model Training\n{'=' * 50}")
@@ -163,7 +162,6 @@ def main():
             cfg_region = copy.deepcopy(cfg)
             cfg_region.output_dir = os.path.join(base_out_dir, safe_region)
             cfg_region.data.target_region = region
-            cfg_region.target_name = safe_region
             cfg_region.stages.train_models = False
             cfg_region.stages.run_inference = True
             cfg_region.model_load_dir = os.path.join(
@@ -188,7 +186,6 @@ def main():
         cfg_global = copy.deepcopy(cfg)
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
-        cfg_global.target_name = "global"
         print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Analysis\n{'=' * 50}")
         NeuralODEPipeline(cfg_global).run()
 
@@ -251,7 +248,6 @@ def main():
             cfg_region = copy.deepcopy(cfg)
             cfg_region.output_dir = os.path.join(base_out_dir, safe_region)
             cfg_region.data.target_region = region
-            cfg_region.target_name = safe_region
             print(
                 f"\n{'=' * 50}\n[INFO] Starting Analysis for REGION: {region}\n{'=' * 50}"
             )
