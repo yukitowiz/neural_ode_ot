@@ -238,11 +238,16 @@ def _sample_node_predictions(
                     t_continuous,
                     branch_idx=branch_idx,
                     sigma=sigma,
+                    condition=conditions,
                     device=device,
                 )
             else:
                 if hasattr(node_vf, "branch_vfs"):
-                    runner = lambda t, z: node_vf(t, z, branch_idx=branch_idx)
+                    if getattr(node_vf, "condition_dim", None) is not None and conditions is not None:
+                        cond_dev = conditions.to(device)
+                        runner = lambda t, z: node_vf(t, z, condition=cond_dev, branch_idx=branch_idx)
+                    else:
+                        runner = lambda t, z: node_vf(t, z, branch_idx=branch_idx)
                 elif conditions is not None:
                     runner = ConditionedODERunner(node_vf, conditions.to(device))
                 else:
@@ -770,12 +775,18 @@ class NeuralODEPipeline:
                     n_jobs=getattr(self.cfg.gam, "n_jobs", -1),
                 )
             elif is_branched:
+                cond_dim = (
+                    conditions_train.shape[1]
+                    if (getattr(self.cfg.node, "use_condition", False) and conditions_train is not None)
+                    else None
+                )
                 node_model = BranchedVectorFieldNet(
                     latent_dim,
                     num_branches=self.cfg.node.num_branches,
                     branch_age=self.cfg.node.branch_age,
                     transition_width=self.cfg.node.branch_transition_width,
                     dropout_p=self.cfg.node.dropout_p,
+                    condition_dim=cond_dim,
                 )
             elif (
                 getattr(self.cfg.node, "use_condition", False)

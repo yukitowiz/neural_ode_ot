@@ -69,6 +69,24 @@ TIER3_CONFIGS = [
     "experiments/configs/exp_028_trapping_sindy_degree2_improved.yaml",
 ]
 
+PARADIGMS_MATRIX_CONFIGS = [
+    # Paradigm 1: Per-region individual retraining
+    "experiments/configs/exp_032_global_base_per_region.yaml",
+    "experiments/configs/exp_034_flow_matching_per_region.yaml",
+    "experiments/configs/exp_035_branched_mixture_per_region.yaml",
+    "experiments/configs/exp_036_branched_sb_per_region.yaml",
+    # Paradigm 2: Zero-shot regional inference
+    "experiments/configs/exp_032_global_base_improved.yaml",
+    "experiments/configs/exp_034_flow_matching_improved.yaml",
+    "experiments/configs/exp_035_branched_mixture_improved.yaml",
+    "experiments/configs/exp_036_branched_sb_improved.yaml",
+    # Paradigm 3: Region-conditioned models (OT-CFM & Conditional Branched)
+    "experiments/configs/exp_033_conditional_node_improved.yaml",
+    "experiments/configs/exp_037_conditional_flow_matching_improved.yaml",
+    "experiments/configs/exp_038_conditional_branched_mixture_improved.yaml",
+    "experiments/configs/exp_039_conditional_branched_sb_improved.yaml",
+]
+
 MODERN_ALL_CONFIGS = TIER1_CONFIGS + TIER2_CONFIGS + TIER3_CONFIGS
 
 PHASE_CONFIG_MAP = {
@@ -80,6 +98,7 @@ PHASE_CONFIG_MAP = {
     "tier3": TIER3_CONFIGS,
     "gam": GAM_CONFIGS,
     "modern_all": MODERN_ALL_CONFIGS,
+    "paradigms_matrix": PARADIGMS_MATRIX_CONFIGS,
     "all_suites": DEFAULT_CONFIGS + [c for c in MODERN_ALL_CONFIGS if c not in DEFAULT_CONFIGS],
 }
 
@@ -88,9 +107,9 @@ def parse_args():
     parser.add_argument("--configs", nargs="+", default=None, help="List of YAML config paths")
     parser.add_argument(
         "--phase",
-        choices=["core", "plan_a", "all", "tier1", "tier2", "tier3", "gam", "modern_all", "all_suites"],
+        choices=["core", "plan_a", "all", "tier1", "tier2", "tier3", "gam", "modern_all", "paradigms_matrix", "all_suites"],
         default="core",
-        help="Execution phase (e.g. tier1, tier2, tier3, gam, modern_all, plan_a)"
+        help="Execution phase (e.g. tier1, tier2, tier3, gam, modern_all, paradigms_matrix, plan_a)"
     )
     parser.add_argument("--dry_run", action="store_true", help="Print plan and exit without executing")
     parser.add_argument("--log_dir", type=str, default="batch_logs", help="Directory to save batch execution logs")

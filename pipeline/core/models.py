@@ -261,6 +261,7 @@ class BranchedVectorFieldNet(nn.Module):
         learnable_branch_age: bool = True,
         transition_width: float = 5.0,
         dropout_p: float = 0.1,
+        condition_dim: int | None = None,
     ):
         super().__init__()
         if learnable_branch_age:
@@ -275,19 +276,45 @@ class BranchedVectorFieldNet(nn.Module):
 
         self.transition_width = transition_width
         self.num_branches = num_branches
+        self.condition_dim = condition_dim
 
-        self.trunk_vf = VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
-        self.branch_vfs = nn.ModuleList(
-            [
-                VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
-                for _ in range(num_branches)
-            ]
-        )
+        if condition_dim is not None and condition_dim > 0:
+            self.trunk_vf = ConditionedVectorFieldNet(
+                latent_dim=latent_dim,
+                condition_dim=condition_dim,
+                dropout_p=dropout_p,
+            )
+            self.branch_vfs = nn.ModuleList(
+                [
+                    ConditionedVectorFieldNet(
+                        latent_dim=latent_dim,
+                        condition_dim=condition_dim,
+                        dropout_p=dropout_p,
+                    )
+                    for _ in range(num_branches)
+                ]
+            )
+        else:
+            self.trunk_vf = VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
+            self.branch_vfs = nn.ModuleList(
+                [
+                    VectorFieldNet(dim=latent_dim, dropout_p=dropout_p)
+                    for _ in range(num_branches)
+                ]
+            )
 
     def forward(
-        self, t: torch.Tensor | float, z: torch.Tensor, branch_idx: int = 0
+        self,
+        t: torch.Tensor | float,
+        z: torch.Tensor,
+        condition: torch.Tensor | None = None,
+        branch_idx: int = 0,
     ) -> torch.Tensor:
-        v_trunk = self.trunk_vf(t, z)
+        if self.condition_dim is not None and condition is not None:
+            v_trunk = self.trunk_vf(t, z, condition)
+        else:
+            v_trunk = self.trunk_vf(t, z)
+
         t_tensor = (
             t if torch.is_tensor(t) else torch.tensor(float(t), device=z.device)
         )
@@ -304,7 +331,10 @@ class BranchedVectorFieldNet(nn.Module):
             (t_mean - self.branch_age) / max(self.transition_width, 1e-4)
         )
 
-        v_branch = self.branch_vfs[branch_idx](t, z)
+        if self.condition_dim is not None and condition is not None:
+            v_branch = self.branch_vfs[branch_idx](t, z, condition)
+        else:
+            v_branch = self.branch_vfs[branch_idx](t, z)
         return (1.0 - weight) * v_trunk + weight * v_branch
 
 
@@ -828,6 +858,7 @@ def simulate_sde(
     t_continuous: torch.Tensor,
     branch_idx: int = 0,
     sigma: float = 0.05,
+    condition: torch.Tensor | None = None,
     device: str = "cpu",
 ) -> torch.Tensor:
     """
@@ -839,6 +870,7 @@ def simulate_sde(
     z_curr = z0.clone().to(device)
     trajs = [z_curr.unsqueeze(0)]
     t_vals = t_continuous.to(device)
+    cond_dev = condition.to(device) if condition is not None else None
 
     for i in range(len(t_vals) - 1):
         t_curr = t_vals[i]
@@ -846,7 +878,12 @@ def simulate_sde(
         sqrt_dt = torch.sqrt(dt)
 
         if hasattr(drift_fn, "branch_vfs"):
-            drift = drift_fn(t_curr, z_curr, branch_idx=branch_idx)
+            if getattr(drift_fn, "condition_dim", None) is not None and cond_dev is not None:
+                drift = drift_fn(t_curr, z_curr, condition=cond_dev, branch_idx=branch_idx)
+            else:
+                drift = drift_fn(t_curr, z_curr, branch_idx=branch_idx)
+        elif cond_dev is not None and (getattr(drift_fn, "condition_dim", None) is not None or isinstance(drift_fn, ConditionedVectorFieldNet)):
+            drift = drift_fn(t_curr, z_curr, cond_dev)
         else:
             drift = drift_fn(t_curr, z_curr)
 
@@ -895,6 +932,11 @@ def train_flow_matching(
     is_sb = cfg.trajectory_mode == "branched_sb"
 
     if is_branched:
+        cond_dim = (
+            conditions.shape[1]
+            if (getattr(cfg, "use_condition", False) and conditions is not None)
+            else None
+        )
         model = BranchedVectorFieldNet(
             latent_dim=latent_dim,
             num_branches=cfg.num_branches,
@@ -902,6 +944,7 @@ def train_flow_matching(
             learnable_branch_age=getattr(cfg, "learnable_branch_age", True),
             transition_width=cfg.branch_transition_width,
             dropout_p=cfg.dropout_p,
+            condition_dim=cond_dim,
         ).to(device)
     elif cfg.use_condition and conditions is not None:
         model = ConditionedVectorFieldNet(
@@ -928,7 +971,7 @@ def train_flow_matching(
         ep_b1 = 0.0
 
         # Iterate over all adjacent age snapshots
-        for z1, z2, t1, t2, P, _, _ in couplings:
+        for z1, z2, t1, t2, P, c1, c2 in couplings:
             n_pairs = min(max(32, batch_size // max(len(couplings), 1)), 512)
             n_pairs = min(n_pairs, P.size)
 
@@ -951,6 +994,11 @@ def train_flow_matching(
             # Base interpolation state
             z_t = (1.0 - tau) * z0_s + tau * z1_s
 
+            # Extract condition vector if configured
+            c0_s = None
+            if c1 is not None and getattr(cfg, "use_condition", False):
+                c0_s = torch.tensor(c1[idx_0], dtype=torch.float32, device=device)
+
             # If Schrödinger Bridge (Axis 2-B), add Brownian Bridge noise:
             # Var(z_tau) = sigma^2 * tau * (1 - tau) * dt
             if is_sb and sigma_sb > 0:
@@ -961,17 +1009,28 @@ def train_flow_matching(
 
             if is_branched:
                 # Train branches: branch 0 is baseline/trunk path, branch 1 is alternate/diverged path
-                pred_v_0 = model(t_interp, z_t, branch_idx=0)
+                pred_v_0 = (
+                    model(t_interp, z_t, condition=c0_s, branch_idx=0)
+                    if getattr(model, "condition_dim", None) is not None
+                    else model(t_interp, z_t, branch_idx=0)
+                )
                 l0 = F.mse_loss(pred_v_0, target_v)
                 loss_step = l0
                 ep_b0 += float(l0.item())
 
                 if cfg.num_branches > 1 and float(t2) > getattr(model, "branch_age", torch.tensor(cfg.branch_age)).item():
                     # Train branch 1 on divergent donor dynamics; backpropagates gradient to branch_age if learnable
-                    pred_v_1 = model(t_interp, z_t, branch_idx=1)
+                    pred_v_1 = (
+                        model(t_interp, z_t, condition=c0_s, branch_idx=1)
+                        if getattr(model, "condition_dim", None) is not None
+                        else model(t_interp, z_t, branch_idx=1)
+                    )
                     l1 = F.mse_loss(pred_v_1, target_v)
                     loss_step = loss_step + l1
                     ep_b1 += float(l1.item())
+            elif getattr(cfg, "use_condition", False) and c0_s is not None:
+                pred_v = model(t_interp, z_t, c0_s)
+                loss_step = F.mse_loss(pred_v, target_v)
             else:
                 pred_v = model(t_interp, z_t)
                 loss_step = F.mse_loss(pred_v, target_v)
