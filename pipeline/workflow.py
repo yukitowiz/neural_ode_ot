@@ -39,6 +39,7 @@ from pipeline.analysis import (
     compute_all_metrics,
     compute_dynamic_features,
     evaluate_dimension_reduction,
+    evaluate_theoretical_consistency,
     evaluate_theoretical_metrics,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
@@ -127,6 +128,10 @@ from pipeline.visualization import (
     save_marker_plots,
     plot_training_loss_curves,
     plot_trajectory_dynamics_quality,
+    plot_theoretical_error_distributions,
+    plot_theoretical_gene_gallery,
+    plot_theoretical_distance_vs_error_uncertainty,
+    plot_theoretical_sampling_design_geometry,
 )
 from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
@@ -1227,6 +1232,77 @@ class NeuralODEPipeline:
                         )
                         metrics.update(theo_summary)
                         tracker.log_artifact(theo_csv_path)
+
+                        # Evaluate theoretical consistency hypotheses
+                        theo_cons_results, theo_cons_md = evaluate_theoretical_consistency(
+                            gene_df=theo_gene_df,
+                            grid_t=grid_t,
+                            obs_t=obs_t_np,
+                            pred=pred_on_grid,
+                            truth=truth_matrix,
+                            out_dir=out_dir,
+                            std=std_on_grid,
+                            summary_metrics=theo_summary,
+                            model_name=getattr(self.cfg.node, "model_type", "Neural ODE"),
+                        )
+                        cons_report_path = os.path.join(out_dir, "theoretical_consistency_report.md")
+                        if os.path.exists(cons_report_path):
+                            tracker.log_artifact(cons_report_path)
+
+                        # Set MLflow tags for ground truth
+                        try:
+                            tracker.set_tags({
+                                "has_ground_truth": "true",
+                                "median_ISE": f"{theo_summary.get('median_ISE', 0.0):.6f}",
+                                "median_GapISE": f"{theo_summary.get('median_GapISE', 0.0):.6f}",
+                                "geom_fill_distance": f"{theo_summary.get('geom_fill_distance', 0.0):.4f}",
+                                "geom_max_gap": f"{theo_summary.get('geom_max_gap', 0.0):.4f}",
+                            })
+                        except Exception as tag_err:
+                            self.logger.warning(f"Failed to set ground truth tags: {tag_err}")
+
+                        # Generate theoretical benchmark figures
+                        try:
+                            fig_err = plot_theoretical_error_distributions(
+                                theo_gene_df, plots_dir, model_name=getattr(self.cfg.node, "model_type", "Neural ODE")
+                            )
+                            if fig_err and os.path.exists(fig_err):
+                                tracker.log_artifact(fig_err)
+
+                            fig_gal = plot_theoretical_gene_gallery(
+                                obs_adata=adata_train,
+                                truth_adata=truth_ad,
+                                pred_traj=pred_on_grid,
+                                t_grid=grid_t,
+                                gene_df=theo_gene_df,
+                                out_dir=plots_dir,
+                                std_traj=std_on_grid,
+                                model_name=getattr(self.cfg.node, "model_type", "Neural ODE"),
+                            )
+                            if fig_gal and os.path.exists(fig_gal):
+                                tracker.log_artifact(fig_gal)
+
+                            fig_dist = plot_theoretical_distance_vs_error_uncertainty(
+                                grid_t=grid_t,
+                                obs_t=obs_t_np,
+                                pred_matrix=pred_on_grid,
+                                truth_matrix=truth_matrix,
+                                out_dir=plots_dir,
+                                std_matrix=std_on_grid,
+                            )
+                            if fig_dist and os.path.exists(fig_dist):
+                                tracker.log_artifact(fig_dist)
+
+                            fig_geom = plot_theoretical_sampling_design_geometry(
+                                obs_adata=adata_train,
+                                out_dir=plots_dir,
+                                grid_t=grid_t,
+                            )
+                            if fig_geom and os.path.exists(fig_geom):
+                                tracker.log_artifact(fig_geom)
+                            self.logger.info("Saved and logged theoretical benchmark figures.")
+                        except Exception as fig_err:
+                            self.logger.warning(f"Failed to generate theoretical benchmark figures: {fig_err}")
 
             self.logger.info(
                 f"EMD: {metrics.get('emd', 0.0):.6f} | "
@@ -3131,6 +3207,24 @@ class NeuralODEPipeline:
 
             # Set rich markdown description for MLflow UI Run Overview
             try:
+                theo_section = ""
+                if "theo_cons_results" in locals() and theo_cons_results:
+                    h1 = theo_cons_results.get("hypothesis_1_gap_inflation", {})
+                    h2 = theo_cons_results.get("hypothesis_2_distance_monotonicity", {})
+                    h3 = theo_cons_results.get("hypothesis_3_velocity_boundedness", {})
+                    h4 = theo_cons_results.get("hypothesis_4_uncertainty_calibration", {})
+                    theo_section = (
+                        f"### Theoretical & Minimax Ground Truth Analysis\n"
+                        f"- **Median ISE**: `{metrics.get('median_ISE', 'N/A')}` | **Median GapISE**: `{metrics.get('median_GapISE', 'N/A')}`\n"
+                        f"- **Median DISE**: `{metrics.get('median_DISE', 'N/A')}` | **Peak Age Error**: `{metrics.get('median_peak_age_error', 'N/A')}`\n"
+                        f"- **Sampling Geometry**: Fill Dist $h_X$: `{metrics.get('geom_fill_distance', 'N/A')}`, Max Gap $H$: `{metrics.get('geom_max_gap', 'N/A')}`, Mesh Ratio $\\rho_X$: `{metrics.get('geom_mesh_ratio', 'N/A')}`\n"
+                        f"- **Theoretical Hypotheses**:\n"
+                        f"  - **H1 Gap Inflation**: `{h1.get('status', 'N/A')}` ({h1.get('description', '')})\n"
+                        f"  - **H2 Distance Monotonicity**: `{h2.get('status', 'N/A')}` ({h2.get('description', '')})\n"
+                        f"  - **H3 Velocity Boundedness**: `{h3.get('status', 'N/A')}` ({h3.get('description', '')})\n"
+                        f"  - **H4 Uncertainty Calibration**: `{h4.get('status', 'N/A')}` ({h4.get('description', '')})\n\n"
+                    )
+
                 md_note = (
                     f"## Experiment Run: `{run_name}`\n\n"
                     f"- **Region**: `{region_name}`\n"
@@ -3141,7 +3235,8 @@ class NeuralODEPipeline:
                     f"- **Smoothness**: `{metrics.get('smoothness', 'N/A')}`\n"
                     f"- **Local Continuity**: `{metrics.get('local_continuity', 'N/A')}`\n"
                     f"- **R2 Mean**: `{metrics.get('r2_mean', 'N/A')}`\n\n"
-                    f"### Summary Report\n```text\n"
+                    + theo_section
+                    + f"### Summary Report\n```text\n"
                     + "\n".join(summary_lines[:25])
                     + "\n```\n"
                 )

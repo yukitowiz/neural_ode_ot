@@ -60,6 +60,12 @@ from .grn_viz import (
 from .discovery_viz import plot_discovery_pair, plot_discovery_summary_panel
 from .training_curves import plot_training_loss_curves
 from .metrics_summary import plot_trajectory_dynamics_quality, plot_benchmark_radar_chart
+from .theoretical_viz import (
+    plot_theoretical_error_distributions,
+    plot_theoretical_gene_gallery,
+    plot_theoretical_distance_vs_error_uncertainty,
+    plot_theoretical_sampling_design_geometry,
+)
 
 __all__ = [
     "save_plot",
@@ -110,4 +116,8 @@ __all__ = [
     "plot_training_loss_curves",
     "plot_trajectory_dynamics_quality",
     "plot_benchmark_radar_chart",
+    "plot_theoretical_error_distributions",
+    "plot_theoretical_gene_gallery",
+    "plot_theoretical_distance_vs_error_uncertainty",
+    "plot_theoretical_sampling_design_geometry",
 ]

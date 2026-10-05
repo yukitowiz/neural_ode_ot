@@ -13,6 +13,7 @@ from pipeline.analysis.theoretical_metrics import (
     compute_sampling_geometry,
     compute_turning_point_error,
     compute_uncertainty_error_correlation,
+    evaluate_theoretical_consistency,
     evaluate_theoretical_metrics,
     trapz_mean,
 )
