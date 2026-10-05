@@ -297,11 +297,9 @@ def plot_selected_genes_lineplot(
 
     marker_indices = []
     for gene in selected_genes:
-        try:
+        if gene in adata_train.var_names:
             idx = adata_train.var_names.get_loc(gene)
             marker_indices.append((idx, gene))
-        except KeyError:
-            pass
 
     if not marker_indices:
         return

@@ -590,7 +590,9 @@ def load_data(cfg: DataConfig):
         mask = adata_brain.obs[region_col] == cfg.target_region
         adata_brain = adata_brain[mask].copy()
         if len(adata_brain) == 0:
-            print(f"Warning: No data found for region {cfg.target_region}")
+            raise ValueError(
+                f"No data found for region '{cfg.target_region}' in column '{region_col}'. Cannot proceed."
+            )
 
     # --- Train / Test 分割 ---
     test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (

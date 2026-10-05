@@ -100,16 +100,21 @@ def clean_run_name(dir_path: str) -> str:
     known_regions = [
         "global", "ocx", "tc", "hip", "dfc", "amy", "a1c", "cbc", "cb",
         "ipc", "itc", "m1c", "md", "mfc", "ofc", "s1c", "stc", "str",
-        "v1c", "vfc", "cge", "dth", "mge", "url", "m1c-s1c",
+        "v1c", "vfc", "cge", "dth", "mge", "url", "m1c-s1c", "tcx", "pcx",
     ]
     if len(parts) >= 2 and (parts[-1] in known_regions or re.match(r"^exp_", parts[-2])):
         parent = parts[-2]
         region = parts[-1]
         parent_clean = re.sub(r"_\d{8}_\d{6}.*$", "", parent)
-        return f"{parent_clean}/{region}"
+        if parent_clean == "exp":
+            m = re.search(r"(\d{8})", parent)
+            parent_clean = f"exp_{m.group(1)}" if m else "exp_legacy"
+        clean_region = "global" if "global" in region else region
+        return f"{parent_clean}/{clean_region}"
     else:
         name = parts[-1]
-        return re.sub(r"_\d{8}_\d{6}.*$", "", name)
+        parent_clean = re.sub(r"_\d{8}_\d{6}.*$", "", name)
+        return f"{parent_clean}/global"
 
 def main():
     args = parse_args()

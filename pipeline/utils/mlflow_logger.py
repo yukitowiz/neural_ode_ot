@@ -68,16 +68,16 @@ class MLflowTracker:
             return
         try:
             self._mlflow.set_tag(key, str(value))
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to set tag '{key}': {e}")
 
     def set_tags(self, tags: dict[str, Any]):
         if not self.enabled or self._mlflow is None:
             return
         try:
             self._mlflow.set_tags({k: str(v) for k, v in tags.items()})
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to set tags: {e}")
 
     def set_description(self, markdown_text: str):
         self.set_tag("mlflow.note.content", markdown_text)
@@ -87,24 +87,24 @@ class MLflowTracker:
             return
         try:
             self._mlflow.log_param(key, value)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to log param '{key}': {e}")
 
     def log_params(self, params: dict[str, Any]):
         if not self.enabled or self._mlflow is None:
             return
         try:
             self._mlflow.log_params(params)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to log params: {e}")
 
     def log_metric(self, key: str, value: float, step: int | None = None):
         if not self.enabled or self._mlflow is None:
             return
         try:
             self._mlflow.log_metric(key, float(value), step=step)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to log metric '{key}': {e}")
 
     def log_metrics(self, metrics: dict[str, float], step: int | None = None):
         if not self.enabled or self._mlflow is None:
@@ -119,7 +119,7 @@ class MLflowTracker:
         try:
             self._mlflow.log_figure(fig, artifact_file)
         except Exception as e:
-            print(f"[MLflowTracker] Failed to log figure {artifact_file}: {e}")
+            print(f"[MLflowTracker WARNING] Failed to log figure {artifact_file}: {e}")
 
     def log_artifact(self, local_path: str, artifact_path: str | None = None):
         if not self.enabled or self._mlflow is None or not os.path.exists(local_path):
@@ -127,12 +127,12 @@ class MLflowTracker:
         try:
             self._mlflow.log_artifact(local_path, artifact_path=artifact_path)
         except Exception as e:
-            print(f"[MLflowTracker] Failed to log artifact {local_path}: {e}")
+            print(f"[MLflowTracker WARNING] Failed to log artifact {local_path}: {e}")
 
     def end_run(self, status: str = "FINISHED"):
         if not self.enabled or self._mlflow is None:
             return
         try:
             self._mlflow.end_run(status=status)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MLflowTracker WARNING] Failed to end run with status '{status}': {e}")

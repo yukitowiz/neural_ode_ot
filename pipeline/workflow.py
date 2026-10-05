@@ -8,6 +8,7 @@ save_lock = threading.Lock()
 import itertools
 import json
 import os
+import re
 from sklearn.preprocessing import OneHotEncoder
 import pickle
 import random
@@ -286,20 +287,24 @@ class NeuralODEPipeline:
         # Initialize MLflow tracker
         tracker = MLflowTracker(getattr(self.cfg, "mlflow", None))
         run_name = getattr(getattr(self.cfg, "mlflow", None), "run_name", None)
+
+        p = Path(out_dir)
+        parent_name = p.parent.name if len(p.parts) > 1 else ""
+        clean_parent = re.sub(r"_\d{8}_\d{6}.*$", "", parent_name) if parent_name else ""
+        clean_self = re.sub(r"_\d{8}_\d{6}.*$", "", p.name)
+
+        # Inferred region name from folder hierarchy or target_name
+        region_name = p.name if (clean_parent and (clean_parent.startswith("exp_") or clean_parent == "exp")) else getattr(self.cfg, "target_name", "all")
+        if region_name in ["position", "none", "null", ""]:
+            region_name = p.name
+
         if not run_name:
-            try:
-                p = Path(out_dir)
-                parent_name = p.parent.name if len(p.parts) > 1 else ""
-                clean_parent = re.sub(r"_\d{8}_\d{6}.*$", "", parent_name)
-                clean_self = re.sub(r"_\d{8}_\d{6}.*$", "", p.name)
-                if clean_parent and clean_parent.startswith("exp_"):
-                    run_name = f"{clean_parent}/{p.name}"
-                elif clean_self.startswith("exp_"):
-                    run_name = f"{clean_self}/{getattr(self.cfg, 'target_name', 'all')}"
-                else:
-                    run_name = f"{self.cfg.method_name}/{getattr(self.cfg, 'target_name', 'all')}"
-            except Exception:
-                run_name = f"{self.cfg.method_name}_{getattr(self.cfg.node, 'trajectory_mode', 'single')}"
+            if clean_parent and clean_parent.startswith("exp_"):
+                run_name = f"{clean_parent}/{p.name}"
+            elif clean_self.startswith("exp_"):
+                run_name = f"{clean_self}/{region_name}"
+            else:
+                run_name = f"{self.cfg.method_name}/{region_name}"
 
         tracker.start_run(run_name=run_name)
 
@@ -315,7 +320,7 @@ class NeuralODEPipeline:
             model_family = "NeuralODE"
 
         tracker.set_tags({
-            "brain_region": self.cfg.target_name,
+            "brain_region": region_name,
             "model_family": model_family,
             "method_name": self.cfg.method_name,
             "trajectory_mode": getattr(self.cfg.node, "trajectory_mode", "single"),
@@ -325,7 +330,7 @@ class NeuralODEPipeline:
 
         # Log comprehensive hyperparameters for parallel coordinates and filtering
         flat_params = {
-            "target_name": self.cfg.target_name,
+            "target_name": region_name,
             "method_name": self.cfg.method_name,
             "model_family": model_family,
             "training_method": getattr(self.cfg.node, "training_method", "trajectory_matching"),
@@ -2328,7 +2333,7 @@ class NeuralODEPipeline:
                             f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes"
                         )
                     except Exception as e:
-                        self.logger.debug(f"Saving novel markers failed: {e}")
+                        self.logger.warning(f"Saving novel markers failed: {e}")
 
                 # Additional marker analysis plots
                 try:
@@ -2396,9 +2401,9 @@ class NeuralODEPipeline:
                             self.logger.info(
                                 f"GRN: subset to cell_type={self.cfg.grn.target_cell_type}, n_cells={grn_adata.n_obs}"
                             )
-                        except Exception:
-                            self.logger.debug(
-                                "GRN: failed to subset by cell_type; running on full dataset"
+                        except Exception as e:
+                            self.logger.warning(
+                                f"GRN: failed to subset by cell_type ({e}); running on full dataset"
                             )
 
                     # Run full GRN inference (Arboreto + Dask)
@@ -2426,7 +2431,10 @@ class NeuralODEPipeline:
                                 genes_for_enrich = gene_ranked_names[
                                     : self.cfg.grn.gsea_top_n
                                 ]
-                        except Exception:
+                        except Exception as e:
+                            self.logger.warning(
+                                f"Failed to determine gene list for GSEA enrichment: {e}"
+                            )
                             genes_for_enrich = None
 
                         if genes_for_enrich:
@@ -2884,7 +2892,8 @@ class NeuralODEPipeline:
         if self.cfg.stages.visualization:
             try:
                 summary_lines = summary_header_lines()
-            except Exception:
+            except Exception as e:
+                self.logger.warning(f"Failed to generate summary header lines: {e}")
                 summary_lines = []
 
             # Optionally save git_info.json for reproducibility
@@ -2919,6 +2928,7 @@ class NeuralODEPipeline:
                         )
                     except Exception as e:
                         git_info["error"] = str(e)
+                        self.logger.warning(f"Git command failed: {e}")
                     try:
                         with open(
                             os.path.join(out_dir, "git_info.json"),
@@ -2928,7 +2938,7 @@ class NeuralODEPipeline:
                             json.dump(git_info, fh, indent=2)
                         self.logger.info("Saved git_info.json")
                     except Exception as e:
-                        self.logger.debug(f"Saving git_info.json failed: {e}")
+                        self.logger.warning(f"Saving git_info.json failed: {e}")
             except Exception as e:
                 self.logger.warning(f"Failed to extract git info: {e}")
 
@@ -2958,7 +2968,8 @@ class NeuralODEPipeline:
             if sindy_diag:
                 try:
                     summary_lines.append(json.dumps(sindy_diag, indent=2, default=str))
-                except Exception:
+                except Exception as e:
+                    self.logger.warning(f"JSON serialize sindy_diag failed ({e}), using str fallback")
                     summary_lines.append(str(sindy_diag))
             else:
                 summary_lines.append("No global SINDy diagnostics collected.")
@@ -2987,7 +2998,7 @@ class NeuralODEPipeline:
                 )
                 tracker.set_description(md_note)
             except Exception as note_err:
-                self.logger.debug(f"Failed to set MLflow description note: {note_err}")
+                self.logger.warning(f"Failed to set MLflow description note: {note_err}")
 
         self.logger.info("All done.")
 
@@ -2996,7 +3007,7 @@ class NeuralODEPipeline:
             run_downstream_analysis(out_dir, self.cfg.data.h5ad_path)
             self.logger.info("Downstream Analysis script completed.")
         except Exception as e:
-            self.logger.error(f"Downstream Analysis script failed: {e}")
+            self.logger.error(f"Downstream Analysis script failed: {e}", exc_info=True)
 
         tracker.end_run()
         plt.close("all")

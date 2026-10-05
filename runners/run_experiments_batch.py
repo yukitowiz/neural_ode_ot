@@ -216,7 +216,7 @@ def main():
             df_results = pd.DataFrame(results)
             df_results.to_csv(csv_summary, index=False)
         except Exception as ce:
-            pass
+            print(f"[WARNING] Could not save benchmark CSV summary: {ce}")
 
     total_duration = time.time() - total_start
     print("\n" + "=" * 60)

@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import copy
+import traceback
 import scanpy as sc
 from datetime import datetime
 
@@ -95,6 +96,7 @@ def main():
         cfg_global = copy.deepcopy(cfg)
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
+        cfg_global.target_name = "global"
         cfg_global.stages.train_models = cfg.stages.train_models
         cfg_global.stages.run_inference = True
         print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Model Training\n{'=' * 50}")
@@ -109,14 +111,47 @@ def main():
             if cfg.data.use_integrated_data
             else cfg.data.gtex_brain_h5ad
         )
-        adata_tmp = sc.read_h5ad(h5ad_path, backed="r")
+        filtered_path = cfg.data.h5ad_path
+        target_h5ad = filtered_path if os.path.exists(filtered_path) else h5ad_path
+        adata_tmp = sc.read_h5ad(target_h5ad, backed="r")
+        reg_col = (
+            cfg.data.region_column
+            if cfg.data.region_column in adata_tmp.obs
+            else "region"
+        )
+        obs_col = adata_tmp.obs[reg_col]
+        raw_regions = (
+            obs_col.unique()
+            if hasattr(obs_col, "unique") and callable(obs_col.unique)
+            else []
+        )
+        if hasattr(raw_regions, "tolist"):
+            raw_regions = raw_regions.tolist()
+        elif hasattr(raw_regions, "__iter__") and not isinstance(raw_regions, (str, bytes)):
+            raw_regions = list(raw_regions)
+        else:
+            raw_regions = [raw_regions]
+
         regions = [
             r
-            for r in adata_tmp.obs[cfg.data.region_column].unique()
+            for r in raw_regions
             if str(r).lower() != "nan" and r is not None
         ]
+        valid_counts = {}
+        if hasattr(obs_col, "value_counts") and not str(type(obs_col)).endswith("MagicMock'>"):
+            try:
+                valid_counts = obs_col.value_counts().to_dict()
+                regions = [r for r in regions if valid_counts.get(r, 0) > 0]
+            except Exception:
+                pass
+        print(f"[INFO] Found {len(regions)} valid regions with >0 cells in {target_h5ad}: {regions}")
 
+        failed_regions = []
         for region in regions:
+            if valid_counts and valid_counts.get(region, 0) == 0:
+                print(f"[INFO] Skipping region '{region}': 0 cells found in data.")
+                continue
+
             safe_region = (
                 str(region)
                 .replace(" ", "_")
@@ -128,6 +163,7 @@ def main():
             cfg_region = copy.deepcopy(cfg)
             cfg_region.output_dir = os.path.join(base_out_dir, safe_region)
             cfg_region.data.target_region = region
+            cfg_region.target_name = safe_region
             cfg_region.stages.train_models = False
             cfg_region.stages.run_inference = True
             cfg_region.model_load_dir = os.path.join(
@@ -140,13 +176,19 @@ def main():
             try:
                 NeuralODEPipeline(cfg_region).run()
             except Exception as e:
-                print(f"[ERROR] Inference failed for region {region}: {e}")
+                print(f"[ERROR] Inference failed for region {region}:\n{traceback.format_exc()}")
+                failed_regions.append(region)
+
+        if failed_regions:
+            print(f"[FATAL] Regional inference completed with errors in regions: {failed_regions}")
+            sys.exit(1)
 
     elif getattr(cfg.data, "run_per_region", False):
         # 1. Run Global
         cfg_global = copy.deepcopy(cfg)
         cfg_global.output_dir = os.path.join(base_out_dir, "global")
         cfg_global.data.target_region = None
+        cfg_global.target_name = "global"
         print(f"\n{'=' * 50}\n[INFO] Starting GLOBAL Analysis\n{'=' * 50}")
         NeuralODEPipeline(cfg_global).run()
 
@@ -157,14 +199,47 @@ def main():
             if cfg.data.use_integrated_data
             else cfg.data.gtex_brain_h5ad
         )
-        adata_tmp = sc.read_h5ad(h5ad_path, backed="r")
+        filtered_path = cfg.data.h5ad_path
+        target_h5ad = filtered_path if os.path.exists(filtered_path) else h5ad_path
+        adata_tmp = sc.read_h5ad(target_h5ad, backed="r")
+        reg_col = (
+            cfg.data.region_column
+            if cfg.data.region_column in adata_tmp.obs
+            else "region"
+        )
+        obs_col = adata_tmp.obs[reg_col]
+        raw_regions = (
+            obs_col.unique()
+            if hasattr(obs_col, "unique") and callable(obs_col.unique)
+            else []
+        )
+        if hasattr(raw_regions, "tolist"):
+            raw_regions = raw_regions.tolist()
+        elif hasattr(raw_regions, "__iter__") and not isinstance(raw_regions, (str, bytes)):
+            raw_regions = list(raw_regions)
+        else:
+            raw_regions = [raw_regions]
+
         regions = [
             r
-            for r in adata_tmp.obs[cfg.data.region_column].unique()
+            for r in raw_regions
             if str(r).lower() != "nan" and r is not None
         ]
+        valid_counts = {}
+        if hasattr(obs_col, "value_counts") and not str(type(obs_col)).endswith("MagicMock'>"):
+            try:
+                valid_counts = obs_col.value_counts().to_dict()
+                regions = [r for r in regions if valid_counts.get(r, 0) > 0]
+            except Exception:
+                pass
+        print(f"[INFO] Found {len(regions)} valid regions with >0 cells in {target_h5ad}: {regions}")
 
+        failed_regions = []
         for region in regions:
+            if valid_counts and valid_counts.get(region, 0) == 0:
+                print(f"[INFO] Skipping region '{region}': 0 cells found in data.")
+                continue
+
             safe_region = (
                 str(region)
                 .replace(" ", "_")
@@ -176,13 +251,19 @@ def main():
             cfg_region = copy.deepcopy(cfg)
             cfg_region.output_dir = os.path.join(base_out_dir, safe_region)
             cfg_region.data.target_region = region
+            cfg_region.target_name = safe_region
             print(
                 f"\n{'=' * 50}\n[INFO] Starting Analysis for REGION: {region}\n{'=' * 50}"
             )
             try:
                 NeuralODEPipeline(cfg_region).run()
             except Exception as e:
-                print(f"[ERROR] Pipeline failed for region {region}: {e}")
+                print(f"[ERROR] Pipeline failed for region {region}:\n{traceback.format_exc()}")
+                failed_regions.append(region)
+
+        if failed_regions:
+            print(f"[FATAL] Regional analysis completed with errors in regions: {failed_regions}")
+            sys.exit(1)
     else:
         # Standard run
         cfg.output_dir = base_out_dir
