@@ -661,6 +661,8 @@ class NeuralODEPipeline:
                     spline_df=getattr(self.cfg.gam, "spline_df", 5),
                     smoothing_alpha=getattr(self.cfg.gam, "smoothing_alpha", 0.05),
                     n_jobs=getattr(self.cfg.gam, "n_jobs", -1),
+                    knot_strategy=getattr(self.cfg.gam, "knot_strategy", "quantile"),
+                    penalty_type=getattr(self.cfg.gam, "penalty_type", "ridge"),
                 )
                 node_hist = {"loss": []}
                 ot_trajs = [z_train[:64]]
@@ -824,6 +826,8 @@ class NeuralODEPipeline:
                     spline_df=getattr(self.cfg.gam, "spline_df", 5),
                     smoothing_alpha=getattr(self.cfg.gam, "smoothing_alpha", 0.05),
                     n_jobs=getattr(self.cfg.gam, "n_jobs", -1),
+                    knot_strategy=getattr(self.cfg.gam, "knot_strategy", "quantile"),
+                    penalty_type=getattr(self.cfg.gam, "penalty_type", "ridge"),
                 )
             elif is_branched:
                 cond_dim = (

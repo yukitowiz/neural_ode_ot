@@ -37,14 +37,18 @@ def create_knot_sequence(
     t: np.ndarray,
     degree: int = 3,
     n_knots: int = 5,
+    strategy: str = "quantile",
 ) -> np.ndarray:
-    """Create clamped knot sequence using quantiles of t."""
+    """Create clamped knot sequence using quantiles or uniform spacing of t."""
     t_min, t_max = float(np.min(t)), float(np.max(t))
     if t_max <= t_min:
         t_max = t_min + 1.0
 
-    q_points = np.linspace(0.0, 1.0, n_knots + 2)[1:-1]
-    interior_knots = np.quantile(t, q_points)
+    if strategy.lower() == "uniform":
+        interior_knots = np.linspace(t_min, t_max, n_knots + 2)[1:-1]
+    else:
+        q_points = np.linspace(0.0, 1.0, n_knots + 2)[1:-1]
+        interior_knots = np.quantile(t, q_points)
 
     t_knots = np.concatenate([
         np.full(degree, t_min),
@@ -64,8 +68,12 @@ def fit_b_spline_ridge(
     spline_degree: int = 3,
     n_knots: int = 5,
     alpha: float = 1.0,
+    knot_strategy: str = "quantile",
+    penalty_type: str = "ridge",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Robust, tie-safe, vectorized B-spline ridge regression for all features simultaneously."""
+    """Robust, tie-safe, vectorized B-spline regression for all features simultaneously.
+    Supports ridge (L2 on weights) and P-spline (2nd-order difference) penalties.
+    """
     if t_eval is None:
         t_eval = t
 
@@ -77,7 +85,7 @@ def fit_b_spline_ridge(
     N_samples, N_features = X_mat.shape
     k = min(max(1, spline_degree), 3)
 
-    t_knots = create_knot_sequence(t_arr, degree=k, n_knots=n_knots)
+    t_knots = create_knot_sequence(t_arr, degree=k, n_knots=n_knots, strategy=knot_strategy)
     n_basis = len(t_knots) - k - 1
 
     B_train = build_b_spline_basis(t_arr, t_knots, degree=k)
@@ -85,7 +93,15 @@ def fit_b_spline_ridge(
     B_eval = build_b_spline_basis(t_eval_arr, t_knots, degree=k)
 
     BtB = B_train.T @ B_train
-    reg_mat = BtB + alpha * np.eye(n_basis, dtype=np.float32)
+
+    if penalty_type.lower() == "pspline" and n_basis > 2:
+        I_n = np.eye(n_basis, dtype=np.float32)
+        D2 = np.diff(I_n, n=2, axis=0)
+        P = D2.T @ D2
+        reg_mat = BtB + alpha * P + 1e-4 * np.eye(n_basis, dtype=np.float32)
+    else:
+        reg_mat = BtB + alpha * np.eye(n_basis, dtype=np.float32)
+
     BtX = B_train.T @ X_mat
 
     try:
@@ -127,6 +143,8 @@ class GAMModel(nn.Module):
         spline_df: int = 5,
         smoothing_alpha: float = 0.05,
         n_jobs: int = -1,
+        knot_strategy: str = "quantile",
+        penalty_type: str = "ridge",
     ):
         super().__init__()
         self.fit_space = fit_space.lower()
@@ -134,6 +152,8 @@ class GAMModel(nn.Module):
         self.spline_df = spline_df
         self.smoothing_alpha = smoothing_alpha
         self.n_jobs = n_jobs
+        self.knot_strategy = knot_strategy.lower()
+        self.penalty_type = penalty_type.lower()
         self.fitted = False
 
         self.W: Optional[np.ndarray] = None
@@ -188,6 +208,8 @@ class GAMModel(nn.Module):
                 spline_degree=self.spline_degree,
                 n_knots=n_knots,
                 alpha=alpha,
+                knot_strategy=self.knot_strategy,
+                penalty_type=self.penalty_type,
             )
 
             with torch.no_grad():
@@ -219,6 +241,8 @@ class GAMModel(nn.Module):
                 spline_degree=self.spline_degree,
                 n_knots=n_knots,
                 alpha=alpha,
+                knot_strategy=self.knot_strategy,
+                penalty_type=self.penalty_type,
             )
 
             pred_z_samples = None

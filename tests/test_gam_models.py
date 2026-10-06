@@ -123,3 +123,90 @@ def test_gam_model_latent_space():
     y_g = model.predict_gene(0, t_q)
     assert y_g.shape == (3,)
     assert not np.isnan(y_g).any()
+
+
+def test_create_knot_sequence_uniform_vs_quantile():
+    """Verify uniform knots are equidistant while quantile knots follow distribution."""
+    # Highly skewed age distribution (like BrainSpan + GTEx)
+    t = np.concatenate([np.linspace(0, 20, 20), np.linspace(50, 75, 200)])
+    knots_uni = create_knot_sequence(t, degree=3, n_knots=5, strategy="uniform")
+    knots_q = create_knot_sequence(t, degree=3, n_knots=5, strategy="quantile")
+
+    # Interior knots for uniform should have equal step sizes
+    interior_uni = knots_uni[4:-4]  # degree=3 clamped has 4 knots at start, 4 at end
+    diffs = np.diff(interior_uni)
+    assert np.allclose(diffs, diffs[0], atol=1e-5), f"Uniform knots not equidistant: {diffs}"
+
+    # Interior knots for quantile should be clustered near the high-density range (50-75)
+    interior_q = knots_q[4:-4]
+    assert np.mean(interior_q) > np.mean(interior_uni)
+
+
+def test_fit_b_spline_pspline_and_heavy_smooth():
+    """Verify fit_b_spline_ridge works with P-spline penalty and heavy ridge."""
+    np.random.seed(42)
+    t = np.random.uniform(0, 80, size=200)
+    X = np.sin(t[:, None] * 0.05) + np.random.normal(0, 0.2, size=(200, 5))
+    t_grid = np.linspace(0, 80, 50)
+
+    # P-spline
+    pred_grid_ps, _, _, W_ps, _ = fit_b_spline_ridge(
+        X=X,
+        t=t,
+        t_grid=t_grid,
+        spline_degree=3,
+        n_knots=6,
+        alpha=0.5,
+        knot_strategy="uniform",
+        penalty_type="pspline",
+    )
+    assert pred_grid_ps.shape == (50, 5)
+    assert not np.isnan(pred_grid_ps).any()
+    assert not np.isnan(W_ps).any()
+
+    # Heavy ridge
+    pred_grid_heavy, _, _, W_heavy, _ = fit_b_spline_ridge(
+        X=X,
+        t=t,
+        t_grid=t_grid,
+        spline_degree=3,
+        n_knots=6,
+        alpha=5.0,
+        knot_strategy="uniform",
+        penalty_type="ridge",
+    )
+    assert pred_grid_heavy.shape == (50, 5)
+    assert not np.isnan(pred_grid_heavy).any()
+
+
+def test_gam_model_with_uniform_and_pspline():
+    """Verify GAMModel end-to-end with knot_strategy='uniform' and penalty_type='pspline'."""
+    np.random.seed(42)
+    t = np.linspace(0, 80, 100)
+    X = np.cos(t[:, None] * 0.1) + np.random.normal(0, 0.1, size=(100, 4))
+    gene_names = [f"G_{i}" for i in range(4)]
+    t_grid = np.linspace(0, 80, 50)
+
+    model = GAMModel(
+        fit_space="gene",
+        spline_degree=3,
+        spline_df=5,
+        smoothing_alpha=0.5,
+        knot_strategy="uniform",
+        penalty_type="pspline",
+    )
+    mean_pred, std_pred, pred_train, _ = model.fit_and_predict(
+        x_train=X,
+        t_train=t,
+        t_continuous=t_grid,
+        gene_names=gene_names,
+    )
+
+    assert mean_pred.shape == (50, 4)
+    assert not np.isnan(mean_pred).any()
+    assert not np.isnan(std_pred).any()
+
+    # Predict single gene
+    y = model.predict_gene("G_1", np.array([10.0, 30.0, 50.0]))
+    assert y.shape == (3,)
+    assert not np.isnan(y).any()

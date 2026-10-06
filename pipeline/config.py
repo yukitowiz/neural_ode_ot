@@ -277,6 +277,8 @@ class GAMConfig:
     interval_alpha: float = 0.05
     fit_space: str = "gene"  # "gene" or "latent"
     n_jobs: int = -1
+    knot_strategy: str = "quantile"  # "quantile" or "uniform"
+    penalty_type: str = "ridge"  # "ridge" or "pspline"
 
 
 @dataclass
