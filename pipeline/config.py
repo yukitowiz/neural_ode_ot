@@ -239,6 +239,7 @@ class OutputConfig:
     plot_dir_name: str = "plots"
     enable_tier3_viz: bool = True
     enable_tier4_viz: bool = True
+    output_dir: str | None = None
 
 
 @dataclass
@@ -443,6 +444,12 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
         m = payload.pop("model")
         if m.get("type") == "gam":
             payload.setdefault("node", {})["model_type"] = "gam"
+
+    # 6. outputs block mappings (e.g. outputs: output_dir: ...)
+    if "outputs" in payload and isinstance(payload["outputs"], dict):
+        if "output_dir" in payload["outputs"]:
+            out_d = payload["outputs"].pop("output_dir")
+            payload.setdefault("output_dir", out_d)
 
     return payload
 

@@ -27,6 +27,17 @@ from .sindy import (
 )
 from .discovery import analyze_non_linear_discovery
 from .dim_reduction_validation import evaluate_dimension_reduction
+from .pathway_plasticity import (
+    load_kegg_neuroplasticity_pathways,
+    compute_pathway_activity_trajectories,
+    compute_pathway_kinematics,
+    evaluate_cascade_temporal_ordering,
+    evaluate_sindy_kegg_sign_concordance,
+    evaluate_regional_plasticity_profile,
+    identify_plasticity_bifurcation_drivers,
+    discover_novel_plasticity_partners,
+    evaluate_neuroplasticity_consistency_and_novelty,
+)
 
 __all__ = [
     "granger_causality_matrix",
@@ -51,4 +62,13 @@ __all__ = [
     "evaluate_forward_stability",
     "analyze_non_linear_discovery",
     "evaluate_dimension_reduction",
+    "load_kegg_neuroplasticity_pathways",
+    "compute_pathway_activity_trajectories",
+    "compute_pathway_kinematics",
+    "evaluate_cascade_temporal_ordering",
+    "evaluate_sindy_kegg_sign_concordance",
+    "evaluate_regional_plasticity_profile",
+    "identify_plasticity_bifurcation_drivers",
+    "discover_novel_plasticity_partners",
+    "evaluate_neuroplasticity_consistency_and_novelty",
 ]

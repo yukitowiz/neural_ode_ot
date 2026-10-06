@@ -24,6 +24,9 @@ def save_marker_plots(
     test_age_min: float | None = None,
     test_age_max: float | None = None,
     are_all_data_used_for_train: bool = True,
+    mean_pred_x_branch1: np.ndarray | None = None,
+    std_pred_x_branch1: np.ndarray | None = None,
+    branch_age: float | None = None,
 ) -> None:
     """
     Save per-marker trajectory/uncertainty/cluster plots.
@@ -78,15 +81,41 @@ def save_marker_plots(
             mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
             color="red",
             alpha=0.2,
-            label="Uncertainty",
+            label="Uncertainty (Br0)",
         )
         ax.plot(
             t_plot,
             mean_pred_x[:, idx],
             color="red",
             linewidth=2,
-            label="Mean Trajectory",
+            label="Mean Trajectory (Br0)" if mean_pred_x_branch1 is not None else "Mean Trajectory",
         )
+        if mean_pred_x_branch1 is not None:
+            ax.plot(
+                t_plot,
+                mean_pred_x_branch1[:, idx],
+                color="darkorange",
+                linestyle="--",
+                linewidth=2,
+                label="Mean Trajectory (Br1)",
+            )
+            if std_pred_x_branch1 is not None:
+                ax.fill_between(
+                    t_plot,
+                    mean_pred_x_branch1[:, idx] - 2 * std_pred_x_branch1[:, idx],
+                    mean_pred_x_branch1[:, idx] + 2 * std_pred_x_branch1[:, idx],
+                    color="darkorange",
+                    alpha=0.15,
+                    label="Uncertainty (Br1)",
+                )
+        if branch_age is not None:
+            ax.axvline(
+                x=branch_age,
+                color="purple",
+                linestyle=":",
+                linewidth=2,
+                label=f"Branch ({branch_age:.1f}y)",
+            )
         ax.scatter(
             t_train_np,
             x_train_np[:, idx],
@@ -104,7 +133,6 @@ def save_marker_plots(
                 s=10,
                 label="Test Cells",
             )
-        # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age")
         ax.set_ylabel("Expression Level")
@@ -134,15 +162,48 @@ def save_marker_plots(
 
         # ---- 3: Raw dot plot ----
         fig, ax = plt.subplots(figsize=(10, 5))
-        ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2)
+        ax.plot(
+            t_plot,
+            mean_pred_x[:, idx],
+            color="red",
+            linewidth=2,
+            label="Mean Trajectory (Br0)" if mean_pred_x_branch1 is not None else "Mean Trajectory",
+        )
         ax.fill_between(
             t_plot,
             mean_pred_x[:, idx] - 2 * std_pred_x[:, idx],
             mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
             color="red",
             alpha=0.15,
+            label="Uncertainty (Br0)",
         )
-        ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=8)
+        if mean_pred_x_branch1 is not None:
+            ax.plot(
+                t_plot,
+                mean_pred_x_branch1[:, idx],
+                color="darkorange",
+                linestyle="--",
+                linewidth=2,
+                label="Mean Trajectory (Br1)",
+            )
+            if std_pred_x_branch1 is not None:
+                ax.fill_between(
+                    t_plot,
+                    mean_pred_x_branch1[:, idx] - 2 * std_pred_x_branch1[:, idx],
+                    mean_pred_x_branch1[:, idx] + 2 * std_pred_x_branch1[:, idx],
+                    color="darkorange",
+                    alpha=0.15,
+                    label="Uncertainty (Br1)",
+                )
+        if branch_age is not None:
+            ax.axvline(
+                x=branch_age,
+                color="purple",
+                linestyle=":",
+                linewidth=2,
+                label=f"Branch ({branch_age:.1f}y)",
+            )
+        ax.scatter(t_train_np, x_train_np[:, idx], color="blue", alpha=0.1, s=8, label="Train Cells")
         if test_mask is not None and test_mask.any():
             ax.scatter(
                 t_test_np[test_mask],
@@ -150,11 +211,12 @@ def save_marker_plots(
                 color="green",
                 alpha=0.1,
                 s=8,
+                label="Test Cells",
             )
-        # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Predicted Trajectory: {marker}")
         ax.set_xlabel("Age")
         ax.set_ylabel("Expression Level")
+        ax.legend(loc="upper right")
         _save(fig, os.path.join(out_dir, f"trajectory_raw_dot_{marker}.png"))
 
         # ---- 4: Z-score dot plot ----
@@ -179,8 +241,41 @@ def save_marker_plots(
             mean_pred_x[:, idx] + 2 * std_pred_x[:, idx],
             color="red",
             alpha=0.2,
+            label="Uncertainty (Br0)",
         )
-        ax.plot(t_plot, mean_pred_x[:, idx], color="red", linewidth=2)
+        ax.plot(
+            t_plot,
+            mean_pred_x[:, idx],
+            color="red",
+            linewidth=2,
+            label="Mean Trajectory (Br0)" if mean_pred_x_branch1 is not None else "Mean Trajectory",
+        )
+        if mean_pred_x_branch1 is not None:
+            ax.plot(
+                t_plot,
+                mean_pred_x_branch1[:, idx],
+                color="darkorange",
+                linestyle="--",
+                linewidth=2,
+                label="Mean Trajectory (Br1)",
+            )
+            if std_pred_x_branch1 is not None:
+                ax.fill_between(
+                    t_plot,
+                    mean_pred_x_branch1[:, idx] - 2 * std_pred_x_branch1[:, idx],
+                    mean_pred_x_branch1[:, idx] + 2 * std_pred_x_branch1[:, idx],
+                    color="darkorange",
+                    alpha=0.15,
+                    label="Uncertainty (Br1)",
+                )
+        if branch_age is not None:
+            ax.axvline(
+                x=branch_age,
+                color="purple",
+                linestyle=":",
+                linewidth=2,
+                label=f"Branch ({branch_age:.1f}y)",
+            )
         uniq_train_ages = np.unique(t_train_np)
         train_data = [x_train_np[t_train_np == a, idx] for a in uniq_train_ages]
         if train_data:
@@ -218,10 +313,10 @@ def save_marker_plots(
                     warnings.warn(
                         f"Failed to render test violin plot for {marker!r}: {exc}"
                     )
-        # ax.set_ylim(mean_pred_x[:, idx].min() - 0.1, mean_pred_x[:, idx].max() + 0.1)
         ax.set_title(f"Decoded Trajectory & Cell Distribution: {marker}")
         ax.set_xlabel("Age")
         ax.set_ylabel("Expression Level")
+        ax.legend(loc="upper right")
         _save(fig, os.path.join(out_dir, f"trajectory_violin_{marker}.png"))
 
         # ---- 6: Similar genes (raw + norm) ----
@@ -879,5 +974,12 @@ def plot_bifurcated_genes_grid(
         os.path.join(out_dir, "bifurcated_genes_trajectory_grid.png"),
         dpi=300,
     )
+    sub_markers = os.path.join(out_dir, "plots", "markers")
+    if os.path.exists(os.path.join(out_dir, "plots")):
+        os.makedirs(sub_markers, exist_ok=True)
+        plt.savefig(
+            os.path.join(sub_markers, "bifurcated_genes_trajectory_grid.png"),
+            dpi=300,
+        )
     plt.close()
 

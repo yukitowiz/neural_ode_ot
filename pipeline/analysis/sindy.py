@@ -103,6 +103,9 @@ def run_cluster_sindy_analysis(
                 "nonzero": nonzero,
                 "max_coeff": max_coeff,
                 "equations": eqs,
+                "coefficients": coeffs,
+                "feature_names": feat_names,
+                "model": model,
                 **stability,
             }
         except Exception as e:
@@ -113,6 +116,74 @@ def run_cluster_sindy_analysis(
             results[c] = {"error": str(e), "failed_step": step, "traceback": tb}
 
     return results
+
+
+def aggregate_cluster_sindy_matrix(
+    sindy_cluster_results: dict,
+    gene_names: list[str] | np.ndarray,
+) -> np.ndarray:
+    """Aggregates cluster-wise SINDy linear coefficients into a global gene x gene interaction matrix.
+
+    Parameters
+    ----------
+    sindy_cluster_results : dict
+        Results dictionary returned by run_cluster_sindy_analysis.
+    gene_names : list[str] | np.ndarray
+        List of target gene symbols (e.g. plast_genes or adata.var_names).
+
+    Returns
+    -------
+    np.ndarray
+        Interaction matrix of shape (len(gene_names), len(gene_names)).
+        Entry [i, j] represents the linear coefficient of gene j on the derivative of gene i.
+    """
+    gene_to_idx = {str(name): i for i, name in enumerate(gene_names)}
+    n_genes = len(gene_names)
+    matrix = np.zeros((n_genes, n_genes), dtype=np.float64)
+    counts = np.zeros((n_genes, n_genes), dtype=np.int32)
+
+    for c, res in sindy_cluster_results.items():
+        if not isinstance(res, dict) or "coefficients" not in res or "feature_names" not in res:
+            continue
+        coeffs = res["coefficients"]  # shape: (n_cluster_genes, n_lib_features)
+        cluster_genes = res["feature_names"]
+        model = res.get("model", None)
+
+        lib_names = None
+        if model is not None and hasattr(model, "get_feature_names"):
+            try:
+                lib_names = model.get_feature_names()
+            except Exception:
+                lib_names = None
+
+        if lib_names is None:
+            if coeffs.shape[1] == len(cluster_genes) + 1:
+                lib_names = ["1"] + [str(g) for g in cluster_genes]
+            elif coeffs.shape[1] == len(cluster_genes):
+                lib_names = [str(g) for g in cluster_genes]
+            else:
+                lib_names = [str(g) for g in cluster_genes]
+
+        for i_local, target_gene in enumerate(cluster_genes):
+            target_str = str(target_gene)
+            if target_str not in gene_to_idx:
+                continue
+            i_global = gene_to_idx[target_str]
+
+            for k, feat_name in enumerate(lib_names):
+                if k >= coeffs.shape[1]:
+                    break
+                source_gene = str(feat_name).strip()
+                if source_gene in gene_to_idx:
+                    j_global = gene_to_idx[source_gene]
+                    val = float(coeffs[i_local, k])
+                    if np.isfinite(val):
+                        matrix[i_global, j_global] += val
+                        counts[i_global, j_global] += 1
+
+    nonzero = counts > 0
+    matrix[nonzero] /= counts[nonzero]
+    return matrix
 
 
 def sindy_grid_search(

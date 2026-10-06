@@ -46,3 +46,49 @@ def test_pipeline_dry_run_with_stage_flags(tmp_path):
     pipeline = NeuralODEPipeline(cfg)
     res = pipeline.run()
     assert res is None or isinstance(res, dict)
+
+def test_pipeline_failfast_downstream_without_predictions(tmp_path):
+    cfg = Config()
+    cfg.output_dir = str(tmp_path / "test_failfast")
+    cfg.device = "cpu"
+    cfg.stages.train_models = False
+    cfg.stages.run_inference = False
+    cfg.stages.downstream = True
+    cfg.model_load_dir = str(tmp_path / "non_existent_checkpoints")
+
+    pipeline = NeuralODEPipeline(cfg)
+    with pytest.raises(RuntimeError, match="No trajectory predictions available"):
+        pipeline.run()
+
+def test_pipeline_failfast_branched_mode_missing_branch1(tmp_path):
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Save a mock single-branch checkpoint
+    T, genes = 10, 20
+    mock_data = {
+        "pred_z_samples": torch.zeros(2, T, 5, 16),
+        "mean_pred_x": torch.zeros(T, genes),
+        "std_pred_x": torch.ones(T, genes),
+        "pred_x_node": torch.zeros(T, 5, genes),
+        "pred_x_samples_viz": torch.zeros(2, T, genes),
+        "num_genes": genes,
+        "mc_samples": 2,
+    }
+    torch.save(mock_data, checkpoint_dir / "pred_x_samples.pt")
+    torch.save(torch.linspace(0, 10, T), checkpoint_dir / "t_continuous.pt")
+
+    cfg = Config()
+    cfg.output_dir = str(tmp_path / "test_branched_failfast")
+    cfg.device = "cpu"
+    cfg.stages.train_models = False
+    cfg.stages.run_inference = False
+    cfg.stages.downstream = False
+    cfg.model_load_dir = str(checkpoint_dir)
+    cfg.node.trajectory_mode = "branched_mixture"
+    cfg.node.num_branches = 2
+
+    pipeline = NeuralODEPipeline(cfg)
+    with pytest.raises(RuntimeError, match="Branch 1 predictions"):
+        pipeline.run()
+

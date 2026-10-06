@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Optional, Dict, List, Any
 import matplotlib.pyplot as plt
 
 import threading
@@ -41,6 +42,15 @@ from pipeline.analysis import (
     evaluate_dimension_reduction,
     evaluate_theoretical_consistency,
     evaluate_theoretical_metrics,
+    evaluate_neuroplasticity_consistency_and_novelty,
+    load_kegg_neuroplasticity_pathways,
+    compute_pathway_activity_trajectories,
+    compute_pathway_kinematics,
+    evaluate_cascade_temporal_ordering,
+    evaluate_sindy_kegg_sign_concordance,
+    evaluate_regional_plasticity_profile,
+    identify_plasticity_bifurcation_drivers,
+    discover_novel_plasticity_partners,
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
@@ -132,6 +142,10 @@ from pipeline.visualization import (
     plot_theoretical_gene_gallery,
     plot_theoretical_distance_vs_error_uncertainty,
     plot_theoretical_sampling_design_geometry,
+    plot_pathway_lifelong_dynamics,
+    plot_pathway_regional_heterochrony,
+    plot_pathway_bifurcation_divergence,
+    plot_pathway_cascade_network,
 )
 from pipeline.visualization.grn_viz import (
     plot_enrichment_map,
@@ -517,15 +531,44 @@ class NeuralODEPipeline:
                     enc.transform(test_cond_df), dtype=torch.float32
                 )
 
-        # Initialize default return variables
-        ae_model = None
-        node_model = None
-        metrics = {}
-        cluster_labels_dyn = None
-        binn_results = None
-        sindy_cluster_results = {}
-        sindy_diag = None
-        ranking_lines = []
+        # Initialize pipeline state variables explicitly to prevent variable scope bugs and silent skips
+        ae_model: Optional[Any] = None
+        node_model: Optional[Any] = None
+        metrics: Dict[str, Any] = {}
+        cluster_labels_dyn: Optional[np.ndarray] = None
+        binn_results: Optional[Any] = None
+        sindy_cluster_results: Dict[int, Any] = {}
+        sindy_model: Optional[Any] = None
+        sindy_diag: Optional[Any] = None
+        ranking_lines: List[str] = []
+
+        # Trajectory simulation state
+        t_continuous: Optional[torch.Tensor] = None
+        pred_z_samples: Optional[torch.Tensor] = None
+        mean_pred_x: Optional[np.ndarray] = None
+        std_pred_x: Optional[np.ndarray] = None
+        pred_x_node: Optional[np.ndarray] = None
+        mean_b1_np: Optional[np.ndarray] = None
+        std_b0_np: Optional[np.ndarray] = None
+        std_b1_np: Optional[np.ndarray] = None
+        b_age: Optional[float] = None
+
+        # Kinematic clustering and markers state
+        x_traj: Optional[np.ndarray] = None
+        v_traj: Optional[np.ndarray] = None
+        a_traj: Optional[np.ndarray] = None
+        dynamic_features: Optional[np.ndarray] = None
+        known_markers: List[str] = []
+        novel_markers: List[str] = []
+
+        # Discovery and enrichment state
+        dtw_matrix: Optional[np.ndarray] = None
+        df_top: Optional[pd.DataFrame] = None
+        go_res: Optional[Any] = None
+
+        # Theoretical and regional consistency state
+        theo_cons_results: Optional[Dict[str, Any]] = None
+        regional_trajectories: Optional[Dict[str, np.ndarray]] = None
 
         # --- TCA Integration (Optional part of Data Encoding) ---
         if self.cfg.tca.enabled:
@@ -763,11 +806,12 @@ class NeuralODEPipeline:
             ae_model.eval()
 
             # Reconstruct NODE
-            latent_dim = (
-                self.cfg.ae.latent_dim
-                if hasattr(self.cfg.ae, "latent_dim")
-                else self.cfg.ae.hidden_dim
-            )
+            if hasattr(ae_model, "fc_mu"):
+                latent_dim = ae_model.fc_mu.out_features
+            elif hasattr(self.cfg.ae, "latent_dim") and self.cfg.ae.latent_dim is not None:
+                latent_dim = self.cfg.ae.latent_dim
+            else:
+                latent_dim = self.cfg.ae.hidden_dim
             is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
                 "branched_mixture",
                 "branched_sb",
@@ -1020,12 +1064,23 @@ class NeuralODEPipeline:
             self.logger.info(f"Predictions saved to {checkpoint_dir}")
         else:
             self.logger.info("Skipping inference, loading pred_x_samples.pt...")
-            if os.path.exists(pred_x_file) and os.path.exists(t_cont_file):
+            load_dir = (
+                self.cfg.model_load_dir
+                if getattr(self.cfg, "model_load_dir", None)
+                else checkpoint_dir
+            )
+            load_pred_x = os.path.join(load_dir, "pred_x_samples.pt")
+            load_t_cont = os.path.join(load_dir, "t_continuous.pt")
+            if not (os.path.exists(load_pred_x) and os.path.exists(load_t_cont)):
+                load_pred_x = pred_x_file
+                load_t_cont = t_cont_file
+
+            if os.path.exists(load_pred_x) and os.path.exists(load_t_cont):
                 checkpoint_data = torch.load(
-                    pred_x_file, map_location="cpu", weights_only=False
+                    load_pred_x, map_location="cpu", weights_only=False
                 )
                 t_continuous = torch.load(
-                    t_cont_file, map_location="cpu", weights_only=False
+                    load_t_cont, map_location="cpu", weights_only=False
                 )
                 # Legacy check
                 if not isinstance(checkpoint_data, dict):
@@ -1047,7 +1102,7 @@ class NeuralODEPipeline:
                     pred_z_samples = checkpoint_data["pred_z_samples"]
             else:
                 self.logger.warning(
-                    f"Checkpoints not found in {checkpoint_dir}. Setting predictions to None."
+                    f"Checkpoints not found in {load_dir}. Setting predictions to None."
                 )
                 checkpoint_data = None
                 t_continuous = None
@@ -1068,6 +1123,14 @@ class NeuralODEPipeline:
             self.logger.info(f"x_gene_features: {x_gene_features.shape}")
             pred_x_samples_viz = list(checkpoint_data["pred_x_samples_viz"].numpy())
         else:
+            if getattr(self.cfg.stages, "run_inference", True):
+                raise RuntimeError(
+                    "Inference stage was enabled (cfg.stages.run_inference=True), but failed to produce trajectory predictions."
+                )
+            if getattr(self.cfg.stages, "downstream", True) or getattr(self.cfg.stages, "evaluate_metrics", True):
+                raise RuntimeError(
+                    "No trajectory predictions available from checkpoint, but downstream stages or metric evaluation was requested."
+                )
             mean_pred_x = std_pred_x = pred_x_node = num_genes = x_gene_features = (
                 pred_x_samples_viz
             ) = None
@@ -1088,23 +1151,44 @@ class NeuralODEPipeline:
                 "binn_results": None,
             }
 
-        if getattr(self.cfg.plots, "kinematic_score", True) and "pred_z_samples" in locals() and pred_z_samples is not None:
-            mean_b1 = checkpoint_data.get("mean_pred_x_branch1", None) if isinstance(checkpoint_data, dict) else None
-            std_b0 = checkpoint_data.get("std_pred_x", None) if isinstance(checkpoint_data, dict) else None
-            std_b1 = checkpoint_data.get("std_pred_x_branch1", None) if isinstance(checkpoint_data, dict) else None
-            b_age = (
-                float(node_model.branch_age.item())
-                if hasattr(node_model, "branch_age")
-                else getattr(self.cfg.node, "branch_age", 45.0)
-            ) if mean_b1 is not None else None
-            if b_age is not None:
-                self.logger.info(f"Learned / Effective Branching Age: {b_age:.1f} years")
-
-            # Convert to numpy if tensor
+        # Extract branch predictions if available
+        mean_b1_np = None
+        std_b0_np = None
+        std_b1_np = None
+        b_age = None
+        if isinstance(checkpoint_data, dict):
+            mean_b1 = checkpoint_data.get("mean_pred_x_branch1", None)
+            std_b0 = checkpoint_data.get("std_pred_x", None)
+            std_b1 = checkpoint_data.get("std_pred_x_branch1", None)
             mean_b1_np = mean_b1.numpy() if isinstance(mean_b1, torch.Tensor) else mean_b1
             std_b0_np = std_b0.numpy() if isinstance(std_b0, torch.Tensor) else std_b0
             std_b1_np = std_b1.numpy() if isinstance(std_b1, torch.Tensor) else std_b1
+            if mean_b1_np is not None:
+                b_age = (
+                    float(node_model.branch_age.item())
+                    if hasattr(node_model, "branch_age")
+                    else getattr(self.cfg.node, "branch_age", 45.0)
+                )
+                self.logger.info(f"Learned / Effective Branching Age: {b_age:.1f} years")
 
+        # Fail-fast check for branched trajectory mode
+        is_branched_mode = getattr(self.cfg.node, "trajectory_mode", "single") in (
+            "branched_mixture",
+            "branched_sb",
+        )
+        if is_branched_mode and getattr(self.cfg.node, "num_branches", 1) > 1:
+            if mean_b1_np is None:
+                raise RuntimeError(
+                    f"Trajectory mode is '{self.cfg.node.trajectory_mode}', but Branch 1 predictions "
+                    "('mean_b1_np') were not generated or loaded. Downstream branch analysis cannot proceed."
+                )
+
+        if getattr(self.cfg.plots, "kinematic_score", True):
+            if pred_z_samples is None:
+                raise RuntimeError(
+                    "Plotting kinematic score genes was requested (cfg.plots.kinematic_score=True), "
+                    "but 'pred_z_samples' is None. Trajectory inference or checkpoint loading must provide latent samples."
+                )
             for method in ["peak", "tv", "accel"]:
                 plot_high_kinematic_score_genes(
                     adata_train,
@@ -1134,6 +1218,22 @@ class NeuralODEPipeline:
                     pred_at_train, x_train.numpy()
                 )
                 metrics.update(traj_metrics)
+
+                # Compute branch-specific metrics if branched
+                if mean_b1_np is not None:
+                    branch_div = np.linalg.norm(mean_pred_x - mean_b1_np, axis=1)
+                    metrics["branch_divergence_mean"] = float(np.mean(branch_div))
+                    metrics["branch_divergence_max"] = float(np.max(branch_div))
+                    if b_age is not None:
+                        metrics["branch_age_learned"] = float(b_age)
+                    f_interp_b1 = interp1d(
+                        t_continuous.numpy(), mean_b1_np, axis=0, fill_value="extrapolate"
+                    )
+                    pred_b1_at_train = f_interp_b1(t_train.numpy())
+                    traj_b1_metrics = compute_trajectory_metrics(
+                        pred_b1_at_train, x_train.numpy()
+                    )
+                    metrics.update({f"branch1_{k}": v for k, v in traj_b1_metrics.items()})
 
                 # If the user explicitly held out data for evaluation (are_all_data_used_for_train=False)
                 if (
@@ -1169,16 +1269,15 @@ class NeuralODEPipeline:
                         pred_idx = [pred_genes.index(g) for g in common_genes]
                         truth_idx = [truth_genes.index(g) for g in common_genes]
 
-                        if "age_scaled" in truth_ad.obs.columns:
+                        # Use raw numerical age (Years) directly to match model inference and observations
+                        if "age_numerical" in truth_ad.obs.columns:
+                            grid_t = truth_ad.obs["age_numerical"].to_numpy(dtype=float)
+                        elif "age" in truth_ad.obs.columns:
+                            grid_t = truth_ad.obs["age"].to_numpy(dtype=float)
+                        elif "age_scaled" in truth_ad.obs.columns:
                             grid_t = truth_ad.obs["age_scaled"].to_numpy(dtype=float)
-                        elif "age_numerical" in truth_ad.obs.columns:
-                            from pipeline.analysis.theoretical_metrics import age_to_scaled
-
-                            grid_t = age_to_scaled(
-                                truth_ad.obs["age_numerical"].to_numpy(dtype=float)
-                            )
                         else:
-                            grid_t = np.linspace(0, 1, len(truth_ad))
+                            grid_t = np.asarray(truth_ad.obs.index, dtype=float)
 
                         t_cont_np = (
                             t_continuous.numpy()
@@ -1245,6 +1344,10 @@ class NeuralODEPipeline:
                             summary_metrics=theo_summary,
                             model_name=getattr(self.cfg.node, "model_type", "Neural ODE"),
                         )
+                        if theo_cons_results is None:
+                            raise RuntimeError(
+                                "Ground truth evaluation was run, but evaluate_theoretical_consistency failed to produce 'theo_cons_results'."
+                            )
                         cons_report_path = os.path.join(out_dir, "theoretical_consistency_report.md")
                         if os.path.exists(cons_report_path):
                             tracker.log_artifact(cons_report_path)
@@ -1356,27 +1459,27 @@ class NeuralODEPipeline:
             if criterion == "variance":
                 gene_rank_scores = np.var(mean_pred_x, axis=0)
             elif criterion in ["peak", "tv", "accel"]:
-                if "pred_z_samples" in locals() and pred_z_samples is not None:
-                    z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
-                    t_vals = t_continuous.cpu().numpy() if hasattr(t_continuous, "cpu") else t_continuous.numpy()
-                    dt = np.diff(t_vals)
-                    dz = np.diff(z_mean_traj, axis=0)
-                    system_velocity = np.linalg.norm(dz, axis=1) / dt
-                    peak_idx = np.argmax(system_velocity)
-                    dx = np.diff(mean_pred_x, axis=0)
-                    gene_velocity = dx / dt[:, None]
-                    
-                    if criterion == "peak":
-                        gene_rank_scores = np.abs(gene_velocity[peak_idx, :])
-                    elif criterion == "tv":
-                        gene_rank_scores = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
-                    elif criterion == "accel":
-                        dv = np.diff(gene_velocity, axis=0)
-                        gene_rank_scores = np.max(np.abs(dv), axis=0)
-                else:
-                    self.logger.warning(f"Kinematic data not available for criterion '{criterion}', falling back to variance.")
-                    gene_rank_scores = np.var(mean_pred_x, axis=0)
-                    criterion = "variance"
+                if pred_z_samples is None or t_continuous is None:
+                    raise RuntimeError(
+                        f"Clustering novel marker criterion '{criterion}' requires 'pred_z_samples' "
+                        "and 't_continuous', but they are missing or None."
+                    )
+                z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
+                t_vals = t_continuous.cpu().numpy() if hasattr(t_continuous, "cpu") else t_continuous.numpy()
+                dt = np.diff(t_vals)
+                dz = np.diff(z_mean_traj, axis=0)
+                system_velocity = np.linalg.norm(dz, axis=1) / dt
+                peak_idx = np.argmax(system_velocity)
+                dx = np.diff(mean_pred_x, axis=0)
+                gene_velocity = dx / dt[:, None]
+                
+                if criterion == "peak":
+                    gene_rank_scores = np.abs(gene_velocity[peak_idx, :])
+                elif criterion == "tv":
+                    gene_rank_scores = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
+                elif criterion == "accel":
+                    dv = np.diff(gene_velocity, axis=0)
+                    gene_rank_scores = np.max(np.abs(dv), axis=0)
             else:
                 self.logger.warning(f"Unknown criterion '{criterion}', using 'variance'.")
                 gene_rank_scores = np.var(mean_pred_x, axis=0)
@@ -1440,9 +1543,9 @@ class NeuralODEPipeline:
                 "node": node_model,
                 "adata_train": adata_train,
                 "adata_test": adata_test,
-                "mean_pred_x": mean_pred_x if 'mean_pred_x' in locals() else None,
-                "std_pred_x": std_pred_x if 'std_pred_x' in locals() else None,
-                "pred_x_node": pred_x_node if 'pred_x_node' in locals() else None,
+                "mean_pred_x": mean_pred_x,
+                "std_pred_x": std_pred_x,
+                "pred_x_node": pred_x_node,
                 "cluster_labels": cluster_labels_dyn,
                 "binn_results": binn_results,
             }
@@ -1455,6 +1558,11 @@ class NeuralODEPipeline:
             x_traj, v_traj, a_traj, _, _, _, dynamic_features = (
                 compute_dynamic_features(mean_pred_x)
             )
+            if v_traj is None or a_traj is None or dynamic_features is None:
+                raise RuntimeError(
+                    "Clustering stage was enabled (cfg.stages.clustering=True), "
+                    "but compute_dynamic_features failed to produce 'v_traj', 'a_traj', or 'dynamic_features'."
+                )
             self.logger.info(f"x_traj.shape {x_traj.shape}")
 
             kmeans, cluster_labels_dyn, kinematic_emb = perform_kinematic_clustering(
@@ -2193,17 +2301,18 @@ class NeuralODEPipeline:
                     )
 
                 except Exception as e:
-                    self.logger.warning(
+                    self.logger.error(
                         f"Non-linear Co-expression Discovery failed: {e}"
                     )
                     self.logger.debug(traceback.format_exc())
-
+                    raise
 
         if self.cfg.stages.clustering:
             self.logger.info("Starting Dimension Reduction & Clustering Validation")
             try:
-                # We pass the precomputed dtw_matrix if Discovery was enabled, otherwise None
-                val_dtw_matrix = locals().get("dtw_matrix", None)
+                # Pass precomputed dtw_matrix if Discovery was enabled, otherwise None
+                is_discovery = getattr(self.cfg, "discovery", None) and getattr(self.cfg.discovery, "enabled", False)
+                val_dtw_matrix = dtw_matrix if is_discovery else None
 
                 validation_metrics = evaluate_dimension_reduction(
                     dynamic_features=dynamic_features,
@@ -2427,12 +2536,8 @@ class NeuralODEPipeline:
                         adata_train,
                         kinematics_dir,
                         n_genes_show=self.cfg.plots.top_n_heatmap,
-                        novel_markers=novel_markers
-                        if "novel_markers" in locals()
-                        else None,
-                        sindy_cluster_results=sindy_cluster_results
-                        if "sindy_cluster_results" in locals()
-                        else None,
+                        novel_markers=novel_markers if novel_markers else None,
+                        sindy_cluster_results=sindy_cluster_results if sindy_cluster_results else None,
                         metric=self.cfg.plots.clustermap_metric,
                     )
                     self.logger.info(
@@ -2522,6 +2627,9 @@ class NeuralODEPipeline:
                     are_all_data_used_for_train=getattr(
                         self.cfg.data, "are_all_data_used_for_train", True
                     ),
+                    mean_pred_x_branch1=mean_b1_np,
+                    std_pred_x_branch1=std_b1_np,
+                    branch_age=b_age,
                 )
                 self.logger.info(
                     f"Saved known marker plots for: {', '.join(available_markers)}"
@@ -2553,6 +2661,9 @@ class NeuralODEPipeline:
                             are_all_data_used_for_train=getattr(
                                 self.cfg.data, "are_all_data_used_for_train", True
                             ),
+                            mean_pred_x_branch1=mean_b1_np,
+                            std_pred_x_branch1=std_b1_np,
+                            branch_age=b_age,
                         )
                         self.logger.info(
                             f"Saved NOVEL marker plots (Z>3) to {novel_markers_dir} for {len(novel_markers)} genes"
@@ -2592,6 +2703,11 @@ class NeuralODEPipeline:
                     if os.path.exists(mtc_path):
                         tracker.log_artifact(mtc_path)
                     bif_path = os.path.join(markers_dir, "bifurcated_genes_trajectory_grid.png")
+                    if not os.path.exists(bif_path):
+                        bif_path_root = os.path.join(out_dir, "bifurcated_genes_trajectory_grid.png")
+                        if os.path.exists(bif_path_root):
+                            import shutil
+                            shutil.copy(bif_path_root, bif_path)
                     if os.path.exists(bif_path):
                         tracker.log_artifact(bif_path)
                 except Exception as e:
@@ -2646,7 +2762,7 @@ class NeuralODEPipeline:
                         genes_for_enrich = None
                         try:
                             # Prefer novel_markers computed earlier
-                            if "novel_markers" in locals() and novel_markers:
+                            if novel_markers:
                                 genes_for_enrich = novel_markers
                             else:
                                 # Fallback: top 200 by variance
@@ -2781,11 +2897,7 @@ class NeuralODEPipeline:
                             )
 
                     # Enrichment map if GO enrichment was successful
-                    if (
-                        self.cfg.grn.run_gsea
-                        and "go_res" in locals()
-                        and go_res is not None
-                    ):
+                    if self.cfg.grn.run_gsea and go_res is not None:
                         try:
                             plot_enrichment_map(go_res, grn_out_dir)
                             self.logger.info("Saved GO enrichment map")
@@ -3205,10 +3317,155 @@ class NeuralODEPipeline:
             self.logger.info(f"Saved summary at: {summary_path}")
             tracker.log_artifact(summary_path)
 
+            # ------------------------------------------------------------------
+            # Human Neuroplasticity KEGG Pathways Validation & Novel Discovery
+            # ------------------------------------------------------------------
+            plasticity_section = ""
+            try:
+                self.logger.info("Evaluating KEGG Neuroplasticity Pathways Consistency & Novelty...")
+                kegg_data = load_kegg_neuroplasticity_pathways()
+
+                # Gather required inputs
+                plast_traj = mean_pred_x  # [T, genes]
+                plast_t_grid = t_continuous.numpy() if hasattr(t_continuous, "numpy") else np.array(t_continuous)
+                plast_genes = adata_train.var_names.values
+
+                # Trajectory derivatives (velocity & acceleration)
+                if self.cfg.stages.clustering:
+                    if v_traj is None or a_traj is None:
+                        raise RuntimeError(
+                            "Clustering stage was enabled (cfg.stages.clustering=True), "
+                            "but 'v_traj' or 'a_traj' is missing for neuroplasticity validation."
+                        )
+                    plast_v = v_traj.T
+                    plast_a = a_traj.T
+                else:
+                    plast_v = np.gradient(plast_traj, plast_t_grid, axis=0)
+                    plast_a = np.gradient(plast_v, plast_t_grid, axis=0)
+
+                # SINDy interaction matrix from cluster results or global model
+                from pipeline.analysis.sindy import aggregate_cluster_sindy_matrix
+                plast_sindy_mat = None
+                if self.cfg.stages.sindy:
+                    if sindy_cluster_results:
+                        plast_sindy_mat = aggregate_cluster_sindy_matrix(sindy_cluster_results, plast_genes)
+                    elif sindy_model is not None and hasattr(sindy_model, "coefficients"):
+                        plast_sindy_mat = sindy_model.coefficients()
+                    else:
+                        raise RuntimeError(
+                            "SINDy stage was enabled (cfg.stages.sindy=True), "
+                            "but neither 'sindy_cluster_results' nor 'sindy_model' was produced."
+                        )
+
+                # Bifurcation trajectories if available
+                plast_b0 = mean_pred_x if mean_b1_np is not None else None
+                plast_b1 = mean_b1_np
+
+                # Discovery DataFrame if available
+                is_discovery = getattr(self.cfg, "discovery", None) and getattr(self.cfg.discovery, "enabled", False)
+                if is_discovery:
+                    if df_top is None:
+                        raise RuntimeError(
+                            "Discovery stage was enabled (cfg.discovery.enabled=True), "
+                            "but 'df_top' was not produced."
+                        )
+                    plast_disc_df = df_top
+                else:
+                    plast_disc_df = None
+
+                # Regional trajectories if available
+                plast_regional = regional_trajectories
+
+                plast_metrics, plast_report_md = evaluate_neuroplasticity_consistency_and_novelty(
+                    traj=plast_traj,
+                    v=plast_v,
+                    a=plast_a,
+                    gene_names=plast_genes,
+                    t_grid=plast_t_grid,
+                    kegg_data=kegg_data,
+                    sindy_matrix=plast_sindy_mat,
+                    regional_trajectories=plast_regional,
+                    branch_0_traj=plast_b0,
+                    branch_1_traj=plast_b1,
+                    discovery_df=plast_disc_df,
+                )
+
+                # Log metrics to MLflow
+                tracker.log_metrics(plast_metrics)
+
+                # Generate and log Plasticity Figures
+                plasticity_dir = os.path.join(plots_dir, "plasticity")
+                os.makedirs(plasticity_dir, exist_ok=True)
+
+                act_res = compute_pathway_activity_trajectories(plast_traj, plast_genes, kegg_data["pathways"])
+                kin_res = compute_pathway_kinematics(plast_v, plast_a, plast_genes, kegg_data["pathways"], plast_t_grid)
+
+                # Figure 1: Lifelong Dynamics
+                f1_path = os.path.join(plasticity_dir, "pathway_plasticity_lifelong_dynamics.png")
+                plot_pathway_lifelong_dynamics(act_res, kin_res, plast_t_grid, f1_path)
+                if os.path.exists(f1_path):
+                    tracker.log_artifact(f1_path)
+
+                # Figure 2: Regional Heterochrony (if regional scores available)
+                if plast_regional:
+                    f2_path = os.path.join(plasticity_dir, "pathway_plasticity_regional_heterochrony.png")
+                    reg_sc = evaluate_regional_plasticity_profile(plast_regional, plast_genes, kegg_data["pathways"])["regional_pathway_scores"]
+                    plot_pathway_regional_heterochrony(reg_sc, kegg_data["pathways"], f2_path)
+                    if os.path.exists(f2_path):
+                        tracker.log_artifact(f2_path)
+
+                # Figure 3: Bifurcation Divergence (if branched)
+                if plast_b0 is not None and plast_b1 is not None:
+                    f3_path = os.path.join(plasticity_dir, "pathway_plasticity_bifurcation_divergence.png")
+                    df_bif_g, bif_pws = identify_plasticity_bifurcation_drivers(plast_b0, plast_b1, plast_genes, kegg_data["pathways"], plast_t_grid)
+                    plot_pathway_bifurcation_divergence(df_bif_g, bif_pws, f3_path)
+                    if os.path.exists(f3_path):
+                        tracker.log_artifact(f3_path)
+
+                # Figure 4: Cascade SINDy Network
+                if plast_sindy_mat is not None:
+                    f4_path = os.path.join(plasticity_dir, "pathway_plasticity_cascade_network.png")
+                    detailed_pairs = evaluate_sindy_kegg_sign_concordance(plast_sindy_mat, plast_genes, kegg_data.get("expected_interactions", [])).get("detailed_pairs", [])
+                    plot_pathway_cascade_network(detailed_pairs, f4_path)
+                    if os.path.exists(f4_path):
+                        tracker.log_artifact(f4_path)
+
+                # Save Markdown report & CSV
+                rep_path = os.path.join(out_dir, "neuroplasticity_validation_report.md")
+                with open(rep_path, "w", encoding="utf-8") as rf:
+                    rf.write(plast_report_md)
+                tracker.log_artifact(rep_path)
+
+                p_metrics_csv = os.path.join(out_dir, "plasticity_consistency_metrics.csv")
+                pd.DataFrame([plast_metrics]).to_csv(p_metrics_csv, index=False)
+                tracker.log_artifact(p_metrics_csv)
+
+                if plast_disc_df is not None and not plast_disc_df.empty:
+                    df_nov = discover_novel_plasticity_partners(plast_disc_df, kegg_data["pathways"])
+                    if not df_nov.empty:
+                        nov_csv = os.path.join(out_dir, "novel_plasticity_partners.csv")
+                        df_nov.to_csv(nov_csv, index=False)
+                        tracker.log_artifact(nov_csv)
+
+                c_score = plast_metrics.get("cascade_ordering_score", np.nan)
+                s_score = plast_metrics.get("sindy_concordance_rate", np.nan)
+                c_str = f"{c_score:.2%}" if not np.isnan(c_score) else "N/A"
+                s_str = f"{s_score:.2%}" if not np.isnan(s_score) else "N/A"
+                plasticity_section = (
+                    f"### KEGG Neuroplasticity Validation & Novel Discovery\n"
+                    f"- **Cascade Precedence Rate**: `{c_str}`\n"
+                    f"- **SINDy Concordance Rate**: `{s_str}`\n"
+                    f"- **Novel Partner Pairs Discovered**: `{plast_metrics.get('novel_plasticity_pairs_found', 0)}`\n\n"
+                )
+                self.logger.info("KEGG Neuroplasticity validation completed and artifacts logged.")
+            except Exception as plast_err:
+                self.logger.error(f"KEGG Neuroplasticity validation failed:\n{traceback.format_exc()}")
+                raise
+
             # Set rich markdown description for MLflow UI Run Overview
             try:
                 theo_section = ""
-                if "theo_cons_results" in locals() and theo_cons_results:
+                if theo_cons_results is not None:
                     h1 = theo_cons_results.get("hypothesis_1_gap_inflation", {})
                     h2 = theo_cons_results.get("hypothesis_2_distance_monotonicity", {})
                     h3 = theo_cons_results.get("hypothesis_3_velocity_boundedness", {})
@@ -3236,6 +3493,7 @@ class NeuralODEPipeline:
                     f"- **Local Continuity**: `{metrics.get('local_continuity', 'N/A')}`\n"
                     f"- **R2 Mean**: `{metrics.get('r2_mean', 'N/A')}`\n\n"
                     + theo_section
+                    + plasticity_section
                     + f"### Summary Report\n```text\n"
                     + "\n".join(summary_lines[:25])
                     + "\n```\n"

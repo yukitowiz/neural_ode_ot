@@ -1,4 +1,5 @@
 seed: 42
+output_dir: ./exp_simulation_brainspan_gtex/global
 data:
   brain_integrated_h5ad: benchmark/lifelong_wfr_minimax_code/simulated_anndata/brainspan_gtex_like/replicate_000/observations.h5ad
   ground_truth_grid_path: benchmark/lifelong_wfr_minimax_code/simulated_anndata/brainspan_gtex_like/replicate_000/truth_grid.h5ad
@@ -92,6 +93,7 @@ training:
   mc_samples: 30
 
 outputs:
+  output_dir: ./exp_simulation_brainspan_gtex/global
   save_equations: true
   save_plots: true
   save_metrics: true

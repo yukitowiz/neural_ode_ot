@@ -66,6 +66,12 @@ from .theoretical_viz import (
     plot_theoretical_distance_vs_error_uncertainty,
     plot_theoretical_sampling_design_geometry,
 )
+from .plasticity_viz import (
+    plot_pathway_lifelong_dynamics,
+    plot_pathway_regional_heterochrony,
+    plot_pathway_bifurcation_divergence,
+    plot_pathway_cascade_network,
+)
 
 __all__ = [
     "save_plot",
@@ -120,4 +126,8 @@ __all__ = [
     "plot_theoretical_gene_gallery",
     "plot_theoretical_distance_vs_error_uncertainty",
     "plot_theoretical_sampling_design_geometry",
+    "plot_pathway_lifelong_dynamics",
+    "plot_pathway_regional_heterochrony",
+    "plot_pathway_bifurcation_divergence",
+    "plot_pathway_cascade_network",
 ]
