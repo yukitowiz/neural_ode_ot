@@ -6,89 +6,118 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 import torch
 import torch.nn as nn
-from joblib import Parallel, delayed
-from scipy.interpolate import UnivariateSpline
+from scipy.interpolate import BSpline
 
 
-def _fit_single_feature_spline(
-    y: np.ndarray,
+def build_b_spline_basis(
+    t: np.ndarray,
+    t_knots: np.ndarray,
+    degree: int = 3,
+    derivative: int = 0,
+) -> np.ndarray:
+    """Build B-spline basis matrix of shape [len(t), n_basis]."""
+    t_arr = np.asarray(t, dtype=np.float64).flatten()
+    n_basis = len(t_knots) - degree - 1
+    B = np.zeros((len(t_arr), n_basis), dtype=np.float32)
+
+    for i in range(n_basis):
+        c = np.zeros(n_basis, dtype=np.float64)
+        c[i] = 1.0
+        spl = BSpline(t_knots, c, degree)
+        if derivative > 0:
+            spl = spl.derivative(derivative)
+        vals = spl(t_arr)
+        vals = np.nan_to_num(vals, nan=0.0, posinf=0.0, neginf=0.0)
+        B[:, i] = vals.astype(np.float32)
+
+    return B
+
+
+def create_knot_sequence(
+    t: np.ndarray,
+    degree: int = 3,
+    n_knots: int = 5,
+) -> np.ndarray:
+    """Create clamped knot sequence using quantiles of t."""
+    t_min, t_max = float(np.min(t)), float(np.max(t))
+    if t_max <= t_min:
+        t_max = t_min + 1.0
+
+    q_points = np.linspace(0.0, 1.0, n_knots + 2)[1:-1]
+    interior_knots = np.quantile(t, q_points)
+
+    t_knots = np.concatenate([
+        np.full(degree, t_min),
+        [t_min],
+        interior_knots,
+        [t_max],
+        np.full(degree, t_max),
+    ])
+    return t_knots
+
+
+def fit_b_spline_ridge(
+    X: np.ndarray,
     t: np.ndarray,
     t_grid: np.ndarray,
     t_eval: Optional[np.ndarray] = None,
     spline_degree: int = 3,
-    spline_df: int = 5,
-    smoothing_alpha: float = 0.05,
-) -> Tuple[np.ndarray, np.ndarray, float]:
-    """
-    Fits a 1D B-spline for a single feature (gene or latent dimension) over time.
-    Provides automated fallback: degree 3 -> 2 -> 1 -> linear regression -> constant.
-
-    Returns:
-        pred_grid: [T_grid]
-        pred_eval: [N_eval] (predictions at t_eval or t)
-        residual_std: float
-    """
+    n_knots: int = 5,
+    alpha: float = 1.0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Robust, tie-safe, vectorized B-spline ridge regression for all features simultaneously."""
     if t_eval is None:
         t_eval = t
 
-    sort_idx = np.argsort(t)
-    t_sorted = t[sort_idx]
-    y_sorted = y[sort_idx]
+    X_mat = np.asarray(X, dtype=np.float32)
+    t_arr = np.asarray(t, dtype=np.float32).flatten()
+    t_grid_arr = np.asarray(t_grid, dtype=np.float32).flatten()
+    t_eval_arr = np.asarray(t_eval, dtype=np.float32).flatten()
 
-    y_var = float(np.var(y))
-    if y_var < 1e-8 or len(t) < 4:
-        mean_val = float(np.mean(y))
-        return (
-            np.full_like(t_grid, mean_val, dtype=np.float32),
-            np.full_like(t_eval, mean_val, dtype=np.float32),
-            0.0,
-        )
+    N_samples, N_features = X_mat.shape
+    k = min(max(1, spline_degree), 3)
 
-    # Spline fitting with degree fallback
-    target_k = min(max(1, spline_degree), 3)
-    s = smoothing_alpha * len(t) * y_var
-    spline = None
-    for deg in range(target_k, 0, -1):
-        try:
-            spline = UnivariateSpline(t_sorted, y_sorted, k=deg, s=s)
-            break
-        except (ValueError, np.linalg.LinAlgError):
-            continue
+    t_knots = create_knot_sequence(t_arr, degree=k, n_knots=n_knots)
+    n_basis = len(t_knots) - k - 1
 
-    if spline is not None:
-        try:
-            pred_grid = np.asarray(spline(t_grid), dtype=np.float32)
-            pred_eval = np.asarray(spline(t_eval), dtype=np.float32)
-            residuals = y - np.asarray(spline(t), dtype=np.float32)
-            res_std = float(np.std(residuals))
-            return pred_grid, pred_eval, res_std
-        except (ValueError, np.linalg.LinAlgError):
-            # If spline evaluation fails on grid/eval points, fall back to linear fit
-            spline = None
+    B_train = build_b_spline_basis(t_arr, t_knots, degree=k)
+    B_grid = build_b_spline_basis(t_grid_arr, t_knots, degree=k)
+    B_eval = build_b_spline_basis(t_eval_arr, t_knots, degree=k)
 
-    # Fallback to linear regression
+    BtB = B_train.T @ B_train
+    reg_mat = BtB + alpha * np.eye(n_basis, dtype=np.float32)
+    BtX = B_train.T @ X_mat
+
     try:
-        poly_coeffs = np.polyfit(t, y, deg=1)
-        pred_grid = np.asarray(np.polyval(poly_coeffs, t_grid), dtype=np.float32)
-        pred_eval = np.asarray(np.polyval(poly_coeffs, t_eval), dtype=np.float32)
-        residuals = y - np.asarray(np.polyval(poly_coeffs, t), dtype=np.float32)
-        res_std = float(np.std(residuals))
-        return pred_grid, pred_eval, res_std
-    except (ValueError, np.linalg.LinAlgError):
-        mean_val = float(np.mean(y))
-        return (
-            np.full_like(t_grid, mean_val, dtype=np.float32),
-            np.full_like(t_eval, mean_val, dtype=np.float32),
-            float(np.std(y)),
-        )
+        W = np.linalg.solve(reg_mat, BtX)
+    except np.linalg.LinAlgError:
+        W = np.linalg.pinv(reg_mat) @ BtX
+
+    pred_grid = B_grid @ W
+    pred_eval = B_eval @ W
+
+    residuals = X_mat - pred_eval
+    res_std = np.std(residuals, axis=0, keepdims=True)
+    res_std = np.nan_to_num(res_std, nan=0.0)
+    std_pred = np.tile(res_std, (len(t_grid_arr), 1))
+
+    if np.isnan(pred_grid).any() or np.isnan(pred_eval).any():
+        col_means = np.nanmean(X_mat, axis=0, keepdims=True)
+        pred_grid = np.where(np.isnan(pred_grid), np.tile(col_means, (len(t_grid_arr), 1)), pred_grid)
+        pred_eval = np.where(np.isnan(pred_eval), np.tile(col_means, (len(t_eval_arr), 1)), pred_eval)
+
+    return (
+        pred_grid.astype(np.float32),
+        pred_eval.astype(np.float32),
+        std_pred.astype(np.float32),
+        W.astype(np.float32),
+        t_knots,
+    )
 
 
 class GAMModel(nn.Module):
-    """
-    Generalized Additive Model (B-Splines) wrapper compatible with PyTorch workflows.
-    Supports:
-    - fit_space="gene": parallel B-splines directly on expression space [cells, genes]
-    - fit_space="latent": parallel B-splines on latent space [cells, latent_dim]
+    """Generalized Additive Model (B-Splines) wrapper with full matrix vectorization,
+    tie-safety, and single-gene evaluation API.
     """
 
     def __init__(
@@ -107,7 +136,13 @@ class GAMModel(nn.Module):
         self.n_jobs = n_jobs
         self.fitted = False
 
-        # Dummy parameter to satisfy nn.Module requirements for state_dict serialization
+        self.W: Optional[np.ndarray] = None
+        self.t_knots: Optional[np.ndarray] = None
+        self.gene_names: Optional[List[str]] = None
+        self.gene_to_idx: Optional[Dict[str, int]] = None
+        self.ae_model: Optional[nn.Module] = None
+        self.device: str = "cpu"
+
         self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
 
     def fit_and_predict(
@@ -117,36 +152,23 @@ class GAMModel(nn.Module):
         t_continuous: torch.Tensor | np.ndarray,
         ae_model: Optional[nn.Module] = None,
         device: Union[str, torch.device] = "cpu",
+        gene_names: Optional[List[str]] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[torch.Tensor]]:
-        """
-        Fits splines and computes trajectories.
+        """Fits splines across all features in vectorized matrix form."""
+        self.ae_model = ae_model
+        self.device = str(device)
+        if gene_names is not None:
+            self.gene_names = list(gene_names)
+            self.gene_to_idx = {g: i for i, g in enumerate(self.gene_names)}
 
-        Returns:
-            mean_pred_x: np.ndarray [T_steps, genes]
-            std_pred_x: np.ndarray [T_steps, genes]
-            pred_x_at_train: np.ndarray [cells, genes]
-            pred_z_samples: Optional[torch.Tensor] [1, T_steps, 1, latent_dim]
-        """
-        # Convert tensors to numpy
-        if isinstance(x_train, torch.Tensor):
-            x_np = x_train.detach().cpu().numpy()
-        else:
-            x_np = np.asarray(x_train)
+        x_np = x_train.detach().cpu().numpy() if isinstance(x_train, torch.Tensor) else np.asarray(x_train)
+        t_np = t_train.detach().cpu().numpy() if isinstance(t_train, torch.Tensor) else np.asarray(t_train).flatten()
+        t_grid_np = t_continuous.detach().cpu().numpy() if isinstance(t_continuous, torch.Tensor) else np.asarray(t_continuous).flatten()
 
-        if isinstance(t_train, torch.Tensor):
-            t_np = t_train.detach().cpu().numpy()
-        else:
-            t_np = np.asarray(t_train)
-
-        if isinstance(t_continuous, torch.Tensor):
-            t_grid_np = t_continuous.detach().cpu().numpy()
-        else:
-            t_grid_np = np.asarray(t_continuous)
-
-        n_samples, n_features = x_np.shape
+        n_knots = max(3, self.spline_df)
+        alpha = max(0.01, self.smoothing_alpha * 20.0)
 
         if self.fit_space == "latent" and ae_model is not None:
-            # Latent space spline fitting
             with torch.no_grad():
                 x_tensor = torch.tensor(x_np, dtype=torch.float32).to(device)
                 t_tensor_dev = torch.as_tensor(t_np, dtype=torch.float32, device=device).unsqueeze(-1)
@@ -158,25 +180,16 @@ class GAMModel(nn.Module):
                     z_encoded = z_encoded[0]
                 z_train = z_encoded.cpu().numpy()
 
-            n_latent = z_train.shape[1]
-            results = Parallel(n_jobs=self.n_jobs, prefer="threads")(
-                delayed(_fit_single_feature_spline)(
-                    z_train[:, j],
-                    t_np,
-                    t_grid_np,
-                    t_np,
-                    self.spline_degree,
-                    self.spline_df,
-                    self.smoothing_alpha,
-                )
-                for j in range(n_latent)
+            pred_grid_z, pred_eval_z, _, self.W, self.t_knots = fit_b_spline_ridge(
+                X=z_train,
+                t=t_np,
+                t_grid=t_grid_np,
+                t_eval=t_np,
+                spline_degree=self.spline_degree,
+                n_knots=n_knots,
+                alpha=alpha,
             )
 
-            pred_grid_z = np.column_stack([r[0] for r in results])  # [T, latent_dim]
-            pred_eval_z = np.column_stack([r[1] for r in results])  # [cells, latent_dim]
-            std_z = np.array([r[2] for r in results])  # [latent_dim]
-
-            # Decode latent trajectories to expression space
             with torch.no_grad():
                 z_grid_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).to(device)
                 mean_pred_x = ae_model.decode(z_grid_tensor).cpu().numpy()
@@ -184,33 +197,29 @@ class GAMModel(nn.Module):
                 z_eval_tensor = torch.tensor(pred_eval_z, dtype=torch.float32).to(device)
                 pred_x_at_train = ae_model.decode(z_eval_tensor).cpu().numpy()
 
-            # Residual standard deviation in expression space
             residuals_x = x_np - pred_x_at_train
-            std_pred_x = np.tile(np.std(residuals_x, axis=0, keepdims=True), (len(t_grid_np), 1))
+            res_std = np.std(residuals_x, axis=0, keepdims=True)
+            std_pred_x = np.tile(res_std, (len(t_grid_np), 1))
 
             pred_z_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).unsqueeze(0).unsqueeze(2)
             self.fitted = True
-            return mean_pred_x, std_pred_x, pred_x_at_train, pred_z_tensor
-
-        else:
-            # Gene space spline fitting (Pure or with AE encoding)
-            results = Parallel(n_jobs=self.n_jobs, prefer="threads")(
-                delayed(_fit_single_feature_spline)(
-                    x_np[:, j],
-                    t_np,
-                    t_grid_np,
-                    t_np,
-                    self.spline_degree,
-                    self.spline_df,
-                    self.smoothing_alpha,
-                )
-                for j in range(n_features)
+            return (
+                mean_pred_x.astype(np.float32),
+                std_pred_x.astype(np.float32),
+                pred_x_at_train.astype(np.float32),
+                pred_z_tensor,
             )
 
-            mean_pred_x = np.column_stack([r[0] for r in results])  # [T, genes]
-            pred_x_at_train = np.column_stack([r[1] for r in results])  # [cells, genes]
-            res_stds = np.array([r[2] for r in results], dtype=np.float32)  # [genes]
-            std_pred_x = np.tile(res_stds[np.newaxis, :], (len(t_grid_np), 1))
+        else:
+            mean_pred_x, pred_x_at_train, std_pred_x, self.W, self.t_knots = fit_b_spline_ridge(
+                X=x_np,
+                t=t_np,
+                t_grid=t_grid_np,
+                t_eval=t_np,
+                spline_degree=self.spline_degree,
+                n_knots=n_knots,
+                alpha=alpha,
+            )
 
             pred_z_samples = None
             if ae_model is not None and getattr(ae_model, "encode", None) is not None:
@@ -225,10 +234,95 @@ class GAMModel(nn.Module):
                         if isinstance(mean_pred_z, tuple):
                             mean_pred_z = mean_pred_z[0]
                         mean_pred_z = mean_pred_z.cpu()
-                        # Shape: [n_samples=1, T, n_cells=1, latent_dim]
                         pred_z_samples = mean_pred_z.unsqueeze(0).unsqueeze(2)
                 except Exception as e:
                     warnings.warn(f"Failed to encode GAM trajectory into latent space: {e}")
 
             self.fitted = True
-            return mean_pred_x, std_pred_x, pred_x_at_train, pred_z_samples
+            return (
+                mean_pred_x.astype(np.float32),
+                std_pred_x.astype(np.float32),
+                pred_x_at_train.astype(np.float32),
+                pred_z_samples,
+            )
+
+    def _resolve_gene_idx(self, gene: Union[str, int]) -> int:
+        if isinstance(gene, int):
+            return gene
+        if self.gene_to_idx is not None and gene in self.gene_to_idx:
+            return self.gene_to_idx[gene]
+        raise ValueError(f"Gene '{gene}' not found in model index.")
+
+    def predict_gene(
+        self,
+        gene: Union[str, int],
+        t_query: np.ndarray,
+    ) -> np.ndarray:
+        if not self.fitted or self.W is None or self.t_knots is None:
+            raise RuntimeError("GAM model has not been fitted yet. Call fit_and_predict first.")
+
+        t_query_arr = np.asarray(t_query, dtype=np.float32).flatten()
+        k = min(max(1, self.spline_degree), 3)
+
+        if self.fit_space == "latent" and self.ae_model is not None:
+            B_query = build_b_spline_basis(t_query_arr, self.t_knots, degree=k)
+            z_query = B_query @ self.W
+            idx = self._resolve_gene_idx(gene)
+            with torch.no_grad():
+                z_tensor = torch.tensor(z_query, dtype=torch.float32).to(self.device)
+                x_query = self.ae_model.decode(z_tensor).cpu().numpy()
+            return x_query[:, idx].astype(np.float32)
+        else:
+            idx = self._resolve_gene_idx(gene)
+            w_gene = self.W[:, idx]
+            B_query = build_b_spline_basis(t_query_arr, self.t_knots, degree=k)
+            return (B_query @ w_gene).astype(np.float32)
+
+    def predict_genes(
+        self,
+        genes: List[Union[str, int]],
+        t_query: np.ndarray,
+    ) -> np.ndarray:
+        if not self.fitted or self.W is None or self.t_knots is None:
+            raise RuntimeError("GAM model has not been fitted yet. Call fit_and_predict first.")
+
+        t_query_arr = np.asarray(t_query, dtype=np.float32).flatten()
+        k = min(max(1, self.spline_degree), 3)
+        indices = [self._resolve_gene_idx(g) for g in genes]
+
+        if self.fit_space == "latent" and self.ae_model is not None:
+            B_query = build_b_spline_basis(t_query_arr, self.t_knots, degree=k)
+            z_query = B_query @ self.W
+            with torch.no_grad():
+                z_tensor = torch.tensor(z_query, dtype=torch.float32).to(self.device)
+                x_query = self.ae_model.decode(z_tensor).cpu().numpy()
+            return x_query[:, indices].astype(np.float32)
+        else:
+            w_subset = self.W[:, indices]
+            B_query = build_b_spline_basis(t_query_arr, self.t_knots, degree=k)
+            return (B_query @ w_subset).astype(np.float32)
+
+    def predict_derivatives(
+        self,
+        gene: Union[str, int],
+        t_query: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        if not self.fitted or self.W is None or self.t_knots is None:
+            raise RuntimeError("GAM model has not been fitted yet. Call fit_and_predict first.")
+
+        t_query_arr = np.asarray(t_query, dtype=np.float32).flatten()
+        k = min(max(1, self.spline_degree), 3)
+        idx = self._resolve_gene_idx(gene)
+
+        if self.fit_space == "latent":
+            y = self.predict_gene(gene, t_query_arr)
+            v = np.gradient(y, t_query_arr)
+            a = np.gradient(v, t_query_arr)
+            return v.astype(np.float32), a.astype(np.float32)
+        else:
+            w_gene = self.W[:, idx]
+            B_v = build_b_spline_basis(t_query_arr, self.t_knots, degree=k, derivative=1)
+            B_a = build_b_spline_basis(t_query_arr, self.t_knots, degree=k, derivative=2)
+            v = B_v @ w_gene
+            a = B_a @ w_gene
+            return v.astype(np.float32), a.astype(np.float32)

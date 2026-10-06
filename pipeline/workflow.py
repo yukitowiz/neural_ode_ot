@@ -143,6 +143,7 @@ from pipeline.visualization import (
     plot_theoretical_distance_vs_error_uncertainty,
     plot_theoretical_sampling_design_geometry,
     plot_pathway_lifelong_dynamics,
+    plot_pathway_raw_expression_dynamics,
     plot_pathway_regional_heterochrony,
     plot_pathway_bifurcation_divergence,
     plot_pathway_cascade_network,
@@ -939,6 +940,7 @@ class NeuralODEPipeline:
                     t_continuous=t_continuous,
                     ae_model=ae_model,
                     device=self.cfg.device,
+                    gene_names=list(adata_train.var_names),
                 )
                 if pred_z_samples is None:
                     # Provide dummy latent trajectory if AE was disabled
@@ -2993,10 +2995,17 @@ class NeuralODEPipeline:
                 for k, v in raw_sindy_results.items():
                     sindy_cluster_results[int(k)] = v
                 # Save JSON format (for data processing)
+                def _sindy_json_default(obj):
+                    if isinstance(obj, np.ndarray):
+                        return obj.tolist()
+                    if isinstance(obj, (np.floating, np.integer, np.bool_)):
+                        return obj.item()
+                    return str(obj)
+
                 with open(
                     os.path.join(out_dir, "sindy_cluster_equations.json"), "w"
                 ) as f:
-                    json.dump(sindy_cluster_results, f, indent=2)
+                    json.dump(sindy_cluster_results, f, indent=2, default=_sindy_json_default)
 
                 # Save text format (for readability) - split by cluster
                 all_equations = []
@@ -3400,11 +3409,17 @@ class NeuralODEPipeline:
                 act_res = compute_pathway_activity_trajectories(plast_traj, plast_genes, kegg_data["pathways"])
                 kin_res = compute_pathway_kinematics(plast_v, plast_a, plast_genes, kegg_data["pathways"], plast_t_grid)
 
-                # Figure 1: Lifelong Dynamics
+                # Figure 1: Lifelong Dynamics (4 panels: Raw, Normalized, Velocity, Acceleration)
                 f1_path = os.path.join(plasticity_dir, "pathway_plasticity_lifelong_dynamics.png")
                 plot_pathway_lifelong_dynamics(act_res, kin_res, plast_t_grid, f1_path)
                 if os.path.exists(f1_path):
                     tracker.log_artifact(f1_path)
+
+                # Figure 1-Raw: Dedicated Unnormalized Lifelong Expression Dynamics
+                f1_raw_path = os.path.join(plasticity_dir, "pathway_plasticity_lifelong_dynamics_raw.png")
+                plot_pathway_raw_expression_dynamics(act_res, plast_t_grid, f1_raw_path)
+                if os.path.exists(f1_raw_path):
+                    tracker.log_artifact(f1_raw_path)
 
                 # Figure 2: Regional Heterochrony (if regional scores available)
                 if plast_regional:
