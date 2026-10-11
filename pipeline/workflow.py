@@ -84,6 +84,7 @@ from pipeline.core.models import (
     ConditionedAutoencoder,
     VectorFieldNet,
     ConditionedVectorFieldNet,
+    PHOENIX_ODEFunc,
 )
 from pipeline.core.evaluation import compute_trajectory_metrics
 from pipeline.core.downstream_analysis import run_downstream_analysis
@@ -843,6 +844,12 @@ class NeuralODEPipeline:
                     dropout_p=self.cfg.node.dropout_p,
                     condition_dim=cond_dim,
                 )
+            elif getattr(self.cfg.node, "model_type", "node") == "phoenix":
+                node_model = PHOENIX_ODEFunc(
+                    num_genes=latent_dim,
+                    hill_n=getattr(self.cfg.node, "hill_n", 2.0),
+                    hill_k=getattr(self.cfg.node, "hill_k", 1.0),
+                )
             elif (
                 getattr(self.cfg.node, "use_condition", False)
                 and conditions_train is not None
@@ -901,11 +908,21 @@ class NeuralODEPipeline:
                     ):
                         c = conditions_train.to(self.cfg.device)
                         if is_transformer:
-                            z_train = ae_model.encode(xt, tt, c).cpu()
+                            xt_3d = xt.unsqueeze(0)
+                            ct_3d = c.unsqueeze(0)
+                            z_train = ae_model.encode(xt_3d, tt, ct_3d).reshape(-1, self.cfg.ae.hidden_dim).cpu()
                         else:
                             z_train = ae_model.encode(xt, c).cpu()
                     else:
-                        z_train = ae_model.encode(xt, tt).cpu()
+                        if is_transformer:
+                            xt_3d = xt.unsqueeze(0)
+                            z_train = ae_model.encode(xt_3d, tt).reshape(-1, self.cfg.ae.hidden_dim).cpu()
+                        else:
+                            z_train = ae_model.encode(xt, tt).cpu()
+
+                    # Defensive safeguard: ensure z_train is strictly 2D [N, hidden_dim]
+                    if z_train.ndim == 3 and z_train.shape[0] == 1:
+                        z_train = z_train.squeeze(0)
 
                 # We use z_train as the starting point for this region's simulation to cover the full lifespan.
                 # Specifically, we take the mean of the youngest cells to get a single z0, or just use the OT pipeline on z_train.
@@ -3178,17 +3195,17 @@ class NeuralODEPipeline:
                             "BINN enabled but pathway_mask_path not provided. Skipping."
                         )
                     else:
-                        # Load pathway mask
+                        # Load pathway mask and align columns with dataset gene symbols
                         mask_df = pd.read_csv(
                             self.cfg.binn.pathway_mask_path, index_col=0
                         )
+                        # Reindex columns to match adata_train.var_names exactly
+                        mask_df = mask_df.reindex(columns=list(adata_train.var_names), fill_value=0.0)
                         mask_tensor = torch.tensor(
                             mask_df.values, dtype=torch.float32
                         ).to(self.cfg.device)
 
-                        # Initialize BINN layer (Genes -> Pathways)
-                        # Note: We use x_train columns for gene matching if needed,
-                        # but here we assume mask_df columns match x_train genes.
+                        # Initialize BINN layer (Genes -> Pathways) with aligned gene features
                         binn_layer1 = MaskedLinear(
                             in_features=mask_df.shape[1],
                             out_features=mask_df.shape[0],

@@ -39,13 +39,13 @@ node:
   batch_size: 64
   dropout_p: 0.1
   lr: 0.001
-  use_diversity_loss: true
-  diversity_weight: 0.1
+  use_diversity_loss: false
+  diversity_weight: 0.0
   use_covariance_loss: false
   use_mmd_loss: false
   use_swd_loss: false
-  trapping_enabled: true
-  trapping_weight: 0.1
+  trapping_enabled: false
+  trapping_weight: 0.0
   trapping_margin: 0.0
   method: rk4
 sindy:

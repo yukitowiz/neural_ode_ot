@@ -181,8 +181,10 @@ def main():
         status_str = "SUCCESS" if exit_code == 0 else f"FAILED (Exit {exit_code})"
         print(f"\n[DONE {idx}/{len(config_list)}] {exp_name} finished with status: {status_str} (Duration: {duration/60:.1f} min)")
 
-        # Attempt to discover and load metrics.json
-        exp_metrics = {}
+        # Attempt to discover and load metrics (Global vs Regional separation)
+        global_metrics = {}
+        ocx_metrics = {}
+        regional_metrics_list = []
         try:
             # Check log for output directory or search matching directories
             with open(cfg_path, "r") as cf:
@@ -190,43 +192,92 @@ def main():
                 raw_cfg = yaml.safe_load(cf)
                 base_out_dir = raw_cfg.get("output_dir", f"./{exp_name}")
             
-            # Find candidate metrics.json files
-            candidate_metrics = list(Path(".").glob(f"{Path(base_out_dir).name}*/**/metrics.json"))
-            if not candidate_metrics:
-                candidate_metrics = list(Path(".").glob(f"**/{exp_name}*/**/metrics.json"))
-            
-            if candidate_metrics:
-                # Pick the most recently modified metrics.json
-                latest_metric_file = max(candidate_metrics, key=lambda p: p.stat().st_mtime)
+            # Find matching experiment directories
+            target_stem = Path(base_out_dir).name
+            candidate_dirs = list(Path(".").glob(f"{target_stem}*"))
+            if not candidate_dirs:
+                candidate_dirs = list(Path(".").glob(f"**/{exp_name}*"))
+            candidate_dirs = [d for d in candidate_dirs if d.is_dir()]
+
+            if candidate_dirs:
+                # Pick the most recently modified directory for this experiment
+                latest_exp_dir = max(candidate_dirs, key=lambda p: p.stat().st_mtime)
                 import json
-                with open(latest_metric_file, "r") as mf:
-                    exp_metrics = json.load(mf)
-                print(f"[INFO] Loaded metrics from: {latest_metric_file}")
+
+                # 1. Look for global metrics first, with fallback to root metrics.json
+                global_metrics_file = latest_exp_dir / "global" / "metrics.json"
+                if not global_metrics_file.exists():
+                    global_metrics_file = latest_exp_dir / "metrics.json"
+                
+                if global_metrics_file.exists():
+                    with open(global_metrics_file, "r") as gf:
+                        global_metrics = json.load(gf)
+                    print(f"[INFO] Loaded global metrics from: {global_metrics_file}")
+                
+                # 2. Look for regional metrics across all 8 evaluated regions
+                eval_regions = ["amy", "cb", "cbc", "dfc", "hip", "mfc", "ocx", "str"]
+                reg_metrics_dict = {}
+                for r in eval_regions:
+                    rf = latest_exp_dir / r / "metrics.json"
+                    if rf.exists():
+                        try:
+                            with open(rf, "r") as rfp:
+                                rm = json.load(rfp)
+                            reg_metrics_dict[r] = rm
+                            if "emd" in rm:
+                                regional_metrics_list.append(rm)
+                        except Exception:
+                            pass
+                if "ocx" in reg_metrics_dict:
+                    ocx_metrics = reg_metrics_dict["ocx"]
+                    print(f"[INFO] Loaded OCX regional metrics from: {latest_exp_dir / 'ocx' / 'metrics.json'}")
         except Exception as me:
             print(f"[DEBUG] Could not load metrics for {exp_name}: {me}")
+
+        reg_emds = [m["emd"] for m in regional_metrics_list if "emd" in m]
+        reg_mean_emd_val = sum(reg_emds) / len(reg_emds) if reg_emds else float("nan")
 
         result_entry = {
             "index": idx,
             "config": cfg_path,
             "status": status_str,
             "duration_min": f"{duration/60:.1f}",
-            "log": str(log_path),
-            "emd": f"{exp_metrics.get('emd', float('nan')):.4f}" if "emd" in exp_metrics else "-",
-            "smoothness": f"{exp_metrics.get('smoothness', float('nan')):.4f}" if "smoothness" in exp_metrics else "-",
-            "continuity": f"{exp_metrics.get('continuity', float('nan')):.4f}" if "continuity" in exp_metrics else "-",
-            "local_continuity": f"{exp_metrics.get('local_continuity', float('nan')):.4f}" if "local_continuity" in exp_metrics else "-",
-            "pca_pc1": f"{exp_metrics.get('pca_pc1_variance', float('nan')):.4f}" if "pca_pc1_variance" in exp_metrics else "-",
+            "global_emd": f"{global_metrics.get('emd', float('nan')):.4f}" if "emd" in global_metrics else "-",
+            "global_smoothness": f"{global_metrics.get('smoothness', float('nan')):.4f}" if "smoothness" in global_metrics else "-",
+            "reg_mean_emd": f"{reg_mean_emd_val:.4f}" if reg_emds else "-",
+            "ocx_emd": f"{ocx_metrics.get('emd', float('nan')):.4f}" if "emd" in ocx_metrics else "-",
+            "ocx_smoothness": f"{ocx_metrics.get('smoothness', float('nan')):.4f}" if "smoothness" in ocx_metrics else "-",
         }
+        # Add all 8 brain regions
+        for r in eval_regions:
+            rm = reg_metrics_dict.get(r, {})
+            result_entry[f"{r}_emd"] = f"{rm.get('emd', float('nan')):.4f}" if "emd" in rm else "-"
+            result_entry[f"{r}_smooth"] = f"{rm.get('smoothness', float('nan')):.4f}" if "smoothness" in rm else "-"
+
+        result_entry["continuity"] = f"{global_metrics.get('continuity', float('nan')):.4f}" if "continuity" in global_metrics else "-"
+        result_entry["log"] = str(log_path)
         results.append(result_entry)
+
+        # Also compute reg_mean_smooth if available
+        reg_sms = [m["smoothness"] for m in regional_metrics_list if "smoothness" in m]
+        reg_mean_sm_val = sum(reg_sms) / len(reg_sms) if reg_sms else float("nan")
+        result_entry["reg_mean_smoothness"] = f"{reg_mean_sm_val:.4f}" if reg_sms else "-"
 
         # Append to markdown summary file after each run
         with open(summary_file, "w") as sf:
             sf.write(f"# Batch Experiment Execution Summary\n\n")
             sf.write(f"Started: {datetime.fromtimestamp(total_start).strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-            sf.write("| # | Config | Status | Duration (min) | EMD | Smoothness | Continuity | Local Cont. | PC1 Var | Log |\n")
-            sf.write("|---|---|---|---|---|---|---|---|---|---|\n")
+            sf.write(f"### 1. Global & Regional Mean Overview\n\n")
+            sf.write("| # | Config | Status | Dur (min) | Global EMD | Global Smooth | Reg Mean EMD | Reg Mean Smooth | Log |\n")
+            sf.write("|---|---|---|---|---|---|---|---|---|\n")
             for r in results:
-                sf.write(f"| {r['index']} | `{r['config']}` | **{r['status']}** | {r['duration_min']} | {r['emd']} | {r['smoothness']} | {r['continuity']} | {r['local_continuity']} | {r['pca_pc1']} | `{r['log']}` |\n")
+                sf.write(f"| {r['index']} | `{r['config']}` | **{r['status']}** | {r['duration_min']} | {r['global_emd']} | {r['global_smoothness']} | {r['reg_mean_emd']} | {r['reg_mean_smoothness']} | `{r['log']}` |\n")
+
+            sf.write(f"\n### 2. Spatial Breakdown across All 8 Brain Regions (EMD ↓)\n\n")
+            sf.write("| # | Config | DFC | MFC | OCX | STR | HIP | AMY | CBC | CB | Reg Mean |\n")
+            sf.write("|---|---|---|---|---|---|---|---|---|---|---|\n")
+            for r in results:
+                sf.write(f"| {r['index']} | `{r['config']}` | {r.get('dfc_emd', '-')} | {r.get('mfc_emd', '-')} | {r.get('ocx_emd', '-')} | {r.get('str_emd', '-')} | {r.get('hip_emd', '-')} | {r.get('amy_emd', '-')} | {r.get('cbc_emd', '-')} | {r.get('cb_emd', '-')} | {r.get('reg_mean_emd', '-')} |\n")
 
         # Also write / update benchmark CSV summary
         csv_summary = log_dir / "benchmark_comparison_summary.csv"
