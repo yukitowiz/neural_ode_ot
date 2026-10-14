@@ -560,7 +560,9 @@ class NeuralODEPipeline:
         v_traj: Optional[np.ndarray] = None
         a_traj: Optional[np.ndarray] = None
         dynamic_features: Optional[np.ndarray] = None
-        known_markers: List[str] = []
+        # known_markers is loaded from marker_data above (line 471)
+        if "known_markers" not in locals() or known_markers is None:
+            known_markers = []
         novel_markers: List[str] = []
 
         # Discovery and enrichment state
@@ -1971,7 +1973,7 @@ class NeuralODEPipeline:
                         )
                         self.logger.info(f"cluster_labels_dyn = {cluster_labels_dyn}")
                     pickle.dump(
-                        n_clusters,
+                        current_n_clusters,
                         open(
                             f"{kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl",
                             "wb",
@@ -1981,7 +1983,7 @@ class NeuralODEPipeline:
                         f"n_clusters dumped to {kinematics_dir}/n_clusters_{target_name}_{method_name}_{distance}.pkl"
                     )
                     pickle.dump(
-                        cluster_labels_dyn,
+                        current_labels,
                         open(
                             f"{kinematics_dir}/cluster_labels_dyn_{target_name}_{method_name}_{distance}.pkl",
                             "wb",

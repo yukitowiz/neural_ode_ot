@@ -70,28 +70,30 @@ def plot_umap(
                     emb[idx, 0],
                     emb[idx, 1],
                     color="red",
-                    s=60,
+                    s=75,
                     marker="o",
                     edgecolors="black",
                     linewidth=1.5,
-                    zorder=5,
+                    zorder=6,
                 )
                 ax.annotate(
                     f"{g} (C{labels[idx]})",
                     (emb[idx, 0], emb[idx, 1]),
                     xytext=(5, 5),
                     textcoords="offset points",
-                    fontsize=6,
+                    fontsize=6.5,
                     fontweight="bold",
+                    color="#990000",
                     bbox=dict(
-                        boxstyle="round,pad=0.1",
-                        facecolor="#ffcccc",
-                        alpha=0.7,
-                        edgecolor="red",
+                        boxstyle="round,pad=0.15",
+                        facecolor="#ffebee",
+                        alpha=0.85,
+                        edgecolor="#d32f2f",
                     ),
+                    zorder=7,
                 )
 
-        # Novel Markers の描画 (青色の星)
+        # Novel Markers の描画 (青緑色の星)
         if novel_markers:
             # adata_train に存在する新規マーカーのインデックスを取得
             novel_idx_list = [
@@ -114,10 +116,10 @@ def plot_umap(
                     emb[idx, 0],
                     emb[idx, 1],
                     color="cyan",
-                    s=100,
+                    s=110,
                     marker="*",
                     edgecolors="black",
-                    linewidth=1.0,
+                    linewidth=1.2,
                     zorder=6,
                 )
                 ax.annotate(
@@ -127,28 +129,42 @@ def plot_umap(
                     textcoords="offset points",
                     fontsize=6,
                     fontweight="bold",
-                    color="darkblue",
+                    color="#004d40",
                     bbox=dict(
-                        boxstyle="round,pad=0.1",
-                        facecolor="#ccffff",
-                        alpha=0.7,
-                        edgecolor="blue",
+                        boxstyle="round,pad=0.15",
+                        facecolor="#e0f7fa",
+                        alpha=0.85,
+                        edgecolor="#00838f",
                     ),
+                    zorder=7,
                 )
 
-        ax.set_title(title, fontsize=12, fontweight="bold")
-        ax.set_xlabel("UMAP 1")
-        ax.set_ylabel("UMAP 2")
-        handles, labels_list = sc.legend_elements()
-        ax.legend(
-            handles,
-            labels_list,
-            title="Dynamic Cluster",
-            loc="center left",
-            bbox_to_anchor=(1.05, 0.5),
-        )
-        ax.grid(True, alpha=0.3)
-        save_plot(fig, os.path.join(out_dir, filename))
+    ax.set_title(title, fontsize=12, fontweight="bold")
+    ax.set_xlabel("UMAP 1")
+    ax.set_ylabel("UMAP 2")
+    handles, labels_list = sc.legend_elements()
+    extra_handles = []
+    if overlay_genes:
+        if known_markers:
+            extra_handles.append(
+                plt.Line2D([0], [0], marker="o", color="w", label="Known Markers",
+                           markerfacecolor="red", markeredgecolor="black", markersize=8)
+            )
+        if novel_markers:
+            extra_handles.append(
+                plt.Line2D([0], [0], marker="*", color="w", label="Novel Candidates (|Z|>3)",
+                           markerfacecolor="cyan", markeredgecolor="black", markersize=10)
+            )
+    ax.legend(
+        handles + extra_handles,
+        labels_list + [h.get_label() for h in extra_handles],
+        title="Clusters & Markers",
+        loc="center left",
+        bbox_to_anchor=(1.05, 0.5),
+        frameon=True,
+    )
+    ax.grid(True, alpha=0.3)
+    save_plot(fig, os.path.join(out_dir, filename))
 
 
 def plot_kinematic_peak_age_umap(
