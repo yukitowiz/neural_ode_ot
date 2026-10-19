@@ -794,56 +794,63 @@ class NeuralODEPipeline:
                 else checkpoint_dir
             )
 
-            # Reconstruct AE
-            input_dim = x_train.shape[1]
-            if (
-                getattr(self.cfg.ae, "use_condition", False)
-                and conditions_train is not None
-            ):
-                if self.cfg.ae.model_type == "transformer":
-                    ae_model = ConditionedTimeAwareTransformer(
-                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
-                    )
-                elif self.cfg.ae.model_type == "time_aware":
-                    ae_model = ConditionedTimeAwareAutoencoder(
-                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
-                    )
-                else:
-                    ae_model = ConditionedAutoencoder(
-                        input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
-                    )
-            else:
-                if self.cfg.ae.model_type == "transformer":
-                    ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
-                elif self.cfg.ae.model_type == "time_aware":
-                    ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
-                elif self.cfg.ae.model_type == "vae":
-                    ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
-                else:
-                    ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+            node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
 
-            ae_pt = os.path.join(load_dir, "ae_model.pt")
-            if os.path.exists(ae_pt):
-                ae_model.load_state_dict(
-                    torch.load(ae_pt, map_location=self.cfg.device, weights_only=False)
-                )
+            # Reconstruct AE (skip if pure gene-space baseline with ae.epochs == 0)
+            if node_mtype in ("gam", "log_poly", "dreamlet", "nature2026") and getattr(self.cfg.ae, "epochs", 50) == 0:
+                ae_model = None
+                z_train = x_train
+                latent_dim = getattr(self.cfg.ae, "hidden_dim", 64)
             else:
-                self.logger.warning(f"Could not find {ae_pt}")
-            ae_model.to(self.cfg.device)
-            ae_model.eval()
+                input_dim = x_train.shape[1]
+                if (
+                    getattr(self.cfg.ae, "use_condition", False)
+                    and conditions_train is not None
+                ):
+                    if self.cfg.ae.model_type == "transformer":
+                        ae_model = ConditionedTimeAwareTransformer(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                    elif self.cfg.ae.model_type == "time_aware":
+                        ae_model = ConditionedTimeAwareAutoencoder(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                    else:
+                        ae_model = ConditionedAutoencoder(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                else:
+                    if self.cfg.ae.model_type == "transformer":
+                        ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
+                    elif self.cfg.ae.model_type == "time_aware":
+                        ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                    elif self.cfg.ae.model_type == "vae":
+                        ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                    else:
+                        ae_model = RobustCellAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+
+                ae_pt = os.path.join(load_dir, "ae_model.pt")
+                if os.path.exists(ae_pt):
+                    ae_model.load_state_dict(
+                        torch.load(ae_pt, map_location=self.cfg.device, weights_only=False)
+                    )
+                else:
+                    self.logger.warning(f"Could not find {ae_pt}")
+                ae_model.to(self.cfg.device)
+                ae_model.eval()
+
+                if hasattr(ae_model, "fc_mu"):
+                    latent_dim = ae_model.fc_mu.out_features
+                elif hasattr(self.cfg.ae, "latent_dim") and self.cfg.ae.latent_dim is not None:
+                    latent_dim = self.cfg.ae.latent_dim
+                else:
+                    latent_dim = self.cfg.ae.hidden_dim
 
             # Reconstruct NODE
-            if hasattr(ae_model, "fc_mu"):
-                latent_dim = ae_model.fc_mu.out_features
-            elif hasattr(self.cfg.ae, "latent_dim") and self.cfg.ae.latent_dim is not None:
-                latent_dim = self.cfg.ae.latent_dim
-            else:
-                latent_dim = self.cfg.ae.hidden_dim
             is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
                 "branched_mixture",
                 "branched_sb",
             )
-            node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
             if node_mtype in ("log_poly", "dreamlet", "nature2026"):
                 backend = getattr(self.cfg.dreamlet, "backend", "dreamlet" if node_mtype == "dreamlet" else "log_poly")
                 node_model = Nature2026Model(
@@ -914,7 +921,7 @@ class NeuralODEPipeline:
             # Also we need ot_trajs[0] and t_continuous for inference.
             # If we didn't train, we need to rebuild the initial state (z0) from the current region's train set.
             # To get accurate zero-shot inference for this region across the full lifespan, we encode x_train to get z_train.
-            if getattr(self.cfg.stages, "run_inference", True):
+            if getattr(self.cfg.stages, "run_inference", True) and ae_model is not None:
                 self.logger.info(
                     "Building initial state for inference from current dataset..."
                 )
@@ -1002,7 +1009,7 @@ class NeuralODEPipeline:
                 self.logger.info(
                     f"Running {node_mtype.upper()} inference..."
                 )
-                mean_pred_x_np, std_pred_x_np, pred_x_train_np, pred_z_samples = node_model.fit_and_predict(
+                fit_kwargs = dict(
                     x_train=x_train,
                     t_train=t_train,
                     t_continuous=t_continuous,
@@ -1011,6 +1018,14 @@ class NeuralODEPipeline:
                     gene_names=list(adata_train.var_names),
                     donor_ids=donor_ids,
                 )
+                if node_mtype in ("log_poly", "dreamlet", "nature2026"):
+                    fit_kwargs["refit"] = getattr(self.cfg.stages, "train_models", True)
+                mean_pred_x_np, std_pred_x_np, pred_x_train_np, pred_z_samples = node_model.fit_and_predict(**fit_kwargs)
+                if getattr(self.cfg.stages, "train_models", True) and hasattr(node_model, "state_dict"):
+                    torch.save(
+                        node_model.state_dict(),
+                        os.path.join(checkpoint_dir, "node_model.pt"),
+                    )
                 if pred_z_samples is None:
                     # Provide dummy latent trajectory if AE was disabled
                     pred_z_samples = torch.zeros(1, len(t_continuous), 1, getattr(self.cfg.ae, "hidden_dim", 64))
@@ -1603,6 +1618,9 @@ class NeuralODEPipeline:
         # ==================================================================
         # Phase 2: Downstream Analysis & Biological Interpretation
         # ==================================================================
+
+        cluster_labels_dyn = None
+        binn_results = None
 
         if not getattr(self.cfg.stages, "downstream", True):
             self.logger.info("Skipping Phase 2 (downstream=False).")

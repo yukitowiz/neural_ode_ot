@@ -253,6 +253,7 @@ class PlotConfig:
     top_n_markers: int = 30
     top_n_heatmap: int = 100
     top5_markers: bool = True
+    kinematic_score: bool = True
     kinematic_umap: bool = False
     # Additional outputs
     save_metrics_json: bool = True

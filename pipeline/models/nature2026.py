@@ -107,13 +107,13 @@ def fit_vectorized_log_poly(
     t_eval_arr = np.asarray(t_eval, dtype=np.float32).flatten()
 
     if log_transform:
-        u_train = np.log2(np.maximum(t_arr, 0.0) + 1.0)
-        u_grid = np.log2(np.maximum(t_grid_arr, 0.0) + 1.0)
-        u_eval = np.log2(np.maximum(t_eval_arr, 0.0) + 1.0)
+        u_train = np.log2(np.maximum(t_arr + 1.0, 1e-3))
+        u_grid = np.log2(np.maximum(t_grid_arr + 1.0, 1e-3))
+        u_eval = np.log2(np.maximum(t_eval_arr + 1.0, 1e-3))
     else:
-        u_train = np.maximum(t_arr, 0.0)
-        u_grid = np.maximum(t_grid_arr, 0.0)
-        u_eval = np.maximum(t_eval_arr, 0.0)
+        u_train = t_arr.copy()
+        u_grid = t_grid_arr.copy()
+        u_eval = t_eval_arr.copy()
 
     # Construct orthogonal polynomial basis
     Phi_train, R = build_polynomial_basis(u_train, degree=degree, orthogonal=True)
@@ -150,6 +150,45 @@ def fit_vectorized_log_poly(
         std_pred.astype(np.float32),
         W.astype(np.float32),
         R,
+    )
+
+
+def predict_vectorized_log_poly(
+    X_eval: np.ndarray,
+    t_eval: np.ndarray,
+    t_grid: np.ndarray,
+    W: np.ndarray,
+    R: Optional[np.ndarray],
+    degree: int = 2,
+    log_transform: bool = True,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluates pre-fitted log-polynomial weights (W, R) without refitting (for zero-shot inference)."""
+    X_mat = np.asarray(X_eval, dtype=np.float32)
+    t_eval_arr = np.asarray(t_eval, dtype=np.float32).flatten()
+    t_grid_arr = np.asarray(t_grid, dtype=np.float32).flatten()
+
+    if log_transform:
+        u_grid = np.log2(np.maximum(t_grid_arr + 1.0, 1e-3))
+        u_eval = np.log2(np.maximum(t_eval_arr + 1.0, 1e-3))
+    else:
+        u_grid = t_grid_arr.copy()
+        u_eval = t_eval_arr.copy()
+
+    Phi_grid, _ = build_polynomial_basis(u_grid, degree=degree, orthogonal=(R is not None), qr_R=R)
+    Phi_eval, _ = build_polynomial_basis(u_eval, degree=degree, orthogonal=(R is not None), qr_R=R)
+
+    pred_grid = Phi_grid @ W
+    pred_eval = Phi_eval @ W
+
+    residuals = X_mat - pred_eval
+    res_std = np.std(residuals, axis=0, keepdims=True)
+    res_std = np.nan_to_num(res_std, nan=0.0)
+    std_pred = np.tile(res_std, (len(t_grid_arr), 1))
+
+    return (
+        pred_grid.astype(np.float32),
+        pred_eval.astype(np.float32),
+        std_pred.astype(np.float32),
     )
 
 
@@ -195,6 +234,25 @@ class Nature2026Model(nn.Module):
 
         self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
 
+    def get_extra_state(self) -> Dict[str, Any]:
+        """Persists fitted polynomial matrices inside PyTorch state_dict."""
+        return {
+            "fitted": self.fitted,
+            "W": self.W,
+            "R": self.R,
+            "gene_names": self.gene_names,
+        }
+
+    def set_extra_state(self, state: Dict[str, Any]) -> None:
+        """Restores fitted polynomial matrices from PyTorch state_dict."""
+        if isinstance(state, dict):
+            self.fitted = state.get("fitted", False)
+            self.W = state.get("W", None)
+            self.R = state.get("R", None)
+            self.gene_names = state.get("gene_names", None)
+            if self.gene_names is not None:
+                self.gene_to_idx = {g: i for i, g in enumerate(self.gene_names)}
+
     def fit_and_predict(
         self,
         x_train: torch.Tensor | np.ndarray,
@@ -204,6 +262,7 @@ class Nature2026Model(nn.Module):
         device: Union[str, torch.device] = "cpu",
         gene_names: Optional[List[str]] = None,
         donor_ids: Optional[Union[List[str], np.ndarray]] = None,
+        refit: bool = True,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[torch.Tensor]]:
         """Fits lifespan trajectories and extrapolates over continuous time grid."""
         self.ae_model = ae_model
@@ -229,14 +288,25 @@ class Nature2026Model(nn.Module):
                     z_encoded = z_encoded[0]
                 z_train = z_encoded.cpu().numpy()
 
-            pred_grid_z, pred_eval_z, _, self.W, self.R = fit_vectorized_log_poly(
-                X=z_train,
-                t=t_np,
-                t_grid=t_grid_np,
-                degree=self.degree,
-                log_transform=self.log_transform,
-                smoothing_alpha=self.smoothing_alpha,
-            )
+            if not refit and self.fitted and self.W is not None:
+                pred_grid_z, pred_eval_z, _ = predict_vectorized_log_poly(
+                    X_eval=z_train,
+                    t_eval=t_np,
+                    t_grid=t_grid_np,
+                    W=self.W,
+                    R=self.R,
+                    degree=self.degree,
+                    log_transform=self.log_transform,
+                )
+            else:
+                pred_grid_z, pred_eval_z, _, self.W, self.R = fit_vectorized_log_poly(
+                    X=z_train,
+                    t=t_np,
+                    t_grid=t_grid_np,
+                    degree=self.degree,
+                    log_transform=self.log_transform,
+                    smoothing_alpha=self.smoothing_alpha,
+                )
 
             with torch.no_grad():
                 z_grid_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).to(device)
@@ -258,11 +328,31 @@ class Nature2026Model(nn.Module):
                 pred_z_tensor,
             )
 
-        # Full gene space fitting
-        if self.backend == "dreamlet":
+        # Full gene space fitting or zero-shot inference
+        if not refit and self.fitted and self.W is not None:
+            logger.info("Executing Zero-Shot inference using pre-fitted global Nature2026 polynomial weights...")
+            mean_pred_x, pred_x_at_train, std_pred_x = predict_vectorized_log_poly(
+                X_eval=x_np,
+                t_eval=t_np,
+                t_grid=t_grid_np,
+                W=self.W,
+                R=self.R,
+                degree=self.degree,
+                log_transform=self.log_transform,
+            )
+        elif self.backend == "dreamlet":
             logger.info("Executing dreamlet (R variancePartition) mixed-effect baseline...")
             mean_pred_x, pred_x_at_train, std_pred_x = self._fit_dreamlet_r(
                 x_np, t_np, t_grid_np, gene_names, donor_ids
+            )
+            # Store equivalent orthogonal polynomial projection (W, R) for downstream zero-shot inference
+            _, _, _, self.W, self.R = fit_vectorized_log_poly(
+                X=pred_x_at_train,
+                t=t_np,
+                t_grid=t_grid_np,
+                degree=self.degree,
+                log_transform=self.log_transform,
+                smoothing_alpha=1e-6,
             )
         else:
             # Default fast log_poly
