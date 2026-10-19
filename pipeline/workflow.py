@@ -91,6 +91,7 @@ from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear
 from pipeline.models.gam import GAMModel
+from pipeline.models.nature2026 import Nature2026Model, DreamletModel
 from pipeline.utils import Logger
 from pipeline.utils.mlflow_logger import MLflowTracker
 from scipy.interpolate import interp1d
@@ -639,8 +640,9 @@ class NeuralODEPipeline:
         ae_hist = None
         node_hist = None
         if getattr(self.cfg.stages, "train_models", True):
-            if getattr(self.cfg.node, "model_type", "node") == "gam" and getattr(self.cfg.ae, "epochs", 50) == 0:
-                self.logger.info("GAM Pure mode: bypassing Autoencoder training")
+            node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
+            if node_mtype in ("gam", "log_poly", "dreamlet", "nature2026") and getattr(self.cfg.ae, "epochs", 50) == 0:
+                self.logger.info(f"{node_mtype.upper()} Pure mode: bypassing Autoencoder training")
                 ae_model = None
                 z_train = x_train
                 ae_hist = {"loss": []}
@@ -656,7 +658,26 @@ class NeuralODEPipeline:
                 )
                 self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
-            if getattr(self.cfg.node, "model_type", "node") == "gam":
+            if node_mtype in ("log_poly", "dreamlet", "nature2026"):
+                backend = getattr(self.cfg.dreamlet, "backend", "dreamlet" if node_mtype == "dreamlet" else "log_poly")
+                self.logger.info(
+                    f"Initializing Nature2026 / Dreamlet model (backend={backend}, degree={getattr(self.cfg.dreamlet, 'degree', 2)})..."
+                )
+                node_model = Nature2026Model(
+                    backend=backend,
+                    degree=getattr(self.cfg.dreamlet, "degree", 2),
+                    log_transform=getattr(self.cfg.dreamlet, "log_transform", True),
+                    fit_space=getattr(self.cfg.dreamlet, "fit_space", "gene"),
+                    smoothing_alpha=getattr(self.cfg.dreamlet, "smoothing_alpha", 0.01),
+                    use_donor_random_effects=getattr(self.cfg.dreamlet, "use_donor_random_effects", True),
+                    covariates=getattr(self.cfg.dreamlet, "covariates", ["sex"]),
+                    rscript_path=getattr(self.cfg.dreamlet, "rscript_path", "scripts/fit_dreamlet_model.R"),
+                    n_jobs=getattr(self.cfg.dreamlet, "n_jobs", -1),
+                )
+                node_hist = {"loss": []}
+                ot_trajs = [z_train[:64]]
+                c_binned_0 = None
+            elif node_mtype == "gam":
                 self.logger.info("Initializing GAM (Generalized Additive Model)...")
                 node_model = GAMModel(
                     fit_space=getattr(self.cfg.gam, "fit_space", "gene"),
@@ -822,7 +843,21 @@ class NeuralODEPipeline:
                 "branched_mixture",
                 "branched_sb",
             )
-            if getattr(self.cfg.node, "model_type", "node") == "gam":
+            node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
+            if node_mtype in ("log_poly", "dreamlet", "nature2026"):
+                backend = getattr(self.cfg.dreamlet, "backend", "dreamlet" if node_mtype == "dreamlet" else "log_poly")
+                node_model = Nature2026Model(
+                    backend=backend,
+                    degree=getattr(self.cfg.dreamlet, "degree", 2),
+                    log_transform=getattr(self.cfg.dreamlet, "log_transform", True),
+                    fit_space=getattr(self.cfg.dreamlet, "fit_space", "gene"),
+                    smoothing_alpha=getattr(self.cfg.dreamlet, "smoothing_alpha", 0.01),
+                    use_donor_random_effects=getattr(self.cfg.dreamlet, "use_donor_random_effects", True),
+                    covariates=getattr(self.cfg.dreamlet, "covariates", ["sex"]),
+                    rscript_path=getattr(self.cfg.dreamlet, "rscript_path", "scripts/fit_dreamlet_model.R"),
+                    n_jobs=getattr(self.cfg.dreamlet, "n_jobs", -1),
+                )
+            elif node_mtype == "gam":
                 node_model = GAMModel(
                     fit_space=getattr(self.cfg.gam, "fit_space", "gene"),
                     spline_degree=getattr(self.cfg.gam, "spline_degree", 3),
@@ -953,9 +988,19 @@ class NeuralODEPipeline:
                 steps=self.cfg.node.inference_time_step,
             )
 
-            if getattr(self.cfg.node, "model_type", "node") == "gam":
+            node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
+            if node_mtype in ("gam", "log_poly", "dreamlet", "nature2026"):
+                donor_ids = (
+                    adata_train.obs["donor_id"].values
+                    if "donor_id" in adata_train.obs
+                    else (
+                        adata_train.obs["subject_id"].values
+                        if "subject_id" in adata_train.obs
+                        else None
+                    )
+                )
                 self.logger.info(
-                    f"Running GAM inference (fit_space={getattr(self.cfg.gam, 'fit_space', 'gene')}, degree={getattr(self.cfg.gam, 'spline_degree', 3)})..."
+                    f"Running {node_mtype.upper()} inference..."
                 )
                 mean_pred_x_np, std_pred_x_np, pred_x_train_np, pred_z_samples = node_model.fit_and_predict(
                     x_train=x_train,
@@ -964,6 +1009,7 @@ class NeuralODEPipeline:
                     ae_model=ae_model,
                     device=self.cfg.device,
                     gene_names=list(adata_train.var_names),
+                    donor_ids=donor_ids,
                 )
                 if pred_z_samples is None:
                     # Provide dummy latent trajectory if AE was disabled

@@ -64,6 +64,7 @@ cellxgene-census = ">=1.17.0,<2"
 hdbscan = { version = ">=0.8.44,<0.9", channel = "conda-forge" }
 einops = { version = ">=0.8.2,<0.9", channel = "conda-forge" }
 mlflow = ">=3.16.1,<4"
+bioconductor-dreamlet = ">=1.8.0,<2"
 
 [pypi-dependencies]
 elpigraph-python = "==0.3.4"
@@ -71,3 +72,4 @@ scfates = ">=1.2.4"
 simpleppt = ">=1.1.4"
 torchcde = ">=0.2.5"
 torchdiffeq = ">=0.2.5"
+scdrs = ">=1.0.2, <2"

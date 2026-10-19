@@ -282,6 +282,19 @@ class GAMConfig:
 
 
 @dataclass
+class DreamletConfig:
+    backend: str = "log_poly"  # "log_poly" (fast Python) or "dreamlet" (R variancePartition/dreamlet)
+    degree: int = 2
+    log_transform: bool = True
+    fit_space: str = "gene"  # "gene" or "latent"
+    smoothing_alpha: float = 0.01
+    use_donor_random_effects: bool = True
+    covariates: list[str] = field(default_factory=lambda: ["sex"])
+    rscript_path: str = "scripts/fit_dreamlet_model.R"
+    n_jobs: int = -1
+
+
+@dataclass
 class DiscoveryConfig:
     enabled: bool = True
     corr_threshold: float = 0.2
@@ -332,6 +345,7 @@ class Config:
     tca: TCAConfig = field(default_factory=TCAConfig)
     binn: BINNConfig = field(default_factory=BINNConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
+    dreamlet: DreamletConfig = field(default_factory=DreamletConfig)
     causal: CausalConfig = field(default_factory=CausalConfig)
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     mlflow: MLflowConfig = field(default_factory=MLflowConfig)
