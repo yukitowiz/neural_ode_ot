@@ -45,8 +45,8 @@ node:
   use_mmd_loss: false
   use_swd_loss: false
   trapping_enabled: true
-  trapping_weight: 0.1
-  trapping_margin: 0.0
+  trapping_weight: 0.25
+  trapping_margin: 0.5
   method: rk4
 sindy:
   degree: 1

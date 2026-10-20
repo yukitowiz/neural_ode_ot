@@ -190,13 +190,81 @@ class ConditionedTimeAwareTransformer(nn.Module):
         return self.decoder(torch.cat([z, condition], dim=-1))
 
 
+class TimeAwareMLPAutoencoder(nn.Module):
+    """Transformer-based Autoencoder with non-linear MLP decoder and proportional FFN scaling."""
+
+    def __init__(self, input_dim: int, hidden_dim: int = 64, ffn_multiplier: int = 4):
+        super().__init__()
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+        ffn_dim = hidden_dim * ffn_multiplier
+        self.encoder_linear = nn.Linear(input_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim, nhead=4, dim_feedforward=ffn_dim, batch_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim, ffn_dim),
+            nn.LayerNorm(ffn_dim),
+            nn.GELU(),
+            nn.Linear(ffn_dim, input_dim),
+        )
+
+    def encode(self, x: torch.Tensor, t: torch.Tensor) -> torch.Tensor:
+        return self.transformer(self.encoder_linear(x) + self.time_embed(t))
+
+    def decode(self, z: torch.Tensor) -> torch.Tensor:
+        return self.decoder(z)
+
+
+class ConditionedTimeAwareMLPAutoencoder(nn.Module):
+    """Conditioned Transformer-based Autoencoder with non-linear MLP decoder and proportional FFN scaling."""
+
+    def __init__(
+        self, input_dim: int, condition_dim: int, hidden_dim: int = 64, ffn_multiplier: int = 4
+    ):
+        super().__init__()
+        self.input_dim = input_dim
+        self.condition_dim = condition_dim
+        self.hidden_dim = hidden_dim
+        ffn_dim = hidden_dim * ffn_multiplier
+        self.encoder_linear = nn.Linear(input_dim + condition_dim, hidden_dim)
+        self.time_embed = nn.Linear(1, hidden_dim)
+        encoder_layer = nn.TransformerEncoderLayer(
+            d_model=hidden_dim, nhead=4, dim_feedforward=ffn_dim, batch_first=True
+        )
+        self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=2)
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim + condition_dim, ffn_dim),
+            nn.LayerNorm(ffn_dim),
+            nn.GELU(),
+            nn.Linear(ffn_dim, input_dim),
+        )
+
+    def encode(
+        self, x: torch.Tensor, t: torch.Tensor, condition: torch.Tensor
+    ) -> torch.Tensor:
+        return self.transformer(
+            self.encoder_linear(torch.cat([x, condition], dim=-1)) + self.time_embed(t)
+        )
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.decoder(torch.cat([z, condition], dim=-1))
+
+
 class VectorFieldNet(nn.Module):
     """Drift function for Neural ODE."""
 
-    def __init__(self, dim: int, dropout_p: float = 0.1):
+    def __init__(self, dim: int, dropout_p: float = 0.1, hidden_dim: int = 64):
         super().__init__()
+        self.dim = dim
+        self.dropout_p = dropout_p
         self.net = nn.Sequential(
-            nn.Linear(dim, 64), nn.Tanh(), nn.Dropout(p=dropout_p), nn.Linear(64, dim)
+            nn.Linear(dim, hidden_dim),
+            nn.Tanh(),
+            nn.Dropout(p=dropout_p),
+            nn.Linear(hidden_dim, dim),
         )
 
     def forward(self, t: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
@@ -212,6 +280,9 @@ class ConditionedVectorFieldNet(nn.Module):
         dropout_p: float = 0.1,
     ):
         super().__init__()
+        self.latent_dim = latent_dim
+        self.condition_dim = condition_dim
+        self.dropout_p = dropout_p
         self.net = nn.Sequential(
             nn.Linear(latent_dim + condition_dim, hidden_dim),
             nn.Tanh(),
@@ -225,13 +296,10 @@ class ConditionedVectorFieldNet(nn.Module):
     def forward(
         self, t: torch.Tensor, z: torch.Tensor, condition: torch.Tensor
     ) -> torch.Tensor:
-        if not torch.is_tensor(t):
-            t = torch.tensor(t, dtype=torch.float32).to(z.device)
-        # Handle shapes properly: condition needs to match z batch size
-        # Condition comes in as [batch_size, condition_dim] usually.
-        # But odeint can pass z of different shapes if not careful.
         if z.dim() == 3 and condition.dim() == 2:
             condition = condition.unsqueeze(1).expand(-1, z.size(1), -1)
+        elif z.dim() == 2 and condition.dim() == 2 and condition.size(0) == 1 and z.size(0) > 1:
+            condition = condition.expand(z.size(0), -1)
         z_c = torch.cat([z, condition], dim=-1)
         return self.net(z_c)
 
@@ -318,18 +386,14 @@ class BranchedVectorFieldNet(nn.Module):
         t_tensor = (
             t if torch.is_tensor(t) else torch.tensor(float(t), device=z.device)
         )
-        if t_tensor.dim() == 0:
-            t_tensor = t_tensor.unsqueeze(0)
+        t_tensor = t_tensor.to(device=z.device, dtype=z.dtype)
 
-        t_mean = t_tensor.mean().to(z.device)
-        if t_mean <= self.branch_age:
-            return v_trunk
-
-        # Smooth, differentiable sigmoidal transition from trunk to branch
-        # weight is ~0.5 at branch_age, and approaches 1 as t increases
-        weight = torch.sigmoid(
-            (t_mean - self.branch_age) / max(self.transition_width, 1e-4)
-        )
+        width = max(float(self.transition_width), 1e-4)
+        weight = torch.sigmoid((t_tensor - self.branch_age) / width)
+        if weight.dim() == 1 and z.dim() == 2:
+            weight = weight.unsqueeze(-1)
+        elif weight.dim() == 1 and z.dim() == 3:
+            weight = weight.unsqueeze(-1).unsqueeze(-1)
 
         if self.condition_dim is not None and condition is not None:
             v_branch = self.branch_vfs[branch_idx](t, z, condition)
@@ -413,6 +477,13 @@ def train_autoencoder(
             model = ConditionedTimeAwareAutoencoder(
                 input_dim, conditions.shape[1], cfg.hidden_dim
             )
+        elif cfg.model_type == "time_aware_mlp":
+            model = ConditionedTimeAwareMLPAutoencoder(
+                input_dim,
+                conditions.shape[1],
+                cfg.hidden_dim,
+                ffn_multiplier=getattr(cfg, "ffn_multiplier", 4),
+            )
         else:
             model = ConditionedAutoencoder(
                 input_dim, conditions.shape[1], cfg.hidden_dim
@@ -422,6 +493,12 @@ def train_autoencoder(
             model = TimeAwareTransformer(input_dim, cfg.hidden_dim)
         elif cfg.model_type == "time_aware":
             model = TimeAwareAutoencoder(input_dim, cfg.hidden_dim)
+        elif cfg.model_type == "time_aware_mlp":
+            model = TimeAwareMLPAutoencoder(
+                input_dim,
+                cfg.hidden_dim,
+                ffn_multiplier=getattr(cfg, "ffn_multiplier", 4),
+            )
         elif cfg.model_type == "vae":
             model = VariationalAutoencoder(input_dim, cfg.hidden_dim)
         else:
@@ -433,8 +510,10 @@ def train_autoencoder(
         (
             TimeAwareAutoencoder,
             TimeAwareTransformer,
+            TimeAwareMLPAutoencoder,
             ConditionedTimeAwareAutoencoder,
             ConditionedTimeAwareTransformer,
+            ConditionedTimeAwareMLPAutoencoder,
         ),
     )
     is_vae = isinstance(model, VariationalAutoencoder)
@@ -451,130 +530,16 @@ def train_autoencoder(
     if x_all is not None and t_all is not None and cfg.ae_pretrain_epochs > 0:
         opt_pre = optim.Adam(model.parameters(), lr=cfg.lr)
         model.train()
-        if is_transformer:
-            xa, ta = prepare_x(x_all.to(device)), prepare_t(t_all.to(device))
-            for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
-                opt_pre.zero_grad()
-                if is_vae:
-                    recon, mu, logvar, z = model(xa)
-                    loss_recon = F.smooth_l1_loss(recon, xa)
-                    loss_kl = (
-                        -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xa.size(0)
-                    )
-                    loss = loss_recon + 0.01 * loss_kl
-                else:
-                    if cfg.use_condition and conditions is not None:
-                        z = model.encode(xa, ta, conditions.to(device))
-                        recon = model.decode(z, conditions.to(device))
-                    else:
-                        z = model.encode(xa, ta)
-                        recon = model.decode(z)
-                    loss = F.smooth_l1_loss(recon, xa)
-                history["pretrain_loss"].append(float(loss.item()))
-                loss.backward()
-                opt_pre.step()
-        else:
-            t_all_2d = t_all.unsqueeze(1) if t_all.ndim == 1 else t_all
-            if cfg.use_condition and conditions is not None:
-                dataset_pre = TensorDataset(x_all, t_all_2d, conditions)
-            else:
-                dataset_pre = TensorDataset(x_all, t_all_2d)
-            loader_pre = DataLoader(dataset_pre, batch_size=batch_size, shuffle=True)
-            for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
-                epoch_losses = []
-                for batch in loader_pre:
-                    opt_pre.zero_grad()
-                    xb = batch[0].to(device)
-                    tb = batch[1].to(device)
-                    cb = batch[2].to(device) if len(batch) > 2 else None
-                    if is_vae:
-                        recon, mu, logvar, z = model(xb)
-                        loss_recon = F.smooth_l1_loss(recon, xb)
-                        loss_kl = (
-                            -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xb.size(0)
-                        )
-                        loss = loss_recon + 0.01 * loss_kl
-                    else:
-                        if cfg.use_condition and cb is not None:
-                            z = model.encode(xb, cb)
-                            recon = model.decode(z, cb)
-                        else:
-                            z = model.encode(xb, tb)
-                            recon = model.decode(z)
-                        loss = F.smooth_l1_loss(recon, xb)
-                    loss.backward()
-                    opt_pre.step()
-                    epoch_losses.append(float(loss.item()))
-                history["pretrain_loss"].append(
-                    float(sum(epoch_losses) / len(epoch_losses)) if epoch_losses else 0.0
-                )
-
-    # 2. Fine-tuning
-    opt_ft = optim.Adam(
-        model.parameters(), lr=cfg.lr if cfg.ae_pretrain_epochs == 0 else cfg.lr / 10.0
-    )
-    model.train()
-    # Prioritize ae_finetune_epochs from legacy modules support
-    n_epochs = cfg.ae_finetune_epochs if cfg.ae_finetune_epochs > 0 else cfg.epochs
-
-    if is_transformer:
-        xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
-        for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
-            opt_ft.zero_grad()
-            if is_vae:
-                recon, mu, logvar, z = model(xt)
-                loss_recon = F.smooth_l1_loss(recon, xt)
-                loss_kl = (
-                    -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xt.size(0)
-                )
-                loss = loss_recon + 0.01 * loss_kl
-                history["finetune_recon"].append(float(loss_recon.item()))
-            else:
-                if cfg.use_condition and conditions is not None:
-                    z = model.encode(xt, tt, conditions.to(device))
-                    recon = model.decode(z, conditions.to(device))
-                else:
-                    z = model.encode(xt, tt)
-                    recon = model.decode(z)
-                loss_recon = F.smooth_l1_loss(recon, xt)
-                loss = loss_recon
-                history["finetune_recon"].append(float(loss_recon.item()))
-
-            cov_val = 0.0
-            if cfg.use_covariance_loss:
-                c_loss = correlation_preservation_loss(
-                    recon.squeeze(0),
-                    xt.squeeze(0),
-                    cfg.cov_loss_weight,
-                )
-                cov_val = float(c_loss.item())
-                loss = loss + c_loss
-            history["finetune_cov"].append(cov_val)
-
-            if cfg.use_distribution_matching and not is_vae:
-                z_flat = z.reshape(-1, z.shape[-1])
-                z_target = torch.randn_like(z_flat)
-                loss = loss + combined_distribution_matching_loss(
-                    z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight
-                )
-
-            history["finetune_total"].append(float(loss.item()))
-            loss.backward()
-            opt_ft.step()
-    else:
-        t_train_2d = t_train.unsqueeze(1) if t_train.ndim == 1 else t_train
+        t_all_2d = t_all.unsqueeze(1) if t_all.ndim == 1 else t_all
         if cfg.use_condition and conditions is not None:
-            dataset_ft = TensorDataset(x_train, t_train_2d, conditions)
+            dataset_pre = TensorDataset(x_all, t_all_2d, conditions)
         else:
-            dataset_ft = TensorDataset(x_train, t_train_2d)
-        loader_ft = DataLoader(dataset_ft, batch_size=batch_size, shuffle=True)
-
-        for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
-            epoch_recon = []
-            epoch_cov = []
-            epoch_total = []
-            for batch in loader_ft:
-                opt_ft.zero_grad()
+            dataset_pre = TensorDataset(x_all, t_all_2d)
+        loader_pre = DataLoader(dataset_pre, batch_size=batch_size, shuffle=True)
+        for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
+            epoch_losses = []
+            for batch in loader_pre:
+                opt_pre.zero_grad()
                 xb = batch[0].to(device)
                 tb = batch[1].to(device)
                 cb = batch[2].to(device) if len(batch) > 2 else None
@@ -585,6 +550,17 @@ def train_autoencoder(
                         -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xb.size(0)
                     )
                     loss = loss_recon + 0.01 * loss_kl
+                elif is_transformer:
+                    xb_3d = xb.unsqueeze(0)
+                    tb_3d = tb.unsqueeze(0)
+                    if cfg.use_condition and cb is not None:
+                        cb_3d = cb.unsqueeze(0)
+                        z = model.encode(xb_3d, tb_3d, cb_3d)
+                        recon = model.decode(z, cb_3d).squeeze(0)
+                    else:
+                        z = model.encode(xb_3d, tb_3d)
+                        recon = model.decode(z).squeeze(0)
+                    loss = F.smooth_l1_loss(recon, xb)
                 else:
                     if cfg.use_condition and cb is not None:
                         z = model.encode(xb, cb)
@@ -592,60 +568,116 @@ def train_autoencoder(
                     else:
                         z = model.encode(xb, tb)
                         recon = model.decode(z)
-                    loss_recon = F.smooth_l1_loss(recon, xb)
-                    loss = loss_recon
-
-                cov_val = 0.0
-                if cfg.use_covariance_loss:
-                    c_loss = correlation_preservation_loss(
-                        recon,
-                        xb,
-                        cfg.cov_loss_weight,
-                    )
-                    cov_val = float(c_loss.item())
-                    loss = loss + c_loss
-
-                if cfg.use_distribution_matching and not is_vae:
-                    z_flat = z.reshape(-1, z.shape[-1])
-                    z_target = torch.randn_like(z_flat)
-                    loss = loss + combined_distribution_matching_loss(
-                        z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight
-                    )
-
+                    loss = F.smooth_l1_loss(recon, xb)
                 loss.backward()
-                opt_ft.step()
-                epoch_recon.append(float(loss_recon.item()))
-                epoch_cov.append(cov_val)
-                epoch_total.append(float(loss.item()))
+                opt_pre.step()
+                epoch_losses.append(float(loss.item()))
+            history["pretrain_loss"].append(
+                float(sum(epoch_losses) / len(epoch_losses)) if epoch_losses else 0.0
+            )
 
-            history["finetune_recon"].append(
-                float(sum(epoch_recon) / len(epoch_recon)) if epoch_recon else 0.0
-            )
-            history["finetune_cov"].append(
-                float(sum(epoch_cov) / len(epoch_cov)) if epoch_cov else 0.0
-            )
-            history["finetune_total"].append(
-                float(sum(epoch_total) / len(epoch_total)) if epoch_total else 0.0
-            )
+    # 2. Fine-tuning
+    opt_ft = optim.Adam(
+        model.parameters(), lr=cfg.lr if cfg.ae_pretrain_epochs == 0 else cfg.lr / 10.0
+    )
+    model.train()
+    n_epochs = cfg.ae_finetune_epochs if cfg.ae_finetune_epochs > 0 else cfg.epochs
+
+    t_train_2d = t_train.unsqueeze(1) if t_train.ndim == 1 else t_train
+    if cfg.use_condition and conditions is not None:
+        dataset_ft = TensorDataset(x_train, t_train_2d, conditions)
+    else:
+        dataset_ft = TensorDataset(x_train, t_train_2d)
+    loader_ft = DataLoader(dataset_ft, batch_size=batch_size, shuffle=True)
+
+    for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
+        epoch_recon = []
+        epoch_cov = []
+        epoch_total = []
+        for batch in loader_ft:
+            opt_ft.zero_grad()
+            xb = batch[0].to(device)
+            tb = batch[1].to(device)
+            cb = batch[2].to(device) if len(batch) > 2 else None
+            if is_vae:
+                recon, mu, logvar, z = model(xb)
+                loss_recon = F.smooth_l1_loss(recon, xb)
+                loss_kl = (
+                    -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / xb.size(0)
+                )
+                loss = loss_recon + 0.01 * loss_kl
+            elif is_transformer:
+                xb_3d = xb.unsqueeze(0)
+                tb_3d = tb.unsqueeze(0)
+                if cfg.use_condition and cb is not None:
+                    cb_3d = cb.unsqueeze(0)
+                    z = model.encode(xb_3d, tb_3d, cb_3d)
+                    recon = model.decode(z, cb_3d).squeeze(0)
+                else:
+                    z = model.encode(xb_3d, tb_3d)
+                    recon = model.decode(z).squeeze(0)
+                loss_recon = F.smooth_l1_loss(recon, xb)
+                loss = loss_recon
+            else:
+                if cfg.use_condition and cb is not None:
+                    z = model.encode(xb, cb)
+                    recon = model.decode(z, cb)
+                else:
+                    z = model.encode(xb, tb)
+                    recon = model.decode(z)
+                loss_recon = F.smooth_l1_loss(recon, xb)
+                loss = loss_recon
+
+            cov_val = 0.0
+            if cfg.use_covariance_loss:
+                c_loss = correlation_preservation_loss(
+                    recon,
+                    xb,
+                    cfg.cov_loss_weight,
+                )
+                cov_val = float(c_loss.item())
+                loss = loss + c_loss
+
+            if cfg.use_distribution_matching and not is_vae:
+                z_flat = z.reshape(-1, z.shape[-1])
+                z_target = torch.randn_like(z_flat)
+                loss = loss + combined_distribution_matching_loss(
+                    z_flat, z_target, mmd_weight=cfg.mmd_weight, swd_weight=cfg.swd_weight
+                )
+
+            loss.backward()
+            opt_ft.step()
+            epoch_recon.append(float(loss_recon.item()))
+            epoch_cov.append(cov_val)
+            epoch_total.append(float(loss.item()))
+
+        history["finetune_recon"].append(
+            float(sum(epoch_recon) / len(epoch_recon)) if epoch_recon else 0.0
+        )
+        history["finetune_cov"].append(
+            float(sum(epoch_cov) / len(epoch_cov)) if epoch_cov else 0.0
+        )
+        history["finetune_total"].append(
+            float(sum(epoch_total) / len(epoch_total)) if epoch_total else 0.0
+        )
 
     model.eval()
     with torch.no_grad():
+        xt = x_train.to(device)
+        tt = t_train_2d.to(device)
         if is_transformer:
-            xt, tt = prepare_x(x_train.to(device)), prepare_t(t_train.to(device))
-            if is_vae:
-                mu, _ = model.encode(xt)
-                z_train = mu.cpu()
-            elif cfg.use_condition and conditions is not None:
+            xt_3d = xt.unsqueeze(0)
+            tt_3d = tt.unsqueeze(0)
+            if cfg.use_condition and conditions is not None:
+                ct_3d = conditions.to(device).unsqueeze(0)
                 z_train = (
-                    model.encode(xt, tt, conditions.to(device))
+                    model.encode(xt_3d, tt_3d, ct_3d)
                     .reshape(-1, cfg.hidden_dim)
                     .cpu()
                 )
             else:
-                z_train = model.encode(xt, tt).reshape(-1, cfg.hidden_dim).cpu()
+                z_train = model.encode(xt_3d, tt_3d).reshape(-1, cfg.hidden_dim).cpu()
         else:
-            xt = x_train.to(device)
-            tt = t_train_2d.to(device)
             if is_vae:
                 mu, _ = model.encode(xt)
                 z_train = mu.cpu()
@@ -708,10 +740,7 @@ def train_node(
         )
         params += list(diffusion_net.parameters())
 
-    opt = optim.Adam(params, lr=cfg.lr)
-    scheduler = optim.lr_scheduler.CosineAnnealingLR(
-        opt, T_max=cfg.epochs, eta_min=cfg.lr * 0.01
-    )
+    opt = optim.Adam(params, lr=float(cfg.lr))
     node_vf.train()
 
     # Ensure ot_trajs is a 3D float tensor [T, N, D]
@@ -731,20 +760,19 @@ def train_node(
     )
 
     t_obs_dev = t_obs.to(device)
+    ot_trajs_dev = ot_trajs_tensor.to(device)
 
     for _ in tqdm(range(cfg.epochs), desc=f"Training {cfg.model_type.upper()}"):
         epoch_losses: list[float] = []
-        # Note: torchdiffeq only supports ODE. For SDE, we would need torchsde.
-        # Here we follow the logic in modules/pipeline_logic.py which uses odeint even for SDE type
-        # but adds a diffusion penalty.
         if use_minibatch:
-            perm = torch.randperm(num_samples)
+            perm = torch.randperm(num_samples, device=device)
             for i in range(0, num_samples, batch_size):
                 b_idx = perm[i : i + batch_size]
-                z0_b = z0[b_idx].to(device)
-                ot_trajs_b = ot_trajs_tensor[:, b_idx, :].to(device)
+                b_idx_cpu = b_idx.cpu()
+                z0_b = z0[b_idx_cpu].to(device)
+                ot_trajs_b = ot_trajs_dev[:, b_idx, :]
                 cond_b = (
-                    conditions[b_idx].to(device)
+                    conditions[b_idx_cpu].to(device)
                     if (cfg.use_condition and conditions is not None)
                     else None
                 )
@@ -794,16 +822,22 @@ def train_node(
                     loss = loss + cfg.prior_penalty_weight * penalty
 
                 loss.backward()
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
                 opt.step()
                 epoch_losses.append(float(loss.item()))
         else:
             opt.zero_grad()
-            if cfg.use_condition and conditions is not None:
-                runner = ConditionedODERunner(node_vf, conditions.to(device))
+            cond_all = (
+                conditions.to(device)
+                if (cfg.use_condition and conditions is not None)
+                else None
+            )
+            if cfg.use_condition and cond_all is not None:
+                runner = ConditionedODERunner(node_vf, cond_all)
                 pred_z = odeint(runner, z0.to(device), t_obs_dev, method=cfg.method)
             else:
                 pred_z = odeint(node_vf, z0.to(device), t_obs_dev, method=cfg.method)
-            loss = F.smooth_l1_loss(pred_z, ot_trajs_tensor.to(device))
+            loss = F.smooth_l1_loss(pred_z, ot_trajs_dev)
 
             if cfg.use_diversity_loss:
                 loss = loss + diversity_loss(
@@ -812,18 +846,18 @@ def train_node(
 
             if cfg.use_covariance_loss:
                 loss = loss + correlation_preservation_loss(
-                    pred_z, ot_trajs_tensor.to(device), weight=cfg.cov_loss_weight
+                    pred_z, ot_trajs_dev, weight=cfg.cov_loss_weight
                 )
 
             if cfg.use_mmd_loss:
                 loss = loss + mmd_loss(
-                    pred_z, ot_trajs_tensor.to(device), weight=cfg.mmd_loss_weight
+                    pred_z, ot_trajs_dev, weight=cfg.mmd_loss_weight
                 )
 
             if cfg.use_swd_loss:
                 loss = loss + sliced_wasserstein_loss(
                     pred_z,
-                    ot_trajs_tensor.to(device),
+                    ot_trajs_dev,
                     n_projections=cfg.swd_projections,
                     weight=cfg.swd_loss_weight,
                 )
@@ -841,10 +875,10 @@ def train_node(
                 loss = loss + cfg.prior_penalty_weight * penalty
 
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
             epoch_losses.append(float(loss.item()))
 
-        scheduler.step()
         history["loss"].append(float(np.mean(epoch_losses)))
 
     if return_history:
@@ -913,14 +947,13 @@ def train_flow_matching(
     return_history: bool = False,
 ) -> nn.Module | tuple[nn.Module, dict[str, list[float]]]:
     """
-    Simulation-free Flow Matching / Schrödinger Bridge matching training routine.
+    Simulation-free Flow Matching / Schrödinger Bridge matching training routine
+    with Chained Barycentric Trajectory Anchoring and Cohort Branch Splitting.
     Supports:
       - Axis 1: Standard OT-FM
       - Axis 2-A: Branched Mixture Vector Field (Trunk + Branches)
       - Axis 2-B: Branched Schrödinger Bridge (Brownian Bridge noise addition)
     """
-    import numpy as np
-
     history: dict[str, list[float]] = {
         "loss": [],
         "branch0_loss": [],
@@ -955,7 +988,7 @@ def train_flow_matching(
     else:
         model = VectorFieldNet(dim=latent_dim, dropout_p=cfg.dropout_p).to(device)
 
-    optimizer = optim.Adam(model.parameters(), lr=cfg.lr)
+    optimizer = optim.Adam(model.parameters(), lr=float(cfg.lr))
     model.train()
 
     batch_size = getattr(cfg, "fm_batch_size", 256)
@@ -970,12 +1003,10 @@ def train_flow_matching(
         ep_b0 = 0.0
         ep_b1 = 0.0
 
-        # Iterate over all adjacent age snapshots
         for z1, z2, t1, t2, P, c1, c2 in couplings:
             n_pairs = min(max(32, batch_size // max(len(couplings), 1)), 512)
             n_pairs = min(n_pairs, P.size)
 
-            # Sample index pairs from coupling matrix P
             flat_indices = np.random.choice(
                 P.size, size=n_pairs, p=P.ravel()
             )
@@ -983,24 +1014,18 @@ def train_flow_matching(
 
             z0_s = torch.tensor(z1[idx_0], dtype=torch.float32, device=device)
             z1_s = torch.tensor(z2[idx_1], dtype=torch.float32, device=device)
-            dt = max(t2 - t1, 1e-4)
+            dt = max(float(t2 - t1), 1e-4)
 
             tau = torch.rand(n_pairs, 1, device=device)
-            t_interp = t1 + tau.squeeze(-1) * dt
+            t_interp = float(t1) + tau.squeeze(-1) * dt
 
-            # Target velocity of linear transport
             target_v = (z1_s - z0_s) / dt
-
-            # Base interpolation state
             z_t = (1.0 - tau) * z0_s + tau * z1_s
 
-            # Extract condition vector if configured
             c0_s = None
             if c1 is not None and getattr(cfg, "use_condition", False):
                 c0_s = torch.tensor(c1[idx_0], dtype=torch.float32, device=device)
 
-            # If Schrödinger Bridge (Axis 2-B), add Brownian Bridge noise:
-            # Var(z_tau) = sigma^2 * tau * (1 - tau) * dt
             if is_sb and sigma_sb > 0:
                 bridge_std = sigma_sb * torch.sqrt(
                     tau * (1.0 - tau) * dt + 1e-8
@@ -1008,36 +1033,64 @@ def train_flow_matching(
                 z_t = z_t + bridge_std * torch.randn_like(z_t)
 
             if is_branched:
-                # Train branches: branch 0 is baseline/trunk path, branch 1 is alternate/diverged path
-                pred_v_0 = (
-                    model(t_interp, z_t, condition=c0_s, branch_idx=0)
-                    if getattr(model, "condition_dim", None) is not None
-                    else model(t_interp, z_t, branch_idx=0)
+                has_cond = getattr(model, "condition_dim", None) is not None and c0_s is not None
+                cur_b_age = (
+                    float(model.branch_age.item())
+                    if hasattr(model, "branch_age")
+                    else float(cfg.branch_age)
                 )
-                l0 = F.mse_loss(pred_v_0, target_v)
-                loss_step = l0
-                ep_b0 += float(l0.item())
+                is_post_branch = float(t2) > (cur_b_age - float(cfg.branch_transition_width))
 
-                if cfg.num_branches > 1 and float(t2) > getattr(model, "branch_age", torch.tensor(cfg.branch_age)).item():
-                    # Train branch 1 on divergent donor dynamics; backpropagates gradient to branch_age if learnable
-                    pred_v_1 = (
-                        model(t_interp, z_t, condition=c0_s, branch_idx=1)
-                        if getattr(model, "condition_dim", None) is not None
-                        else model(t_interp, z_t, branch_idx=1)
+                if cfg.num_branches > 1 and is_post_branch:
+                    # Break branch symmetry along the principal displacement axis without magic constants
+                    disp = z1_s - z0_s
+                    disp_c = disp - disp.mean(dim=0, keepdim=True)
+                    v_axis = disp_c.mean(dim=0)
+                    if torch.norm(v_axis) < 1e-6:
+                        v_axis = torch.ones(latent_dim, device=device)
+                    v_axis = v_axis / (torch.norm(v_axis) + 1e-8)
+                    proj = disp_c @ v_axis
+                    mask_b0 = proj >= 0
+                    mask_b1 = ~mask_b0
+                    if mask_b0.sum() == 0 or mask_b1.sum() == 0:
+                        mask_b0 = torch.ones_like(proj, dtype=torch.bool)
+                        mask_b1 = torch.ones_like(proj, dtype=torch.bool)
+
+                    pred_v_0 = (
+                        model(t_interp[mask_b0], z_t[mask_b0], condition=c0_s[mask_b0], branch_idx=0)
+                        if has_cond
+                        else model(t_interp[mask_b0], z_t[mask_b0], branch_idx=0)
                     )
-                    l1 = F.mse_loss(pred_v_1, target_v)
-                    loss_step = loss_step + l1
+                    pred_v_1 = (
+                        model(t_interp[mask_b1], z_t[mask_b1], condition=c0_s[mask_b1], branch_idx=1)
+                        if has_cond
+                        else model(t_interp[mask_b1], z_t[mask_b1], branch_idx=1)
+                    )
+                    l0 = F.smooth_l1_loss(pred_v_0, target_v[mask_b0])
+                    l1 = F.smooth_l1_loss(pred_v_1, target_v[mask_b1])
+                    loss_step = 0.5 * (l0 + l1)
+                    ep_b0 += float(l0.item())
                     ep_b1 += float(l1.item())
+                else:
+                    pred_v_0 = (
+                        model(t_interp, z_t, condition=c0_s, branch_idx=0)
+                        if has_cond
+                        else model(t_interp, z_t, branch_idx=0)
+                    )
+                    l0 = F.smooth_l1_loss(pred_v_0, target_v)
+                    loss_step = l0
+                    ep_b0 += float(l0.item())
             elif getattr(cfg, "use_condition", False) and c0_s is not None:
                 pred_v = model(t_interp, z_t, c0_s)
-                loss_step = F.mse_loss(pred_v, target_v)
+                loss_step = F.smooth_l1_loss(pred_v, target_v)
             else:
                 pred_v = model(t_interp, z_t)
-                loss_step = F.mse_loss(pred_v, target_v)
+                loss_step = F.smooth_l1_loss(pred_v, target_v)
 
             epoch_loss = epoch_loss + loss_step / len(couplings)
 
         epoch_loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
 
         history["loss"].append(float(epoch_loss.item()))
@@ -1050,3 +1103,4 @@ def train_flow_matching(
     if return_history:
         return model, history
     return model
+

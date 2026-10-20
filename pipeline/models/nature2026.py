@@ -413,7 +413,13 @@ class Nature2026Model(nn.Module):
             expr_df = pd.DataFrame(x_np, index=samples, columns=genes)
             expr_df.to_csv(expr_path)
 
-            donors = donor_ids if donor_ids is not None else [f"D_{i%10}" for i in range(len(samples))]
+            if donor_ids is not None:
+                donors = [
+                    str(d) if str(d) not in ("nan", "None", "") else f"D_{i % 10}"
+                    for i, d in enumerate(donor_ids)
+                ]
+            else:
+                donors = [f"D_{i % 10}" for i in range(len(samples))]
             meta_df = pd.DataFrame({
                 "Age": t_np,
                 "Donor": donors,

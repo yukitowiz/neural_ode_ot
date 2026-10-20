@@ -22,9 +22,9 @@ ae:
   lr: 0.001
   use_covariance_loss: true
   cov_loss_weight: 0.1
-  use_distribution_matching: false
+  use_distribution_matching: true
   mmd_weight: 0.0
-  swd_weight: 0.0
+  swd_weight: 0.5
 ot:
   num_bins: 15
   reg_start: 0.1
@@ -44,6 +44,7 @@ node:
   use_covariance_loss: false
   use_mmd_loss: false
   use_swd_loss: true
+  swd_projections: 128
   trapping_enabled: true
   trapping_weight: 0.1
   trapping_margin: 0.0

@@ -50,18 +50,29 @@ def correlation_preservation_loss(
 def diversity_loss(
     pred_z: torch.Tensor, z0: torch.Tensor, weight: float = 0.1
 ) -> torch.Tensor:
-    """Ensures diversity in the ensemble of predictions."""
-    return F.mse_loss(pred_z[0].var(dim=0).mean(), z0.var(dim=0).mean()) * weight
+    """Ensures diversity across trajectories over time relative to initial distribution."""
+    target_var = z0.var(dim=0).mean()
+    if pred_z.dim() == 3:
+        pred_var = (
+            pred_z[1:].var(dim=1).mean()
+            if pred_z.shape[0] > 1
+            else pred_z.var(dim=1).mean()
+        )
+    else:
+        pred_var = pred_z.var(dim=0).mean()
+    return F.mse_loss(pred_var, target_var) * weight
 
 
 def trapping_sindy_penalty(
     traj: torch.Tensor, margin: float = 0.0, weight: float = 0.1
 ) -> torch.Tensor:
-    """Ensures stability by penalizing radial expansion in state space."""
+    """Ensures stability by penalizing excessive radial expansion in state space."""
     traj_flat = traj.reshape(-1, traj.shape[-1])
     centered = traj_flat - traj_flat.mean(dim=0, keepdim=True)
-    radial = (centered * traj_flat).sum(dim=-1)
-    return torch.mean(F.relu(radial + margin) ** 2) * weight
+    radial_energy = (centered * centered).mean(dim=-1)
+    threshold = float(margin) if float(margin) > 0.0 else 1.0
+    return torch.mean(F.relu(radial_energy - threshold) ** 2) * weight
+
 
 
 def mmd_loss(

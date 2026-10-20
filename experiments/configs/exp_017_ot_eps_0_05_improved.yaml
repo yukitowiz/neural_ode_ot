@@ -30,7 +30,7 @@ ot:
   reg_start: 0.1
   reg_end: 0.01
   sinkhorn_eps: 0.05
-  unbalanced: true
+  unbalanced: false
   reg_m: 1.5
   normalize_cells: true
   smooth: true

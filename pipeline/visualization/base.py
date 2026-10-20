@@ -12,3 +12,4 @@ def save_plot(fig: plt.Figure, path: str, dpi: int = 300, close: bool = True) ->
     finally:
         if close:
             plt.close(fig)
+

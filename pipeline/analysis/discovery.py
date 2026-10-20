@@ -8,22 +8,28 @@ from numba import jit, prange
 
 @jit(nopython=True)
 def fast_dtw_distance(s1: np.ndarray, s2: np.ndarray) -> float:
-    """Computes the Dynamic Time Warping (DTW) distance between two 1D arrays."""
+    """Computes the exact Dynamic Time Warping (DTW) distance between two 1D arrays using O(T) rolling-row memory."""
     l1 = len(s1)
     l2 = len(s2)
-    dtw_matrix = np.full((l1 + 1, l2 + 1), np.inf)
-    dtw_matrix[0, 0] = 0.0
+    prev = np.full(l2 + 1, np.inf)
+    curr = np.full(l2 + 1, np.inf)
+    prev[0] = 0.0
 
     for i in range(1, l1 + 1):
+        curr[0] = np.inf
+        s1_val = s1[i - 1]
         for j in range(1, l2 + 1):
-            cost = abs(s1[i - 1] - s2[j - 1])
-            last_min = min(
-                dtw_matrix[i - 1, j],  # insertion
-                dtw_matrix[i, j - 1],  # deletion
-                dtw_matrix[i - 1, j - 1],  # match
-            )
-            dtw_matrix[i, j] = cost + last_min
-    return dtw_matrix[l1, l2]
+            cost = abs(s1_val - s2[j - 1])
+            last_min = prev[j - 1]
+            if prev[j] < last_min:
+                last_min = prev[j]
+            if curr[j - 1] < last_min:
+                last_min = curr[j - 1]
+            curr[j] = cost + last_min
+        for j in range(0, l2 + 1):
+            prev[j] = curr[j]
+    return prev[l2]
+
 
 
 @jit(nopython=True, parallel=True)
@@ -85,8 +91,6 @@ def analyze_non_linear_discovery(
 
     if logger:
         logger.info("Discovery: Computing residual Pearson correlation matrix")
-    # np.corrcoef computes Pearson correlation coefficients.
-    # rowvar=False means columns (genes) represent variables.
     corr_matrix = np.corrcoef(residuals, rowvar=False)
     corr_matrix = np.nan_to_num(corr_matrix)
 
@@ -94,11 +98,9 @@ def analyze_non_linear_discovery(
         logger.info(
             "Discovery: Computing pairwise DTW distance matrix on NODE trajectories (parallelized)"
         )
-    # Trajectories are shape [T, genes] -> transpose to [genes, T] for pairwise distances
-    trajectories = mean_pred_x.T
+    trajectories = np.ascontiguousarray(mean_pred_x.T, dtype=np.float64)
     dtw_matrix = compute_dtw_matrix_parallel(trajectories)
 
-    # Normalize DTW distance to [0, 1] range to evaluate Discovery Score
     dtw_min = dtw_matrix.min()
     dtw_max = dtw_matrix.max()
     if dtw_max - dtw_min > 1e-8:
@@ -106,51 +108,51 @@ def analyze_non_linear_discovery(
     else:
         norm_dtw = np.zeros_like(dtw_matrix)
 
-    N = len(gene_names)
-    results = []
-
-    # Process pairwise statistics
-    for i in range(N):
-        for j in range(i + 1, N):
-            r_val = corr_matrix[i, j]
-            abs_r = abs(r_val)
-            dtw_val = dtw_matrix[i, j]
-            norm_dtw_val = norm_dtw[i, j]
-
-            # Discovery Score: high if raw residual correlation is close to 0
-            # AND the NODE trajectory DTW distance is close to 0 (norm_dtw is small, 1 - norm_dtw is large)
-            score = (1.0 - abs_r) * (1.0 - norm_dtw_val)
-
-            results.append(
-                {
-                    "gene_i": gene_names[i],
-                    "gene_j": gene_names[j],
-                    "idx_i": i,
-                    "idx_j": j,
-                    "residual_corr": r_val,
-                    "dtw_distance": dtw_val,
-                    "norm_dtw": norm_dtw_val,
-                    "discovery_score": score,
-                }
-            )
-
-    df_all = pd.DataFrame(results)
-
-    # Filter for low linear correlation
-    df_filtered = df_all[df_all["residual_corr"].abs() < corr_threshold].copy()
-
-    # Sort by discovery score descending (highest discovery score represents best candidate pairs)
-    df_filtered = df_filtered.sort_values(by="discovery_score", ascending=False)
+    abs_corr = np.abs(corr_matrix)
+    valid_mask = np.triu(abs_corr < corr_threshold, k=1)
+    n_filtered = int(valid_mask.sum())
 
     if logger:
         logger.info(
-            f"Discovery: Identified {len(df_filtered)} pairs with |R_residual| < {corr_threshold}"
+            f"Discovery: Identified {n_filtered} pairs with |R_residual| < {corr_threshold}"
         )
 
-    # Extract top K candidates
-    df_top = df_filtered.head(top_k)
+    if n_filtered > 0:
+        score_mat = np.where(valid_mask, (1.0 - abs_corr) * (1.0 - norm_dtw), -1.0)
+        flat_scores = score_mat.ravel()
+        k_eff = min(top_k, n_filtered)
+        top_flat_idx = np.argpartition(flat_scores, -k_eff)[-k_eff:]
+        top_flat_idx = top_flat_idx[np.argsort(flat_scores[top_flat_idx])[::-1]]
+        idx_i_arr, idx_j_arr = np.unravel_index(top_flat_idx, score_mat.shape)
 
-    # Save results to a CSV file
+        results = [
+            {
+                "gene_i": gene_names[int(i)],
+                "gene_j": gene_names[int(j)],
+                "idx_i": int(i),
+                "idx_j": int(j),
+                "residual_corr": float(corr_matrix[i, j]),
+                "dtw_distance": float(dtw_matrix[i, j]),
+                "norm_dtw": float(norm_dtw[i, j]),
+                "discovery_score": float(score_mat[i, j]),
+            }
+            for i, j in zip(idx_i_arr, idx_j_arr)
+        ]
+        df_top = pd.DataFrame(results)
+    else:
+        df_top = pd.DataFrame(
+            columns=[
+                "gene_i",
+                "gene_j",
+                "idx_i",
+                "idx_j",
+                "residual_corr",
+                "dtw_distance",
+                "norm_dtw",
+                "discovery_score",
+            ]
+        )
+
     os.makedirs(output_dir, exist_ok=True)
     csv_path = os.path.join(output_dir, "nonlinear_discovery_pairs.csv")
     df_top.to_csv(csv_path, index=False)
@@ -158,3 +160,4 @@ def analyze_non_linear_discovery(
         logger.info(f"Discovery: Saved top discovery pairs to {csv_path}")
 
     return df_top, residuals, corr_matrix, dtw_matrix
+

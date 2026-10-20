@@ -17,12 +17,35 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
     """Checks if the forward simulation of the SINDy model is bounded."""
     try:
         x0 = module_traj_std[0]
-        sim = model_sindy.simulate(x0, t_eval)
-        is_bounded = np.all(np.isfinite(sim)) and (np.max(np.abs(sim)) < 1e5)
+
+        def _blowup_event(t_val, y):
+            return 1e5 - float(np.max(np.abs(y)))
+
+        _blowup_event.terminal = True
+        _blowup_event.direction = -1.0
+
+        sim = model_sindy.simulate(
+            x0,
+            t_eval,
+            integrator_kws={
+                "method": "LSODA",
+                "rtol": 1e-8,
+                "atol": 1e-8,
+                "events": [_blowup_event],
+            },
+        )
+        reached_end = sim.shape[0] == len(t_eval)
+        is_bounded = (
+            reached_end
+            and bool(np.all(np.isfinite(sim)))
+            and (float(np.max(np.abs(sim))) < 1e5)
+        )
         return {
             "forward_simulation_bounded": bool(is_bounded),
             "sim_max": float(
-                np.max(np.abs(sim)) if np.all(np.isfinite(sim)) else np.nan
+                np.max(np.abs(sim))
+                if (reached_end and np.all(np.isfinite(sim)))
+                else np.nan
             ),
         }
     except Exception as e:

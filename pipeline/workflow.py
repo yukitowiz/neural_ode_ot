@@ -77,16 +77,21 @@ from pipeline.core.models import (
     BranchedVectorFieldNet,
     TimeAwareTransformer,
     TimeAwareAutoencoder,
+    TimeAwareMLPAutoencoder,
     VariationalAutoencoder,
     RobustCellAutoencoder,
     ConditionedTimeAwareTransformer,
     ConditionedTimeAwareAutoencoder,
+    ConditionedTimeAwareMLPAutoencoder,
     ConditionedAutoencoder,
     VectorFieldNet,
     ConditionedVectorFieldNet,
     PHOENIX_ODEFunc,
 )
-from pipeline.core.evaluation import compute_trajectory_metrics
+from pipeline.core.evaluation import (
+    compute_binned_trajectory_metrics,
+    compute_trajectory_metrics,
+)
 from pipeline.core.downstream_analysis import run_downstream_analysis
 from pipeline.export import save_top_gene_ranks_text
 from pipeline.models.binn import BINNPredictor, MaskedLinear
@@ -514,11 +519,15 @@ class NeuralODEPipeline:
                             self.cfg.data, "global_model_regional_inference", False
                         )
                     ):
-                        h5ad_path = (
-                            self.cfg.data.brain_integrated_h5ad
-                            if self.cfg.data.use_integrated_data
-                            else self.cfg.data.gtex_brain_h5ad
-                        )
+                        custom_h5ad = getattr(self.cfg.data, "h5ad_path", None)
+                        if custom_h5ad and os.path.exists(custom_h5ad):
+                            h5ad_path = custom_h5ad
+                        else:
+                            h5ad_path = (
+                                self.cfg.data.brain_integrated_h5ad
+                                if self.cfg.data.use_integrated_data
+                                else self.cfg.data.gtex_brain_h5ad
+                            )
                         adata_full = sc.read_h5ad(h5ad_path, backed="r")
                         enc.fit(adata_full.obs[cond_cols])
                     else:
@@ -737,6 +746,7 @@ class NeuralODEPipeline:
                     unbalanced=self.cfg.ot.unbalanced,
                     reg_m=self.cfg.ot.reg_m,
                     normalize_cells=self.cfg.ot.normalize_cells,
+                    max_cells=getattr(self.cfg.ot, "max_cells", 512),
                     smooth=self.cfg.ot.smooth,
                 )
 
@@ -815,6 +825,13 @@ class NeuralODEPipeline:
                         ae_model = ConditionedTimeAwareAutoencoder(
                             input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
                         )
+                    elif self.cfg.ae.model_type == "time_aware_mlp":
+                        ae_model = ConditionedTimeAwareMLPAutoencoder(
+                            input_dim,
+                            conditions_train.shape[1],
+                            self.cfg.ae.hidden_dim,
+                            ffn_multiplier=getattr(self.cfg.ae, "ffn_multiplier", 4),
+                        )
                     else:
                         ae_model = ConditionedAutoencoder(
                             input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
@@ -824,6 +841,12 @@ class NeuralODEPipeline:
                         ae_model = TimeAwareTransformer(input_dim, self.cfg.ae.hidden_dim)
                     elif self.cfg.ae.model_type == "time_aware":
                         ae_model = TimeAwareAutoencoder(input_dim, self.cfg.ae.hidden_dim)
+                    elif self.cfg.ae.model_type == "time_aware_mlp":
+                        ae_model = TimeAwareMLPAutoencoder(
+                            input_dim,
+                            self.cfg.ae.hidden_dim,
+                            ffn_multiplier=getattr(self.cfg.ae, "ffn_multiplier", 4),
+                        )
                     elif self.cfg.ae.model_type == "vae":
                         ae_model = VariationalAutoencoder(input_dim, self.cfg.ae.hidden_dim)
                     else:
@@ -982,6 +1005,7 @@ class NeuralODEPipeline:
                     unbalanced=self.cfg.ot.unbalanced,
                     reg_m=self.cfg.ot.reg_m,
                     normalize_cells=self.cfg.ot.normalize_cells,
+                    max_cells=getattr(self.cfg.ot, "max_cells", 512),
                     smooth=self.cfg.ot.smooth,
                 )
 
@@ -997,15 +1021,20 @@ class NeuralODEPipeline:
 
             node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
             if node_mtype in ("gam", "log_poly", "dreamlet", "nature2026"):
-                donor_ids = (
-                    adata_train.obs["donor_id"].values
-                    if "donor_id" in adata_train.obs
-                    else (
-                        adata_train.obs["subject_id"].values
-                        if "subject_id" in adata_train.obs
-                        else None
+                if "donor_id" in adata_train.obs and "subject_id" in adata_train.obs:
+                    donor_s = adata_train.obs["donor_id"].astype(str).values
+                    subj_s = adata_train.obs["subject_id"].astype(str).values
+                    donor_ids = np.where(
+                        (donor_s != "nan") & (donor_s != "") & (donor_s != "None"),
+                        donor_s,
+                        subj_s,
                     )
-                )
+                elif "donor_id" in adata_train.obs:
+                    donor_ids = adata_train.obs["donor_id"].astype(str).values
+                elif "subject_id" in adata_train.obs:
+                    donor_ids = adata_train.obs["subject_id"].astype(str).values
+                else:
+                    donor_ids = None
                 self.logger.info(
                     f"Running {node_mtype.upper()} inference..."
                 )
@@ -1304,6 +1333,15 @@ class NeuralODEPipeline:
                     pred_at_train, x_train.numpy()
                 )
                 metrics.update(traj_metrics)
+
+                binned_metrics = compute_binned_trajectory_metrics(
+                    mean_pred_x=mean_pred_x,
+                    t_continuous=t_continuous.numpy(),
+                    x_obs=x_train.numpy(),
+                    t_obs=t_train.numpy(),
+                    num_bins=getattr(self.cfg.ot, "num_bins", 15),
+                )
+                metrics.update(binned_metrics)
 
                 # Compute branch-specific metrics if branched
                 if mean_b1_np is not None:
@@ -1905,35 +1943,26 @@ class NeuralODEPipeline:
                 except Exception as e:
                     self.logger.warning(f"plot_kinematic_peak_age_umap failed: {e}")
 
-                # 2. 比較する手法の定義 (画像1〜3のクラスタ数に合わせてk=8としています)
+                # 2. 比較する手法の定義:
+                # Leidenを100次元軌跡空間で実行し、その最適クラスタ数 k_leiden に合わせて
+                # K-meansも同じ100次元軌跡空間でクラスタリングする（UMAP 2D上のクラスタリングは行わない）
+                X_cluster_space = (
+                    target_trajectory
+                    if target_name != "integrated"
+                    else target_trajectory[0]
+                )
+                leiden_labels, leiden_n_clusters = analyzer.cluster_leiden(
+                    distance_matrix=distance_matrix,
+                    X=X_cluster_space,
+                    resolution=1.0,
+                    n_neighbors=self.cfg.clustering.umap_n_neighbors,
+                    metric=distance,
+                )
+                k_unified = max(int(leiden_n_clusters), 2)
                 methods = {
-                    # "leiden_precomputed": lambda: analyzer.cluster_leiden(
-                    #     distance_matrix=distance_matrix,
-                    #     resolution=1.0,
-                    #     n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                    #     metric="precomputed",
-                    # ),
-                    "leiden": lambda: analyzer.cluster_leiden(
-                        distance_matrix=distance_matrix,
-                        X=target_trajectory
-                        if target_name != "integrated"
-                        else target_trajectory[0],
-                        resolution=1.0,
-                        n_neighbors=self.cfg.clustering.umap_n_neighbors,
-                        metric=distance,
-                    ),
-                    # "hdbscan_precomputed": lambda: analyzer.cluster_hdbscan(
-                    #     distance_matrix=distance_matrix,
-                    #     min_cluster_size=5,
-                    #     metric="precomputed",
-                    # ),
-                    # "hdbscan": lambda: analyzer.cluster_hdbscan(
-                    #     distance_matrix=distance_matrix,
-                    #     X=target_trajectory if target_name != "integrated" else target_trajectory[0],
-                    #     min_cluster_size=5, metric=distance),
-                    # "spectral": lambda: analyzer.cluster_spectral(distance_matrix=distance_matrix, n_clusters=8),
+                    "leiden": lambda: (leiden_labels, leiden_n_clusters),
                     "kmeans": lambda: analyzer.cluster_kmeans(
-                        base_umap_embedding, n_clusters=8
+                        X_cluster_space, n_clusters=k_unified
                     ),
                 }
 

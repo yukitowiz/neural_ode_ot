@@ -89,8 +89,9 @@ class DataConfig:
 
 @dataclass
 class AutoencoderConfig:
-    model_type: str = "robust"  # robust, transformer, time_aware, vae
+    model_type: str = "robust"  # robust, transformer, time_aware, time_aware_mlp, vae
     hidden_dim: int = 64
+    ffn_multiplier: int = 4
     epochs: int = 30
     lr: float = 1e-3
     batch_size: int = 64
@@ -181,6 +182,7 @@ class OTConfig:
     unbalanced: bool = False
     reg_m: float = 1.0
     normalize_cells: bool = True
+    max_cells: int = 512
     smooth: bool = False
 
 

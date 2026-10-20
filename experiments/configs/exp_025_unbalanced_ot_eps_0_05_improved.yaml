@@ -31,7 +31,7 @@ ot:
   reg_end: 0.01
   sinkhorn_eps: 0.05
   unbalanced: true
-  reg_m: 1.5
+  reg_m: 1.0
   normalize_cells: true
   smooth: true
 node:

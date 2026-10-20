@@ -582,8 +582,8 @@ Below are draft sentences based on the validation results that can be directly a
 
 
 def evaluate_dimension_reduction(
-    adata,
-    output_dir: str,
+    adata=None,
+    output_dir: str = ".",
     logger=None,
     standardize_pca: bool = True,
     known_markers: list[str] | None = None,
@@ -591,39 +591,65 @@ def evaluate_dimension_reduction(
     n_dendrogram_clusters: int = 12,
     umap_n_neighbors: int = 15,
     umap_min_dist: float = 0.1,
+    dynamic_features: np.ndarray | None = None,
+    dtw_matrix: np.ndarray | None = None,
+    trajectory_matrix: np.ndarray | None = None,
+    gene_names: np.ndarray | list[str] | None = None,
+    ages: np.ndarray | None = None,
 ) -> dict[str, float]:
-    """Three-step dimension reduction validation with plots using (Genes x Samples) expression matrix.
+    """Three-step dimension reduction validation with plots.
 
-    Args:
-        adata: AnnData object. Will use adata.X.T (N_genes x D_samples).
-        output_dir: Directory to save all outputs.
-        logger: Optional logger instance.
-        standardize_pca: If True, Z-score standardize before PCA.
-        known_markers: List of known marker gene names to annotate.
-        novel_markers: List of novel marker gene names to annotate.
-        n_dendrogram_clusters: Number of flat clusters to cut from dendrogram.
-        umap_n_neighbors: UMAP n_neighbors parameter.
-        umap_min_dist: UMAP min_dist parameter.
+    Supports both:
+      1. `adata` input (extracts `adata.X.T` and `adata.var_names`)
+      2. Direct matrix input (`trajectory_matrix` or `dynamic_features` of shape `[N_genes, T]`,
+         plus optional `dtw_matrix` and `gene_names`) as called by `pipeline/workflow.py`.
     """
+    from scipy.spatial.distance import squareform
+
     validation_dir = os.path.join(output_dir, "validation")
     os.makedirs(validation_dir, exist_ok=True)
     plot_paths: dict[str, str] = {}
 
-    if hasattr(adata.X, "toarray"):
-        features = adata.X.toarray().T
+    if adata is not None:
+        if hasattr(adata.X, "toarray"):
+            features = adata.X.toarray().T
+        else:
+            features = np.asarray(adata.X).T
+        if gene_names is None:
+            gene_names = adata.var_names.values
+        if ages is None and "age_numerical" in adata.obs:
+            ages = adata.obs["age_numerical"].values
+    elif trajectory_matrix is not None:
+        features = np.asarray(trajectory_matrix, dtype=np.float64)
+    elif dynamic_features is not None:
+        features = np.asarray(dynamic_features, dtype=np.float64)
     else:
-        features = adata.X.T
+        raise ValueError(
+            "evaluate_dimension_reduction requires either `adata`, `trajectory_matrix`, or `dynamic_features`."
+        )
 
-    gene_names = adata.var_names.values
+    features = np.nan_to_num(np.asarray(features, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    # Add tiny jitter to any zero-variance rows so cosine pdist never produces NaN
+    row_norms = np.linalg.norm(features - features.mean(axis=1, keepdims=True), axis=1)
+    zero_mask = row_norms < 1e-12
+    if np.any(zero_mask):
+        rng = np.random.RandomState(42)
+        features = features.copy()
+        features[zero_mask] += rng.normal(0.0, 1e-6, size=(int(zero_mask.sum()), features.shape[1]))
 
-    # 各遺伝子の「発現ピークの年齢」を計算
-    ages = adata.obs["age_numerical"].values
+    if ages is None:
+        ages = np.linspace(-0.5, 74.5, features.shape[1])
+    else:
+        ages = np.asarray(ages, dtype=np.float64)
+        if len(ages) != features.shape[1]:
+            ages = np.linspace(float(ages.min()), float(ages.max()), features.shape[1])
+
     peak_indices = np.argmax(features, axis=1)
     peak_ages = ages[peak_indices]
 
     if logger:
         logger.info(
-            f"Validation: Using original expression matrix (shape={features.shape}) as input"
+            f"Validation: Using feature matrix (shape={features.shape}) as input"
         )
         logger.info("Validation Step 1: Computing PCA (global structure) via cuml")
 
@@ -646,6 +672,21 @@ def evaluate_dimension_reduction(
         t=n_dendrogram_clusters,
         criterion="maxclust",
     )
+
+    # ---- Optional Step 2b: Cophenetic Correlation (DTW) ----
+    cophenetic_dtw = None
+    if dtw_matrix is not None:
+        try:
+            dtw_arr = np.nan_to_num(np.asarray(dtw_matrix, dtype=np.float64), nan=0.0)
+            np.fill_diagonal(dtw_arr, 0.0)
+            dtw_arr = 0.5 * (dtw_arr + dtw_arr.T)
+            condensed_dtw = squareform(np.maximum(dtw_arr, 0.0), checks=False)
+            Z_dtw = linkage(condensed_dtw, method="average")
+            c_dtw, _ = cophenet(Z_dtw, condensed_dtw)
+            cophenetic_dtw = float(c_dtw)
+        except Exception as e:
+            if logger:
+                logger.warning(f"DTW cophenetic correlation computation failed: {e}")
 
     # ---- Generate Plots ----
     if logger:
@@ -722,5 +763,8 @@ def evaluate_dimension_reduction(
         "pca_cumulative_variance": pca_stats["cumulative_variance"],
         "cophenetic_corr_cosine": cophenetic_cosine,
     }
+    if cophenetic_dtw is not None:
+        results["cophenetic_corr_dtw"] = cophenetic_dtw
 
     return results
+
