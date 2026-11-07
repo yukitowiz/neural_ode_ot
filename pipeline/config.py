@@ -154,6 +154,17 @@ class NodeConfig:
     learnable_branch_age: bool = True    # データから分岐年齢を学習するかどうか
     branch_transition_width: float = 5.0
     sb_diffusion_scale: float = 0.05
+    sb_bridge_type: str = "standard"     # "standard", "normalized", "unit"
+    sb_bridge_dt_ref: float = 4.0
+
+    # --- Optimization & Learning Rate Scheduler (Action A) ---
+    lr_scheduler: str = "none"           # "none", "cosine", "plateau"
+    lr_min: float = 1e-5
+    warmup_epochs: int = 0
+
+    # --- Temporal Coordinates (Action B-2) ---
+    time_space: str = "linear"           # "linear", "log"
+    log_time_offset: float = 1.0
 
 
 @dataclass
@@ -184,6 +195,8 @@ class OTConfig:
     normalize_cells: bool = True
     max_cells: int = 512
     smooth: bool = False
+    time_space: str = "linear"           # "linear", "log"
+    log_time_offset: float = 1.0
 
 
 @dataclass

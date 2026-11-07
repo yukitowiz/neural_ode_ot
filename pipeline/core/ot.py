@@ -8,6 +8,47 @@ from scipy.signal import savgol_filter
 import ot
 
 
+def transform_to_log_age(
+    t: np.ndarray | torch.Tensor,
+    offset: float = 1.0,
+    t_min: float | None = None,
+) -> tuple[np.ndarray | torch.Tensor, float]:
+    """
+    Transforms age coordinates to log-age space:
+        t_log = log2(t - t_min + offset)
+    where t_min is empirical min(t).
+    Returns (t_log, t_min).
+    """
+    is_torch = torch.is_tensor(t)
+    if is_torch:
+        t_dev = t.device
+        t_arr = t.detach().cpu().numpy()
+    else:
+        t_arr = np.asarray(t)
+
+    if t_min is None:
+        t_min = float(np.min(t_arr)) if len(t_arr) > 0 else 0.0
+
+    t_shifted = np.maximum(t_arr - t_min + offset, 1e-4)
+    t_log = np.log2(t_shifted)
+
+    if is_torch:
+        return torch.tensor(t_log, dtype=t.dtype, device=t_dev), t_min
+    return t_log, t_min
+
+
+def inverse_log_age(
+    t_log: np.ndarray | torch.Tensor,
+    offset: float = 1.0,
+    t_min: float = 0.0,
+) -> np.ndarray | torch.Tensor:
+    """Inverts log-age space back to linear age coordinates."""
+    is_torch = torch.is_tensor(t_log)
+    if is_torch:
+        return torch.exp2(t_log) - offset + t_min
+    return np.exp2(t_log) - offset + t_min
+
+
 def _compute_smart_age_bins(t_np: np.ndarray, num_bins: int = 15) -> np.ndarray:
     """
     Computes age bin assignments that:
@@ -96,10 +137,13 @@ def build_ot_trajectory_highres(
     normalize_cells: bool = True,
     max_cells: int = 512,
     smooth: bool = True,
+    time_space: str = "linear",
+    log_time_offset: float = 1.0,
 ):
     """
     Builds high-resolution OT trajectories in latent space.
-    Supports balanced/unbalanced Sinkhorn, region-conditioned block OT, and temporal smoothing.
+    Supports balanced/unbalanced Sinkhorn, region-conditioned block OT, temporal smoothing,
+    and log-age temporal space transformation.
     """
     z_np = z.detach().cpu().numpy() if isinstance(z, torch.Tensor) else np.asarray(z)
     t_np = (
@@ -108,7 +152,11 @@ def build_ot_trajectory_highres(
         else np.asarray(t).flatten()
     )
 
-    age_bins = _compute_smart_age_bins(t_np, num_bins=num_bins)
+    t_for_bins = t_np
+    if time_space == "log":
+        t_for_bins, _ = transform_to_log_age(t_np, offset=log_time_offset)
+
+    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins)
     unique_bins = np.unique(age_bins)
 
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
@@ -225,6 +273,8 @@ def compute_binned_ot_couplings(
     sinkhorn_eps: float = 0.05,
     unbalanced: bool = False,
     reg_m: float = 1.0,
+    time_space: str = "linear",
+    log_time_offset: float = 1.0,
 ) -> tuple[
     list[
         tuple[
@@ -243,6 +293,7 @@ def compute_binned_ot_couplings(
     Computes pairwise Optimal Transport (Sinkhorn) couplings between adjacent age bins
     for simulation-free Flow Matching / Schrödinger Bridge matching.
     Uses per-region block OT when region conditions `c` are provided.
+    Supports log-age space transformation for non-uniform lifespan intervals.
     """
     z_np = z.detach().cpu().numpy() if isinstance(z, torch.Tensor) else np.asarray(z)
     t_np = (
@@ -251,7 +302,13 @@ def compute_binned_ot_couplings(
         else np.asarray(t).flatten()
     )
 
-    age_bins = _compute_smart_age_bins(t_np, num_bins=num_bins)
+    t_for_bins = t_np
+    t_log_arr = None
+    if time_space == "log":
+        t_for_bins, _ = transform_to_log_age(t_np, offset=log_time_offset)
+        t_log_arr = t_for_bins
+
+    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins)
     unique_bins = np.unique(age_bins)
 
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
@@ -280,7 +337,11 @@ def compute_binned_ot_couplings(
 
     for i in range(n_bins - 1):
         z1, z2 = z_binned[i], z_binned[i + 1]
-        t1, t2 = t_binned[i], t_binned[i + 1]
+        if time_space == "log" and t_log_arr is not None:
+            t1 = float(t_log_arr[age_bins == unique_bins[i]].mean())
+            t2 = float(t_log_arr[age_bins == unique_bins[i + 1]].mean())
+        else:
+            t1, t2 = t_binned[i], t_binned[i + 1]
         c1 = c_binned[i] if c_binned is not None else None
         c2 = c_binned[i + 1] if c_binned is not None else None
 

@@ -741,6 +741,16 @@ def train_node(
         params += list(diffusion_net.parameters())
 
     opt = optim.Adam(params, lr=float(cfg.lr))
+    scheduler = None
+    lr_sched_type = getattr(cfg, "lr_scheduler", "none").lower()
+    if lr_sched_type == "cosine":
+        scheduler = optim.lr_scheduler.CosineAnnealingLR(
+            opt, T_max=cfg.epochs, eta_min=float(getattr(cfg, "lr_min", 1e-5))
+        )
+    elif lr_sched_type == "plateau":
+        scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+            opt, mode="min", factor=0.5, patience=10, min_lr=float(getattr(cfg, "lr_min", 1e-5))
+        )
     node_vf.train()
 
     # Ensure ot_trajs is a 3D float tensor [T, N, D]
@@ -877,9 +887,14 @@ def train_node(
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             opt.step()
-            epoch_losses.append(float(loss.item()))
+        mean_loss = float(np.mean(epoch_losses)) if epoch_losses else 0.0
+        history["loss"].append(mean_loss)
 
-        history["loss"].append(float(np.mean(epoch_losses)))
+        if scheduler is not None:
+            if isinstance(scheduler, optim.lr_scheduler.ReduceLROnPlateau):
+                scheduler.step(mean_loss)
+            else:
+                scheduler.step()
 
     if return_history:
         return node_vf, history
@@ -1027,9 +1042,21 @@ def train_flow_matching(
                 c0_s = torch.tensor(c1[idx_0], dtype=torch.float32, device=device)
 
             if is_sb and sigma_sb > 0:
-                bridge_std = sigma_sb * torch.sqrt(
-                    tau * (1.0 - tau) * dt + 1e-8
-                )
+                bridge_type = getattr(cfg, "sb_bridge_type", "standard").lower()
+                if bridge_type == "normalized":
+                    dt_ref = float(getattr(cfg, "sb_bridge_dt_ref", 4.0))
+                    dt_eff = dt / (1.0 + dt / max(dt_ref, 1e-3))
+                    bridge_std = sigma_sb * torch.sqrt(
+                        tau * (1.0 - tau) * dt_eff + 1e-8
+                    )
+                elif bridge_type == "unit":
+                    bridge_std = sigma_sb * torch.sqrt(
+                        tau * (1.0 - tau) + 1e-8
+                    )
+                else:
+                    bridge_std = sigma_sb * torch.sqrt(
+                        tau * (1.0 - tau) * dt + 1e-8
+                    )
                 z_t = z_t + bridge_std * torch.randn_like(z_t)
 
             if is_branched:

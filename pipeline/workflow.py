@@ -715,6 +715,8 @@ class NeuralODEPipeline:
                     sinkhorn_eps=getattr(self.cfg.node, "ot_coupling_reg", 0.05),
                     unbalanced=self.cfg.ot.unbalanced,
                     reg_m=self.cfg.ot.reg_m,
+                    time_space=getattr(self.cfg.node, "time_space", getattr(self.cfg.ot, "time_space", "linear")),
+                    log_time_offset=getattr(self.cfg.node, "log_time_offset", getattr(self.cfg.ot, "log_time_offset", 1.0)),
                 )
                 self.logger.info(
                     f"Training Vector Field with Flow Matching (trajectory_mode={self.cfg.node.trajectory_mode})"
@@ -748,6 +750,8 @@ class NeuralODEPipeline:
                     normalize_cells=self.cfg.ot.normalize_cells,
                     max_cells=getattr(self.cfg.ot, "max_cells", 512),
                     smooth=self.cfg.ot.smooth,
+                    time_space=getattr(self.cfg.ot, "time_space", "linear"),
+                    log_time_offset=getattr(self.cfg.ot, "log_time_offset", 1.0),
                 )
 
                 self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
@@ -1007,6 +1011,8 @@ class NeuralODEPipeline:
                     normalize_cells=self.cfg.ot.normalize_cells,
                     max_cells=getattr(self.cfg.ot, "max_cells", 512),
                     smooth=self.cfg.ot.smooth,
+                    time_space=getattr(self.cfg.ot, "time_space", "linear"),
+                    log_time_offset=getattr(self.cfg.ot, "log_time_offset", 1.0),
                 )
 
         # ------------------------------------------------------------------
