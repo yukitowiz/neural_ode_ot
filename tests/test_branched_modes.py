@@ -85,3 +85,73 @@ def test_train_flow_matching_branched_modes():
 
     model_sb = train_flow_matching(couplings, cfg_sb, latent_dim=latent_dim, device="cpu")
     assert isinstance(model_sb, BranchedVectorFieldNet)
+
+
+def test_branch_gate_detects_bifurcation_without_clamp_collapse():
+    """
+    Regression test for degrees-of-freedom aware split-gain gate:
+    1. Multi-region conditional data with 6 regions, 8 samples per region.
+    2. Strongly anisotropic unimodal early developmental drift (large var_par, but Gaussian).
+    3. True bifurcation turning on at age 50.0y.
+    4. Model must converge towards the bifurcation without collapsing to the lower clamp floor.
+    5. No-bifurcation control must NOT collapse to the lower clamp.
+    """
+    def make_dataset(has_bif=True, true_bif=50.0):
+        rng = np.random.RandomState(42)
+        C = 6
+        n_per_reg = 8
+        D = 4
+        N = C * n_per_reg
+        t_edges = np.linspace(0.0, 75.0, 9)
+        v_early_dev = np.array([2.5, 0.0, 0.0, 0.0], dtype=np.float32)
+        v_bif = np.array([0.0, 0.8, -0.6, 0.0], dtype=np.float32)
+        c_bin = np.zeros((N, C), dtype=np.float32)
+        for r in range(C):
+            c_bin[r * n_per_reg : (r + 1) * n_per_reg, r] = 1.0
+
+        couplings = []
+        P_diag = np.eye(N, dtype=np.float32) / float(N)
+        for k in range(len(t_edges) - 1):
+            t0, t1 = float(t_edges[k]), float(t_edges[k + 1])
+            dt = t1 - t0
+            t_mid = 0.5 * (t0 + t1)
+            z0 = rng.normal(0.0, 0.1, size=(N, D)).astype(np.float32)
+            vel = np.zeros((N, D), dtype=np.float32)
+            for r in range(C):
+                sl = slice(r * n_per_reg, (r + 1) * n_per_reg)
+                vel[sl] = v_early_dev * (1.0 + 0.1 * r) + rng.normal(0.0, 0.05, size=(n_per_reg, D)).astype(np.float32)
+                if has_bif and t_mid >= true_bif:
+                    half = n_per_reg // 2
+                    vel[r * n_per_reg : r * n_per_reg + half] += 0.75 * v_bif
+                    vel[r * n_per_reg + half : (r + 1) * n_per_reg] -= 0.75 * v_bif
+            z1 = (z0 + vel * dt).astype(np.float32)
+            couplings.append((z0, z1, t0, t1, P_diag, c_bin, c_bin))
+        return couplings, c_bin
+
+    couplings_bif, c_bin = make_dataset(has_bif=True, true_bif=50.0)
+    cfg = NodeConfig(
+        training_method="flow_matching",
+        trajectory_mode="branched_mixture",
+        use_condition=True,
+        num_branches=2,
+        branch_age=40.0,
+        learnable_branch_age=True,
+        branch_transition_width=4.0,
+        epochs=100,
+        lr=6e-3,
+        fm_batch_size=128,
+        dropout_p=0.0,
+    )
+    torch.manual_seed(42)
+    np.random.seed(42)
+    m_bif = train_flow_matching(couplings_bif, cfg, latent_dim=4, conditions=torch.from_numpy(c_bin), device="cpu")
+    b_bif = float(m_bif.branch_age.item())
+    assert 38.0 <= b_bif <= 60.0, f"Learned bifurcation age {b_bif} out of expected range [38.0, 60.0]"
+
+    couplings_nobif, _ = make_dataset(has_bif=False)
+    torch.manual_seed(42)
+    np.random.seed(42)
+    m_nobif = train_flow_matching(couplings_nobif, cfg, latent_dim=4, conditions=torch.from_numpy(c_bin), device="cpu")
+    b_nobif = float(m_nobif.branch_age.item())
+    assert b_nobif >= 38.0, f"Control branch age {b_nobif} unexpectedly collapsed below 38.0y"
+

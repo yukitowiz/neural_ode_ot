@@ -160,10 +160,12 @@ def compute_pathway_kinematics(
         sign_changes = np.where(np.diff(np.signbit(mean_a)))[0]
         turning_points = [float(t_grid[idx]) for idx in sign_changes]
 
-        # Aging slope (velocity integrated over late adult period t in [0.5, 1.0])
-        late_mask = t_grid >= 0.5
-        if np.any(late_mask):
-            aging_slope = float(np.mean(mean_v[late_mask]))
+        # Aging slope (velocity integrated over late adult period)
+        t_span = float(t_grid[-1] - t_grid[0])
+        adult_cutoff = 20.0 if float(np.max(t_grid)) > 2.0 else (float(t_grid[0]) + 0.5 * t_span)
+        adult_mask = t_grid >= adult_cutoff
+        if np.any(adult_mask):
+            aging_slope = float(np.mean(mean_v[adult_mask]))
         else:
             aging_slope = float(np.mean(mean_v))
 
@@ -231,13 +233,16 @@ def evaluate_cascade_temporal_ordering(
         else np.nan
     )
 
+    dt_med = float(np.median(np.diff(t_grid))) if len(t_grid) > 1 else 0.0
+    tol = max(0.05 * float(t_grid[-1] - t_grid[0]), dt_med)
+
     # Pairwise precedence comparisons between Upstream and Downstream effectors
     precedence_pairs = 0
     consistent_pairs = 0
     for u_age in layer_peak_ages["upstream_receptors"]:
         for d_age in layer_peak_ages["downstream_effectors"]:
             precedence_pairs += 1
-            if u_age <= d_age + 0.05:  # small tolerance
+            if u_age <= d_age + tol:  # scale-adaptive tolerance
                 consistent_pairs += 1
 
     concordance_rate = (
@@ -249,7 +254,7 @@ def evaluate_cascade_temporal_ordering(
     is_monotonically_ordered = bool(
         (not np.isnan(med_upstream))
         and (not np.isnan(med_effectors))
-        and (med_upstream <= med_effectors + 0.05)
+        and (med_upstream <= med_effectors + tol)
     )
 
     return {
@@ -333,44 +338,83 @@ def evaluate_regional_plasticity_profile(
     gene_names: list[str] | np.ndarray,
     pathways: dict[str, Any],
 ) -> dict[str, Any]:
-    """Test regional plasticity hypotheses:
+    """Test regional plasticity hypotheses on a common cross-region scale:
     1. LTP & Neurotrophin activity: HIP > CBC
     2. LTD activity: CBC > HIP (or CBC prominent in motor learning)
     3. Dopaminergic synapse: DFC / PFC > CBC
     """
-    reg_scores = {}
+    raw_acts = {}
     for reg, traj in regional_trajectories.items():
-        acts = compute_pathway_activity_trajectories(traj, gene_names, pathways)
-        reg_scores[reg] = {
-            p: float(np.mean(acts[p]["norm_activity"])) for p in pathways
-        }
+        raw_acts[reg] = compute_pathway_activity_trajectories(traj, gene_names, pathways)
+
+    # Compute shared activity normalized by global min and max across ALL regions for each pathway
+    global_min_max = {}
+    for pw in pathways:
+        all_trajs = [
+            raw_acts[reg][pw]["mean_trajectory"]
+            for reg in regional_trajectories
+            if pw in raw_acts[reg] and len(raw_acts[reg][pw]["mean_trajectory"]) > 0
+        ]
+        if all_trajs:
+            g_min = min(float(np.min(vals)) for vals in all_trajs)
+            g_max = max(float(np.max(vals)) for vals in all_trajs)
+            g_ptp = max(g_max - g_min, 1e-8)
+        else:
+            g_min, g_ptp = 0.0, 1.0
+        global_min_max[pw] = (g_min, g_ptp)
+
+    reg_scores = {}
+    for reg in regional_trajectories:
+        reg_scores[reg] = {}
+        for pw in pathways:
+            if pw in raw_acts[reg]:
+                mean_traj = raw_acts[reg][pw]["mean_trajectory"]
+                g_min, g_ptp = global_min_max[pw]
+                shared_act = (mean_traj - g_min) / g_ptp
+                reg_scores[reg][pw] = float(np.mean(shared_act))
+            else:
+                reg_scores[reg][pw] = 0.0
 
     hypotheses = {}
 
     # Check HIP vs CBC for LTP
     if "HIP" in reg_scores and "CBC" in reg_scores:
-        hip_ltp = reg_scores["HIP"].get("long_term_potentiation", 0.0)
-        cbc_ltp = reg_scores["CBC"].get("long_term_potentiation", 0.0)
-        hip_ltd = reg_scores["HIP"].get("long_term_depression", 0.0)
-        cbc_ltd = reg_scores["CBC"].get("long_term_depression", 0.0)
+        hip_ltp_mean = reg_scores["HIP"].get("long_term_potentiation", 0.0)
+        cbc_ltp_mean = reg_scores["CBC"].get("long_term_potentiation", 0.0)
+        hip_ltd_mean = reg_scores["HIP"].get("long_term_depression", 0.0)
+        cbc_ltd_mean = reg_scores["CBC"].get("long_term_depression", 0.0)
 
-        hypotheses["hip_ltp_greater_than_cbc"] = bool(hip_ltp >= cbc_ltp * 0.95)
+        hip_vs_cbc_ltp_ratio = float(hip_ltp_mean / max(cbc_ltp_mean, 1e-4))
+        hip_vs_cbc_ltp_diff = float(hip_ltp_mean - cbc_ltp_mean)
+
+        hypotheses["hip_ltp_greater_than_cbc"] = bool(hip_ltp_mean >= cbc_ltp_mean * 0.95)
         hypotheses["cbc_ltd_prominent_relative_to_ltp"] = bool(
-            (cbc_ltd / max(cbc_ltp, 1e-4)) >= (hip_ltd / max(hip_ltp, 1e-4))
+            (cbc_ltd_mean / max(cbc_ltp_mean, 1e-4)) >= (hip_ltd_mean / max(hip_ltp_mean, 1e-4))
         )
-        hypotheses["hip_ltp_score"] = hip_ltp
-        hypotheses["cbc_ltp_score"] = cbc_ltp
-        hypotheses["hip_ltd_score"] = hip_ltd
-        hypotheses["cbc_ltd_score"] = cbc_ltd
+        hypotheses["hip_ltp_score"] = hip_ltp_mean
+        hypotheses["cbc_ltp_score"] = cbc_ltp_mean
+        hypotheses["hip_ltd_score"] = hip_ltd_mean
+        hypotheses["cbc_ltd_score"] = cbc_ltd_mean
+        hypotheses["hip_ltp_mean"] = hip_ltp_mean
+        hypotheses["cbc_ltp_mean"] = cbc_ltp_mean
+        hypotheses["hip_vs_cbc_ltp_ratio"] = hip_vs_cbc_ltp_ratio
+        hypotheses["hip_vs_cbc_ltp_diff"] = hip_vs_cbc_ltp_diff
 
     # Check DFC vs CBC for Dopaminergic synapse
     pfc_key = "DFC" if "DFC" in reg_scores else ("MFC" if "MFC" in reg_scores else None)
     if pfc_key and "CBC" in reg_scores:
-        pfc_dopa = reg_scores[pfc_key].get("dopaminergic_synapse", 0.0)
-        cbc_dopa = reg_scores["CBC"].get("dopaminergic_synapse", 0.0)
-        hypotheses["pfc_dopa_greater_than_cbc"] = bool(pfc_dopa >= cbc_dopa * 0.9)
-        hypotheses["pfc_dopa_score"] = pfc_dopa
-        hypotheses["cbc_dopa_score"] = cbc_dopa
+        dfc_dopa_mean = reg_scores[pfc_key].get("dopaminergic_synapse", 0.0)
+        cbc_dopa_mean = reg_scores["CBC"].get("dopaminergic_synapse", 0.0)
+        dfc_vs_cbc_dopamine_ratio = float(dfc_dopa_mean / max(cbc_dopa_mean, 1e-4))
+        dfc_vs_cbc_dopamine_diff = float(dfc_dopa_mean - cbc_dopa_mean)
+
+        hypotheses["pfc_dopa_greater_than_cbc"] = bool(dfc_dopa_mean >= cbc_dopa_mean * 0.9)
+        hypotheses["pfc_dopa_score"] = dfc_dopa_mean
+        hypotheses["cbc_dopa_score"] = cbc_dopa_mean
+        hypotheses["dfc_dopa_mean"] = dfc_dopa_mean
+        hypotheses["cbc_dopa_mean"] = cbc_dopa_mean
+        hypotheses["dfc_vs_cbc_dopamine_ratio"] = dfc_vs_cbc_dopamine_ratio
+        hypotheses["dfc_vs_cbc_dopamine_diff"] = dfc_vs_cbc_dopamine_diff
 
     return {
         "regional_pathway_scores": reg_scores,
@@ -401,11 +445,23 @@ def identify_plasticity_bifurcation_drivers(
     acts_b0 = compute_pathway_activity_trajectories(b0_2d, gene_names, pathways)
     acts_b1 = compute_pathway_activity_trajectories(b1_2d, gene_names, pathways)
 
+    t_span = float(t_grid[-1] - t_grid[0])
+    late_cutoff = 50.0 if float(np.max(t_grid)) > 2.0 else (float(t_grid[0]) + 0.7 * t_span)
+    late_mask = t_grid >= late_cutoff
+
     pathway_divergence = {}
     for p_name in pathways:
-        diff = np.abs(
-            acts_b0[p_name]["norm_activity"] - acts_b1[p_name]["norm_activity"]
-        )
+        b0_raw = acts_b0[p_name]["mean_trajectory"]
+        b1_raw = acts_b1[p_name]["mean_trajectory"]
+        joint_min = min(float(np.min(b0_raw)), float(np.min(b1_raw)))
+        joint_span = max(float(np.max(b0_raw)), float(np.max(b1_raw))) - joint_min + 1e-8
+        b0_shared = (b0_raw - joint_min) / joint_span
+        b1_shared = (b1_raw - joint_min) / joint_span
+
+        diff = np.abs(b0_shared - b1_shared)
+        l2_div = float(np.sqrt(np.mean((b0_shared - b1_shared) ** 2)))
+        late_gap = float(np.mean(diff[late_mask])) if np.any(late_mask) else float(np.mean(diff))
+
         div_indices = np.where(diff >= divergence_threshold)[0]
         earliest_t = (
             float(t_grid[div_indices[0]]) if len(div_indices) > 0 else np.nan
@@ -414,6 +470,8 @@ def identify_plasticity_bifurcation_drivers(
         pathway_divergence[p_name] = {
             "earliest_divergence_age": earliest_t,
             "max_divergence_magnitude": max_diff,
+            "l2_divergence": l2_div,
+            "late_life_gap": late_gap,
         }
 
     # Gene-level divergence for plasticity genes

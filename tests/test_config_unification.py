@@ -76,6 +76,8 @@ LEGACY_MAPPING = {
     "gam.interval_alpha": "gam.interval_alpha",
     "node.swd_num_projections": "node.swd_projections",
     "node.sde_num_samples": "node.sde_num_samples",
+    "ot.epsilon": "ot.sinkhorn_eps",
+    "ot.n_bins": "ot.num_bins",
 }
 
 IGNORE_KEYS = [
@@ -95,7 +97,7 @@ def test_config_exhaustive(config_path):
     flat_raw = flatten_dict(raw)
 
     for full_key, expected_val in flat_raw.items():
-        if any(full_key.startswith(ik) for ik in IGNORE_KEYS):
+        if any(full_key.startswith(ik) for ik in IGNORE_KEYS) or full_key.endswith("._comment"):
             continue
 
         target_path = LEGACY_MAPPING.get(full_key, full_key)
@@ -120,7 +122,6 @@ def test_config_exhaustive(config_path):
                 f"      File value: {expected_val}\n"
                 f"      Config value: {actual_val}"
             )
-    return True
 
 if __name__ == "__main__":
     configs = get_all_configs()
@@ -129,7 +130,8 @@ if __name__ == "__main__":
     errors = []
     for c in configs:
         try:
-            if test_config_exhaustive(c): passed += 1
+            test_config_exhaustive(c)
+            passed += 1
         except Exception as e:
             errors.append(f"{c}: {e}")
             print(f"  [FAILED] {c}: {e}")

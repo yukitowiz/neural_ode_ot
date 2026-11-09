@@ -15,7 +15,9 @@ from experiments.tools.go_enrichment_analyzer import (
 
 
 def run_downstream_analysis(
-    results_dir: str, adata_path: str = "./data/brain_aging_integrated_filtered.h5ad"
+    results_dir: str,
+    adata_path: str | None = "./data/brain_aging_integrated_filtered.h5ad",
+    var_names: list[str] | None = None,
 ):
     logger = logging.getLogger("DownstreamAnalysis")
     logger.setLevel(logging.INFO)
@@ -23,18 +25,7 @@ def run_downstream_analysis(
     downstream_dir = os.path.join(results_dir, "downstream_analysis")
     os.makedirs(downstream_dir, exist_ok=True)
 
-    logger.info("Loading anndata for gene names...")
-    adata = sc.read_h5ad(adata_path)
-    var_names = adata.var_names.tolist()
-
-    # 1. Load plasticity markers
-    markers_file = "./data/known_plasticity_markers.json"
-    with open(markers_file, "r") as f:
-        marker_data = json.load(f)
-    plasticity_markers = marker_data.get("categories", {}).get("plasticity", [])
-    target_markers = set([m for m in plasticity_markers if m in var_names])
-
-    # 2. Load cluster labels from the results directory
+    # 1. Load cluster labels from the results directory
     kinematics_dir = os.path.join(results_dir, "plots", "kinematics")
     pkl_files = glob.glob(os.path.join(kinematics_dir, "cluster_labels_dyn_*.pkl"))
     if not pkl_files:
@@ -43,6 +34,42 @@ def run_downstream_analysis(
 
     with open(pkl_files[0], "rb") as f:
         cluster_labels = pickle.load(f)
+
+    n_genes = len(cluster_labels)
+
+    # Resolve gene_names
+    if var_names is not None:
+        gene_names = np.asarray(var_names).tolist()
+    elif adata_path is not None and os.path.exists(adata_path):
+        logger.info("Loading anndata for gene names...")
+        try:
+            adata = sc.read_h5ad(adata_path)
+            gene_names = np.asarray(adata.var_names.values).tolist()
+        except Exception as e:
+            logger.warning(f"Failed to read {adata_path}: {e}, falling back to dummy gene names.")
+            gene_names = [f"Gene_{i}" for i in range(n_genes)]
+    else:
+        logger.warning(
+            f"No var_names provided and adata_path '{adata_path}' does not exist, falling back to dummy gene names."
+        )
+        gene_names = [f"Gene_{i}" for i in range(n_genes)]
+
+    if len(gene_names) > n_genes:
+        gene_names = gene_names[:n_genes]
+    elif len(gene_names) < n_genes:
+        gene_names = gene_names + [f"Gene_{i}" for i in range(len(gene_names), n_genes)]
+
+    # 2. Load plasticity markers
+    markers_file = "./data/known_plasticity_markers.json"
+    target_markers = set()
+    if os.path.exists(markers_file):
+        try:
+            with open(markers_file, "r") as f:
+                marker_data = json.load(f)
+            plasticity_markers = marker_data.get("categories", {}).get("plasticity", [])
+            target_markers = set([m for m in plasticity_markers if m in gene_names])
+        except Exception as e:
+            logger.warning(f"Failed to load plasticity markers from {markers_file}: {e}")
 
     # 3. Analyze all clusters and annotate them
     cluster_annotations = []
@@ -58,7 +85,7 @@ def run_downstream_analysis(
             continue  # Skip noise
 
         cluster_genes = [
-            var_names[i]
+            gene_names[i]
             for i, label in enumerate(cluster_labels)
             if label == cluster_id
         ]

@@ -209,8 +209,42 @@ def aggregate_cluster_sindy_matrix(
     return matrix
 
 
+def fit_sindy(
+    x: np.ndarray,
+    t: np.ndarray | float | None = None,
+    threshold: float = 1e-3,
+    alpha: float = 0.05,
+    degree: int = 2,
+    include_interaction: bool = False,
+    feature_names: list[str] | None = None,
+    differentiation_method: Any | None = None,
+) -> ps.SINDy:
+    """Fit a PySINDy model to trajectory data."""
+    if t is None:
+        t = np.arange(x.shape[0])
+    poly = ps.PolynomialLibrary(
+        degree=degree, include_interaction=include_interaction
+    )
+    optimizer = ps.STLSQ(threshold=threshold, alpha=alpha, max_iter=100)
+    kwargs: dict[str, Any] = {
+        "optimizer": optimizer,
+        "feature_library": poly,
+    }
+    if feature_names is not None:
+        kwargs["feature_names"] = feature_names
+    if differentiation_method is not None:
+        kwargs["differentiation_method"] = differentiation_method
+
+    model = ps.SINDy(**kwargs)
+    model.fit(x, t=t)
+    return model
+
+
 def sindy_grid_search(
-    x: np.ndarray, cfg=None, thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4)
+    x: np.ndarray,
+    cfg=None,
+    thresholds: tuple[float, ...] = (1e-2, 1e-3, 1e-4),
+    t: np.ndarray | float | None = None,
 ):
     logger.info(
         "Starting SINDy grid search: x.shape=%s thresholds=%s", x.shape, thresholds
@@ -220,7 +254,7 @@ def sindy_grid_search(
     diagnostics = []
 
     # Default time array if not provided
-    t = np.arange(x.shape[0])
+    t_val = t if t is not None else np.arange(x.shape[0])
 
     # Use default degree and include_interaction if cfg not provided
     degree = cfg.degree if cfg and hasattr(cfg, "degree") else 2
@@ -229,21 +263,23 @@ def sindy_grid_search(
         if cfg and hasattr(cfg, "include_interaction")
         else False
     )
+    alpha = cfg.alpha if cfg and hasattr(cfg, "alpha") else 0.05
 
     for th in tqdm(thresholds, desc="SINDy Grid Search"):
         logger.info("SINDy grid search trial start: threshold=%s", th)
         start = time.perf_counter()
-        poly = ps.PolynomialLibrary(
-            degree=degree, include_interaction=include_interaction
-        )
 
         try:
-            model = ps.SINDy(
-                optimizer=ps.STLSQ(threshold=th, max_iter=100), feature_library=poly
+            model = fit_sindy(
+                x,
+                t=t_val,
+                threshold=th,
+                alpha=alpha,
+                degree=degree,
+                include_interaction=include_interaction,
             )
-            model.fit(x, t=t)
             score = (
-                float(model.score(x, t=t)) if hasattr(model, "score") else float("nan")
+                float(model.score(x, t=t_val)) if hasattr(model, "score") else float("nan")
             )
             elapsed = time.perf_counter() - start
             logger.info(

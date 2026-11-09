@@ -86,6 +86,12 @@ class DataConfig:
     target_region: str | None = None
     retain_unique_regions: bool = False
     min_cells_per_region: int = 50
+    split_strategy: str = "none"  # "none", "age_window", "donor_holdout", "donor_kfold"
+    holdout_windows: list[list[float]] = field(default_factory=list)
+    donor_column: str = "donor_id"
+    donor_holdout_frac: float = 0.2
+    cv_n_folds: int = 5
+    cv_fold_index: int = 0
 
 @dataclass
 class AutoencoderConfig:
@@ -153,6 +159,8 @@ class NodeConfig:
     branch_age: float = 45.0             # 分岐初期年齢 (years)
     learnable_branch_age: bool = True    # データから分岐年齢を学習するかどうか
     branch_transition_width: float = 5.0
+    branch_age_lr_scale: float = 6.0
+    branch_gate_reg: float = 0.05
     sb_diffusion_scale: float = 0.05
     sb_bridge_type: str = "standard"     # "standard", "normalized", "unit"
     sb_bridge_dt_ref: float = 4.0
@@ -172,6 +180,17 @@ class TCAConfig:
     enabled: bool = False
     w_prop_path: str | None = None
     target_cell_type: str | None = None
+
+
+@dataclass
+class DeconvolutionConfig:
+    enabled: bool = False
+    mode: str = "none"  # "none", "residualize_proportions", "condition_proportions"
+    ref_age_min: float = 20.0
+    ref_age_max: float = 30.0
+    ridge_alpha: float = 1.0
+    num_age_bins: int = 15
+    marker_json_path: str | None = None
 
 
 @dataclass
@@ -228,6 +247,14 @@ class GRNConfig:
     run_decoupler: bool = True
     run_gsea: bool = True
     gsea_top_n: int = 200
+    prior_enrichment_audit: bool = False
+    prior_top_k: int = 50
+    prior_permutations: int = 1000
+    insilico_perturbation: bool = False
+    perturbation_age: float = 40.0
+    perturbation_top_tfs: int = 10
+    perturbation_young_min: float = 20.0
+    perturbation_young_max: float = 30.0
 
 
 @dataclass
@@ -359,6 +386,7 @@ class Config:
     plots: PlotConfig = field(default_factory=PlotConfig)
     grn: GRNConfig = field(default_factory=GRNConfig)
     tca: TCAConfig = field(default_factory=TCAConfig)
+    deconv: DeconvolutionConfig = field(default_factory=DeconvolutionConfig)
     binn: BINNConfig = field(default_factory=BINNConfig)
     gam: GAMConfig = field(default_factory=GAMConfig)
     dreamlet: DreamletConfig = field(default_factory=DreamletConfig)
@@ -390,10 +418,27 @@ def _read_structured(path: str) -> dict[str, Any]:
     return data or {}
 
 
+def _strip_comments(d: Any) -> Any:
+    if isinstance(d, dict):
+        return {k: _strip_comments(v) for k, v in d.items() if k != "_comment"}
+    return d
+
+
 def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    # 0. pop metadata keys that are not in Config
-    payload.pop("name", None)
-    payload.pop("notes", None)
+    payload = _strip_comments(payload)
+
+    # 0. pop metadata / manifest keys that are not in Config
+    for meta_key in (
+        "name",
+        "notes",
+        "run_tags",
+        "comparison",
+        "evaluation",
+        "phase3",
+        "tier2_experiments",
+        "tier3_experiments",
+    ):
+        payload.pop(meta_key, None)
 
     # 1. gene_filtering block -> data.filtering
     if "gene_filtering" in payload:
@@ -465,11 +510,20 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if "ot_num_bins" in t:
             ot["num_bins"] = t["ot_num_bins"]
 
-    # 4. node sub-block internal mappings
-    if "node" in payload:
+    # 4. node & ot sub-block internal mappings
+    if "node" in payload and isinstance(payload["node"], dict):
         n = payload["node"]
         if "swd_num_projections" in n:
             n["swd_projections"] = n.pop("swd_num_projections")
+
+    if "ot" in payload and isinstance(payload["ot"], dict):
+        ot_blk = payload["ot"]
+        if "epsilon" in ot_blk:
+            ot_blk.setdefault("sinkhorn_eps", ot_blk.pop("epsilon"))
+            ot_blk.pop("epsilon", None)
+        if "n_bins" in ot_blk:
+            ot_blk.setdefault("num_bins", ot_blk.pop("n_bins"))
+            ot_blk.pop("n_bins", None)
 
     # 5. legacy model block mapping (e.g. model: type: gam)
     if "model" in payload and isinstance(payload["model"], dict):
@@ -482,6 +536,10 @@ def _normalize_legacy_payload(payload: dict[str, Any]) -> dict[str, Any]:
         if "output_dir" in payload["outputs"]:
             out_d = payload["outputs"].pop("output_dir")
             payload.setdefault("output_dir", out_d)
+        valid_out_fields = {f.name for f in dataclasses.fields(OutputConfig)}
+        payload["outputs"] = {
+            k: v for k, v in payload["outputs"].items() if k in valid_out_fields
+        }
 
     return payload
 

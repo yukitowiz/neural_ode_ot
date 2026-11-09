@@ -67,13 +67,18 @@ from pipeline.core import (
     build_ot_trajectory_highres,
     load_data,
 )
-from pipeline.core.ot import compute_binned_ot_couplings
+from pipeline.core.ot import (
+    compute_binned_ot_couplings,
+    transform_to_log_age,
+    inverse_log_age,
+)
 from pipeline.core.models import (
     ConditionedODERunner,
     train_autoencoder,
     train_node,
     train_flow_matching,
     simulate_sde,
+    NeuralSDE,
     BranchedVectorFieldNet,
     TimeAwareTransformer,
     TimeAwareAutoencoder,
@@ -252,6 +257,7 @@ def _sample_node_predictions(
     branch_idx: int = 0,
     is_sde: bool = False,
     sigma: float = 0.05,
+    max_dt: float | None = None,
 ) -> torch.Tensor:
     """MC-Dropout sampling or SDE stochastic sampling. Returns [n_samples, T, cells, zdim]."""
     node_vf.train()  # enable dropout
@@ -268,6 +274,7 @@ def _sample_node_predictions(
                     sigma=sigma,
                     condition=conditions,
                     device=device,
+                    max_dt=max_dt,
                 )
             else:
                 if hasattr(node_vf, "branch_vfs"):
@@ -277,11 +284,26 @@ def _sample_node_predictions(
                     else:
                         runner = lambda t, z: node_vf(t, z, branch_idx=branch_idx)
                 elif conditions is not None:
-                    runner = ConditionedODERunner(node_vf, conditions.to(device))
+                    cond_dev = conditions.to(device)
+                    if getattr(node_vf, "condition_dim", None) is not None:
+                        runner = lambda t, z: (
+                            node_vf.drift(t, z, condition=cond_dev)
+                            if hasattr(node_vf, "drift")
+                            else node_vf(t, z, condition=cond_dev)
+                        )
+                    else:
+                        runner = ConditionedODERunner(node_vf, cond_dev)
+                elif hasattr(node_vf, "drift"):
+                    runner = lambda t, z: node_vf.drift(t, z)
                 else:
                     runner = node_vf
+                ode_options = {"step_size": float(max_dt)} if max_dt is not None else None
                 pred_z = odeint(
-                    runner, z0_noisy.to(device), t_continuous.to(device), method="rk4"
+                    runner,
+                    z0_noisy.to(device),
+                    t_continuous.to(device),
+                    method="rk4",
+                    options=ode_options,
                 )
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
@@ -623,6 +645,114 @@ class NeuralODEPipeline:
                 except Exception as e:
                     self.logger.warning(f"TCA integration failed: {e}")
 
+        # --- Pillar B: Native Cell-Type Proportion Residualization / Conditioning ---
+        deconv_cfg = getattr(self.cfg, "deconv", None)
+        deconv_mode = (
+            str(getattr(deconv_cfg, "mode", "none") or "none").lower().strip()
+            if (deconv_cfg is not None and getattr(deconv_cfg, "enabled", False))
+            else "none"
+        )
+        base_region_conditions_train = (
+            conditions_train.clone() if conditions_train is not None else None
+        )
+        deconv_w_ref: Optional[np.ndarray] = None
+        deconv_comp_var_frac: Optional[float] = None
+        deconv_raw_x_train: Optional[np.ndarray] = None
+        counterfactual_mean_x: Optional[np.ndarray] = None
+        counterfactual_mean_b1: Optional[np.ndarray] = None
+
+        if deconv_mode != "none":
+            from pipeline.core.deconvolution import (
+                compute_counterfactual_clamped_conditions,
+                estimate_celltype_proportions,
+                residualize_celltype_within_age_bins,
+            )
+
+            self.logger.info(
+                f"Running Cell-Type Deconvolution Ablation (mode={deconv_mode})"
+            )
+            custom_markers = None
+            marker_json_p = getattr(deconv_cfg, "marker_json_path", None)
+            if marker_json_p and os.path.exists(marker_json_p):
+                with open(marker_json_p, "r", encoding="utf-8") as mf:
+                    custom_markers = json.load(mf)
+
+            w_train_np, ct_names = estimate_celltype_proportions(
+                x_train.numpy(), list(adata_train.var_names), markers=custom_markers
+            )
+            adata_train.obsm["cell_type_proportions"] = w_train_np
+            pd.DataFrame(
+                w_train_np, index=adata_train.obs_names, columns=ct_names
+            ).to_csv(os.path.join(out_dir, "estimated_celltype_proportions.csv"))
+
+            ref_win = (
+                float(getattr(deconv_cfg, "ref_age_min", 20.0)),
+                float(getattr(deconv_cfg, "ref_age_max", 30.0)),
+            )
+
+            if deconv_mode == "residualize_proportions":
+                deconv_raw_x_train = x_train.numpy().copy()
+                res_dec = residualize_celltype_within_age_bins(
+                    expr=deconv_raw_x_train,
+                    ages=t_train.numpy(),
+                    proportions=w_train_np,
+                    num_bins=int(getattr(deconv_cfg, "num_age_bins", 15)),
+                    ref_age_window=ref_win,
+                    ridge_alpha=float(getattr(deconv_cfg, "ridge_alpha", 1.0)),
+                )
+                deconv_comp_var_frac = float(res_dec["compositional_variance_fraction"])
+                deconv_w_ref = res_dec["w_ref"]
+                x_train = torch.tensor(res_dec["expr_intrinsic"], dtype=torch.float32)
+                adata_train.X = res_dec["expr_intrinsic"].copy()
+                if len(x_test) > 0:
+                    w_test_np, _ = estimate_celltype_proportions(
+                        x_test.numpy(),
+                        list(adata_test.var_names),
+                        markers=custom_markers,
+                    )
+                    comp_test = (
+                        w_test_np - res_dec["w_ref"][None, :]
+                    ) @ res_dec["B_within"]
+                    x_test_intr = (x_test.numpy() - comp_test).astype(np.float32)
+                    x_test = torch.tensor(x_test_intr, dtype=torch.float32)
+                    adata_test.X = x_test_intr.copy()
+                self.logger.info(
+                    f"Within-age-bin cell-type residualization complete: compositional_variance_fraction={deconv_comp_var_frac:.4f}"
+                )
+            elif deconv_mode == "condition_proportions":
+                base_reg_np = (
+                    conditions_train.numpy() if conditions_train is not None else None
+                )
+                c_obs_np, _, w_ref_np = compute_counterfactual_clamped_conditions(
+                    base_reg_np,
+                    w_train_np,
+                    t_train.numpy(),
+                    ref_age_window=ref_win,
+                )
+                conditions_train = torch.tensor(c_obs_np, dtype=torch.float32)
+                deconv_w_ref = w_ref_np
+                self.cfg.ae.use_condition = True
+                self.cfg.node.use_condition = True
+                if len(x_test) > 0:
+                    w_test_np, _ = estimate_celltype_proportions(
+                        x_test.numpy(),
+                        list(adata_test.var_names),
+                        markers=custom_markers,
+                    )
+                    base_reg_te = (
+                        conditions_test.numpy()
+                        if conditions_test is not None
+                        else None
+                    )
+                    if base_reg_te is not None:
+                        c_te_np = np.concatenate([base_reg_te, w_test_np], axis=1)
+                    else:
+                        c_te_np = w_test_np
+                    conditions_test = torch.tensor(c_te_np, dtype=torch.float32)
+                self.logger.info(
+                    f"Conditioned model augmented with {len(ct_names)} cell-type proportions (total cond_dim={conditions_train.shape[1]})"
+                )
+
         checkpoint_dir = os.path.join(out_dir, "checkpoints")
         Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
         pred_x_file = os.path.join(checkpoint_dir, "pred_x_samples.pt")
@@ -667,6 +797,7 @@ class NeuralODEPipeline:
                 )
                 self.logger.info(f"Autoencoder trained: z_train.shape={z_train.shape}")
 
+            t_min_train_val = float(t_train.min().item())
             if node_mtype in ("log_poly", "dreamlet", "nature2026"):
                 backend = getattr(self.cfg.dreamlet, "backend", "dreamlet" if node_mtype == "dreamlet" else "log_poly")
                 self.logger.info(
@@ -717,6 +848,7 @@ class NeuralODEPipeline:
                     reg_m=self.cfg.ot.reg_m,
                     time_space=getattr(self.cfg.node, "time_space", getattr(self.cfg.ot, "time_space", "linear")),
                     log_time_offset=getattr(self.cfg.node, "log_time_offset", getattr(self.cfg.ot, "log_time_offset", 1.0)),
+                    t_min_ref=t_min_train_val,
                 )
                 self.logger.info(
                     f"Training Vector Field with Flow Matching (trajectory_mode={self.cfg.node.trajectory_mode})"
@@ -728,6 +860,7 @@ class NeuralODEPipeline:
                     device=self.cfg.device,
                     conditions=conditions_train,
                     return_history=True,
+                    t_min_ref=t_min_train_val,
                 )
                 ot_trajs = [torch.tensor(couplings[0][0], dtype=torch.float32)]
                 c_binned_0 = (
@@ -752,6 +885,7 @@ class NeuralODEPipeline:
                     smooth=self.cfg.ot.smooth,
                     time_space=getattr(self.cfg.ot, "time_space", "linear"),
                     log_time_offset=getattr(self.cfg.ot, "log_time_offset", 1.0),
+                    t_min_ref=t_min_train_val,
                 )
 
                 self.logger.info(f"Training {self.cfg.node.model_type.upper()}")
@@ -763,6 +897,7 @@ class NeuralODEPipeline:
                     self.cfg.device,
                     conditions=c_binned_0,
                     return_history=True,
+                    t_min_ref=t_min_train_val,
                 )
 
             # Save model checkpoints
@@ -901,25 +1036,76 @@ class NeuralODEPipeline:
                     knot_strategy=getattr(self.cfg.gam, "knot_strategy", "quantile"),
                     penalty_type=getattr(self.cfg.gam, "penalty_type", "ridge"),
                 )
-            elif is_branched:
+            node_pt = os.path.join(load_dir, "node_model.pt")
+            if is_branched:
                 cond_dim = (
                     conditions_train.shape[1]
                     if (getattr(self.cfg.node, "use_condition", False) and conditions_train is not None)
                     else None
                 )
-                node_model = BranchedVectorFieldNet(
-                    latent_dim,
-                    num_branches=self.cfg.node.num_branches,
-                    branch_age=self.cfg.node.branch_age,
-                    transition_width=self.cfg.node.branch_transition_width,
-                    dropout_p=self.cfg.node.dropout_p,
-                    condition_dim=cond_dim,
-                )
+                if getattr(self.cfg.node, "time_space", "linear") == "log":
+                    saved_t_min = float(t_train.min().item())
+                    if os.path.exists(node_pt):
+                        try:
+                            sd_peek = torch.load(node_pt, map_location=self.cfg.device, weights_only=False)
+                            if isinstance(sd_peek, dict) and "_t_min_ref" in sd_peek:
+                                saved_t_min = float(sd_peek["_t_min_ref"].item())
+                        except Exception:
+                            pass
+                    log_off = float(getattr(self.cfg.node, "log_time_offset", 1.0))
+                    b_init_arr, _ = transform_to_log_age(
+                        np.array([float(self.cfg.node.branch_age)]),
+                        offset=log_off,
+                        t_min=saved_t_min,
+                    )
+                    b_hi, _ = transform_to_log_age(
+                        np.array([float(self.cfg.node.branch_age) + 0.5 * float(self.cfg.node.branch_transition_width)]),
+                        offset=log_off,
+                        t_min=saved_t_min,
+                    )
+                    b_lo, _ = transform_to_log_age(
+                        np.array([max(saved_t_min, float(self.cfg.node.branch_age) - 0.5 * float(self.cfg.node.branch_transition_width))]),
+                        offset=log_off,
+                        t_min=saved_t_min,
+                    )
+                    init_b_age = float(b_init_arr[0])
+                    init_t_width = max(float(b_hi[0] - b_lo[0]), 0.15)
+                    node_model = BranchedVectorFieldNet(
+                        latent_dim,
+                        num_branches=self.cfg.node.num_branches,
+                        branch_age=init_b_age,
+                        learnable_branch_age=getattr(self.cfg.node, "learnable_branch_age", True),
+                        transition_width=init_t_width,
+                        dropout_p=self.cfg.node.dropout_p,
+                        condition_dim=cond_dim,
+                        t_min_ref=saved_t_min,
+                    )
+                else:
+                    node_model = BranchedVectorFieldNet(
+                        latent_dim,
+                        num_branches=self.cfg.node.num_branches,
+                        branch_age=self.cfg.node.branch_age,
+                        learnable_branch_age=getattr(self.cfg.node, "learnable_branch_age", True),
+                        transition_width=self.cfg.node.branch_transition_width,
+                        dropout_p=self.cfg.node.dropout_p,
+                        condition_dim=cond_dim,
+                    )
             elif getattr(self.cfg.node, "model_type", "node") == "phoenix":
                 node_model = PHOENIX_ODEFunc(
                     num_genes=latent_dim,
                     hill_n=getattr(self.cfg.node, "hill_n", 2.0),
                     hill_k=getattr(self.cfg.node, "hill_k", 1.0),
+                )
+            elif node_mtype == "sde":
+                cond_dim = (
+                    conditions_train.shape[1]
+                    if (getattr(self.cfg.node, "use_condition", False) and conditions_train is not None)
+                    else None
+                )
+                node_model = NeuralSDE(
+                    latent_dim=latent_dim,
+                    dropout_p=self.cfg.node.dropout_p,
+                    condition_dim=cond_dim,
                 )
             elif (
                 getattr(self.cfg.node, "use_condition", False)
@@ -933,13 +1119,13 @@ class NeuralODEPipeline:
             else:
                 node_model = VectorFieldNet(latent_dim, self.cfg.node.dropout_p)
 
-            node_pt = os.path.join(load_dir, "node_model.pt")
             if os.path.exists(node_pt):
-                node_model.load_state_dict(
-                    torch.load(
-                        node_pt, map_location=self.cfg.device, weights_only=False
-                    )
-                )
+                sd = torch.load(node_pt, map_location=self.cfg.device, weights_only=False)
+                if isinstance(sd, dict):
+                    for k, v in node_model.state_dict().items():
+                        if k.endswith("_t_min_ref") and k not in sd:
+                            sd[k] = v
+                node_model.load_state_dict(sd)
             else:
                 self.logger.warning(f"Could not find {node_pt}")
             node_model.to(self.cfg.device)
@@ -959,8 +1145,10 @@ class NeuralODEPipeline:
                         (
                             TimeAwareAutoencoder,
                             TimeAwareTransformer,
+                            TimeAwareMLPAutoencoder,
                             ConditionedTimeAwareAutoencoder,
                             ConditionedTimeAwareTransformer,
+                            ConditionedTimeAwareMLPAutoencoder,
                         ),
                     )
                     xt = x_train.to(self.cfg.device)
@@ -1013,6 +1201,7 @@ class NeuralODEPipeline:
                     smooth=self.cfg.ot.smooth,
                     time_space=getattr(self.cfg.ot, "time_space", "linear"),
                     log_time_offset=getattr(self.cfg.ot, "log_time_offset", 1.0),
+                    t_min_ref=float(node_model._t_min_ref.item()) if hasattr(node_model, "_t_min_ref") else float(t_train.min().item()),
                 )
 
         # ------------------------------------------------------------------
@@ -1053,7 +1242,7 @@ class NeuralODEPipeline:
                     gene_names=list(adata_train.var_names),
                     donor_ids=donor_ids,
                 )
-                if node_mtype in ("log_poly", "dreamlet", "nature2026"):
+                if node_mtype in ("gam", "log_poly", "dreamlet", "nature2026"):
                     fit_kwargs["refit"] = getattr(self.cfg.stages, "train_models", True)
                 mean_pred_x_np, std_pred_x_np, pred_x_train_np, pred_z_samples = node_model.fit_and_predict(**fit_kwargs)
                 if getattr(self.cfg.stages, "train_models", True) and hasattr(node_model, "state_dict"):
@@ -1076,23 +1265,41 @@ class NeuralODEPipeline:
                     "branched_sb",
                 )
                 is_sde = (
-                    getattr(self.cfg.node, "trajectory_mode", "single")
-                    == "branched_sb"
+                    getattr(self.cfg.node, "trajectory_mode", "single") == "branched_sb"
+                    or node_mtype == "sde"
                 )
                 sigma = getattr(self.cfg.node, "sb_diffusion_scale", 0.05)
+
+                is_log_node = getattr(self.cfg.node, "time_space", "linear") == "log"
+                max_dt_integ = None
+                if is_log_node:
+                    log_off = float(getattr(self.cfg.node, "log_time_offset", 1.0))
+                    t_min_ref_val = (
+                        float(node_model._t_min_ref.item())
+                        if hasattr(node_model, "_t_min_ref")
+                        else float(t_train.min().item())
+                    )
+                    t_integ, _ = transform_to_log_age(
+                        t_continuous, offset=log_off, t_min=t_min_ref_val
+                    )
+                    t_integ_span = max(float(t_integ[-1].item() - t_integ[0].item()), 1e-3)
+                    max_dt_integ = t_integ_span / 200.0
+                else:
+                    t_integ = t_continuous
 
                 # c_binned_0 comes from OT alignment (initial snapshot donor conditions).
                 # Sample branch 0 (baseline trajectory)
                 pred_z_samples = _sample_node_predictions(
                     node_model,
                     ot_trajs[0],
-                    t_continuous,
+                    t_integ,
                     n_samples=self.cfg.mc_samples,
                     device=self.cfg.device,
                     conditions=c_binned_0,
                     branch_idx=0,
                     is_sde=is_sde,
                     sigma=sigma,
+                    max_dt=max_dt_integ,
                 )
 
                 pred_z_samples_b1 = None
@@ -1101,13 +1308,14 @@ class NeuralODEPipeline:
                     pred_z_samples_b1 = _sample_node_predictions(
                         node_model,
                         ot_trajs[0],
-                        t_continuous,
+                        t_integ,
                         n_samples=self.cfg.mc_samples,
                         device=self.cfg.device,
                         conditions=c_binned_0,
                         branch_idx=1,
                         is_sde=is_sde,
                         sigma=sigma,
+                        max_dt=max_dt_integ,
                     )
 
                 # ------------------------------------------------------------------
@@ -1116,7 +1324,8 @@ class NeuralODEPipeline:
                 self.logger.info("Decoding to expression space")
                 ae_model.eval()
 
-                def _decode_samples(z_samples):
+                def _decode_samples(z_samples, cond_override=None):
+                    c_dec = cond_override if cond_override is not None else c_binned_0
                     with torch.no_grad():
                         n_samp, T, n_cells, zdim = z_samples.shape
                         pred_x_list = []
@@ -1124,11 +1333,11 @@ class NeuralODEPipeline:
                             z_tensor = z_samples[s].to(self.cfg.device)
                             if (
                                 getattr(self.cfg.ae, "use_condition", False)
-                                and c_binned_0 is not None
+                                and c_dec is not None
                             ):
                                 T_steps = z_tensor.shape[0]
                                 c_expanded = (
-                                    c_binned_0.unsqueeze(0)
+                                    c_dec.unsqueeze(0)
                                     .expand(T_steps, -1, -1)
                                     .to(self.cfg.device)
                                 )
@@ -1145,6 +1354,58 @@ class NeuralODEPipeline:
                     else None
                 )
                 gam_std_pred_x = None
+
+                # Counterfactual composition-clamped rollout (Pillar B: condition_proportions)
+                if (
+                    deconv_mode == "condition_proportions"
+                    and deconv_w_ref is not None
+                    and c_binned_0 is not None
+                ):
+                    self.logger.info(
+                        "Sampling counterfactual trajectory clamped at young-adult cell-type proportions..."
+                    )
+                    k_ct = len(deconv_w_ref)
+                    c_binned_0_cf = c_binned_0.clone()
+                    c_binned_0_cf[:, -k_ct:] = torch.tensor(
+                        deconv_w_ref, dtype=torch.float32
+                    ).unsqueeze(0)
+                    pred_z_cf = _sample_node_predictions(
+                        node_model,
+                        ot_trajs[0],
+                        t_integ,
+                        n_samples=max(4, min(10, self.cfg.mc_samples)),
+                        device=self.cfg.device,
+                        conditions=c_binned_0_cf,
+                        branch_idx=0,
+                        is_sde=is_sde,
+                        sigma=sigma,
+                        max_dt=max_dt_integ,
+                    )
+                    counterfactual_mean_x = (
+                        _decode_samples(pred_z_cf, cond_override=c_binned_0_cf)
+                        .mean(dim=(0, 2))
+                        .cpu()
+                        .numpy()
+                    )
+                    if is_branched and self.cfg.node.num_branches > 1:
+                        pred_z_cf_b1 = _sample_node_predictions(
+                            node_model,
+                            ot_trajs[0],
+                            t_integ,
+                            n_samples=max(4, min(10, self.cfg.mc_samples)),
+                            device=self.cfg.device,
+                            conditions=c_binned_0_cf,
+                            branch_idx=1,
+                            is_sde=is_sde,
+                            sigma=sigma,
+                            max_dt=max_dt_integ,
+                        )
+                        counterfactual_mean_b1 = (
+                            _decode_samples(pred_z_cf_b1, cond_override=c_binned_0_cf)
+                            .mean(dim=(0, 2))
+                            .cpu()
+                            .numpy()
+                        )
 
             checkpoint_data = {
                 "pred_z_samples": pred_z_samples.cpu(),
@@ -1167,6 +1428,14 @@ class NeuralODEPipeline:
                     self.cfg.node, "trajectory_mode", "single"
                 ),
             }
+            if counterfactual_mean_x is not None:
+                checkpoint_data["mean_pred_x_counterfactual_intrinsic"] = torch.tensor(
+                    counterfactual_mean_x, dtype=torch.float32
+                )
+            if counterfactual_mean_b1 is not None:
+                checkpoint_data["mean_pred_x_branch1_counterfactual_intrinsic"] = (
+                    torch.tensor(counterfactual_mean_b1, dtype=torch.float32)
+                )
 
             if pred_x_samples_b1 is not None:
                 checkpoint_data["pred_z_branch1"] = pred_z_samples_b1.cpu()
@@ -1175,6 +1444,9 @@ class NeuralODEPipeline:
                 ).cpu()
                 checkpoint_data["std_pred_x_branch1"] = pred_x_samples_b1.std(
                     dim=(0, 2)
+                ).cpu()
+                checkpoint_data["pred_x_node_branch1"] = pred_x_samples_b1.mean(
+                    dim=0
                 ).cpu()
                 del pred_x_samples_b1
 
@@ -1276,20 +1548,47 @@ class NeuralODEPipeline:
         mean_b1_np = None
         std_b0_np = None
         std_b1_np = None
+        pred_x_node_b1_np = None
         b_age = None
         if isinstance(checkpoint_data, dict):
+            cf_x = checkpoint_data.get("mean_pred_x_counterfactual_intrinsic", None)
+            cf_b1 = checkpoint_data.get("mean_pred_x_branch1_counterfactual_intrinsic", None)
+            if cf_x is not None and counterfactual_mean_x is None:
+                counterfactual_mean_x = (
+                    cf_x.numpy() if isinstance(cf_x, torch.Tensor) else np.asarray(cf_x)
+                )
+            if cf_b1 is not None and counterfactual_mean_b1 is None:
+                counterfactual_mean_b1 = (
+                    cf_b1.numpy() if isinstance(cf_b1, torch.Tensor) else np.asarray(cf_b1)
+                )
             mean_b1 = checkpoint_data.get("mean_pred_x_branch1", None)
             std_b0 = checkpoint_data.get("std_pred_x", None)
             std_b1 = checkpoint_data.get("std_pred_x_branch1", None)
+            pred_x_node_b1 = checkpoint_data.get("pred_x_node_branch1", None)
             mean_b1_np = mean_b1.numpy() if isinstance(mean_b1, torch.Tensor) else mean_b1
             std_b0_np = std_b0.numpy() if isinstance(std_b0, torch.Tensor) else std_b0
             std_b1_np = std_b1.numpy() if isinstance(std_b1, torch.Tensor) else std_b1
+            pred_x_node_b1_np = (
+                pred_x_node_b1.numpy()
+                if isinstance(pred_x_node_b1, torch.Tensor)
+                else pred_x_node_b1
+            )
             if mean_b1_np is not None:
-                b_age = (
+                raw_b_age = (
                     float(node_model.branch_age.item())
                     if hasattr(node_model, "branch_age")
                     else getattr(self.cfg.node, "branch_age", 45.0)
                 )
+                if getattr(self.cfg.node, "time_space", "linear") == "log" and hasattr(node_model, "branch_age"):
+                    log_off = float(getattr(self.cfg.node, "log_time_offset", 1.0))
+                    t_min_ref_val = (
+                        float(node_model._t_min_ref.item())
+                        if hasattr(node_model, "_t_min_ref")
+                        else float(t_train.min().item())
+                    )
+                    b_age = float(inverse_log_age(np.array([raw_b_age]), offset=log_off, t_min=t_min_ref_val)[0])
+                else:
+                    b_age = raw_b_age
                 self.logger.info(f"Learned / Effective Branching Age: {b_age:.1f} years")
 
         # Fail-fast check for branched trajectory mode
@@ -1327,57 +1626,192 @@ class NeuralODEPipeline:
 
         if getattr(self.cfg.stages, "evaluate_metrics", True):
             self.logger.info("Evaluating metrics on training data")
-            metrics = compute_all_metrics(pred_x_node, x_train.numpy())
+            x_train_np = x_train.numpy()
+            t_train_np = t_train.numpy()
+            t_cont_np = t_continuous.numpy()
+            metrics = compute_all_metrics(pred_x_node, x_train_np)
 
             if mean_pred_x is not None:
                 # Interpolate the predicted continuous trajectory to the exact ages of the full cell population
                 f_interp = interp1d(
-                    t_continuous.numpy(), mean_pred_x, axis=0, fill_value="extrapolate"
+                    t_cont_np, mean_pred_x, axis=0, fill_value="extrapolate"
                 )
-                pred_at_train = f_interp(t_train.numpy())  # [cells, genes]
-                traj_metrics = compute_trajectory_metrics(
-                    pred_at_train, x_train.numpy()
-                )
+                pred_at_train = f_interp(t_train_np)  # [cells, genes]
+                traj_metrics = compute_trajectory_metrics(pred_at_train, x_train_np)
                 metrics.update(traj_metrics)
 
+                num_eval_bins = getattr(self.cfg.ot, "num_bins", 15)
                 binned_metrics = compute_binned_trajectory_metrics(
                     mean_pred_x=mean_pred_x,
-                    t_continuous=t_continuous.numpy(),
-                    x_obs=x_train.numpy(),
-                    t_obs=t_train.numpy(),
-                    num_bins=getattr(self.cfg.ot, "num_bins", 15),
+                    t_continuous=t_cont_np,
+                    x_obs=x_train_np,
+                    t_obs=t_train_np,
+                    num_bins=num_eval_bins,
                 )
                 metrics.update(binned_metrics)
+                f_interp_eval = f_interp
 
-                # Compute branch-specific metrics if branched
+                # Compute branch-specific and 2-branch mixture metrics if branched
                 if mean_b1_np is not None:
+                    # Preserve individual Branch 0 metrics before updating population mixture metrics
+                    metrics["branch0_emd"] = float(metrics["emd"])
+                    metrics.update({f"branch0_{k}": v for k, v in traj_metrics.items()})
+                    metrics.update({f"branch0_{k}": v for k, v in binned_metrics.items()})
+
                     branch_div = np.linalg.norm(mean_pred_x - mean_b1_np, axis=1)
                     metrics["branch_divergence_mean"] = float(np.mean(branch_div))
                     metrics["branch_divergence_max"] = float(np.max(branch_div))
                     if b_age is not None:
                         metrics["branch_age_learned"] = float(b_age)
+
                     f_interp_b1 = interp1d(
-                        t_continuous.numpy(), mean_b1_np, axis=0, fill_value="extrapolate"
+                        t_cont_np, mean_b1_np, axis=0, fill_value="extrapolate"
                     )
-                    pred_b1_at_train = f_interp_b1(t_train.numpy())
+                    pred_b1_at_train = f_interp_b1(t_train_np)
                     traj_b1_metrics = compute_trajectory_metrics(
-                        pred_b1_at_train, x_train.numpy()
+                        pred_b1_at_train, x_train_np
+                    )
+                    binned_b1_metrics = compute_binned_trajectory_metrics(
+                        mean_pred_x=mean_b1_np,
+                        t_continuous=t_cont_np,
+                        x_obs=x_train_np,
+                        t_obs=t_train_np,
+                        num_bins=num_eval_bins,
                     )
                     metrics.update({f"branch1_{k}": v for k, v in traj_b1_metrics.items()})
+                    metrics.update({f"branch1_{k}": v for k, v in binned_b1_metrics.items()})
 
-                # If the user explicitly held out data for evaluation (are_all_data_used_for_train=False)
-                if (
+                    # 2-branch mixture population trajectory (50/50 bifurcation ensemble)
+                    mean_pred_x_mix = 0.5 * (mean_pred_x + mean_b1_np)
+                    f_interp_mix = interp1d(
+                        t_cont_np, mean_pred_x_mix, axis=0, fill_value="extrapolate"
+                    )
+                    pred_mix_at_train = f_interp_mix(t_train_np)
+                    mix_traj_metrics = compute_trajectory_metrics(
+                        pred_mix_at_train, x_train_np
+                    )
+                    mix_binned_metrics = compute_binned_trajectory_metrics(
+                        mean_pred_x=mean_pred_x_mix,
+                        t_continuous=t_cont_np,
+                        x_obs=x_train_np,
+                        t_obs=t_train_np,
+                        num_bins=num_eval_bins,
+                    )
+                    metrics.update({f"mixture_{k}": v for k, v in mix_traj_metrics.items()})
+                    metrics.update({f"mixture_{k}": v for k, v in mix_binned_metrics.items()})
+                    # Set primary population summary metrics to the 2-branch mixture for fair comparison
+                    metrics.update(mix_traj_metrics)
+                    metrics.update(mix_binned_metrics)
+                    f_interp_eval = f_interp_mix
+
+                    if pred_x_node_b1_np is not None and pred_x_node is not None:
+                        b1_all = compute_all_metrics(pred_x_node_b1_np, x_train_np)
+                        metrics["branch1_emd"] = float(b1_all["emd"])
+                        pred_x_node_mix = np.concatenate(
+                            [pred_x_node, pred_x_node_b1_np], axis=1
+                        )
+                        mix_all = compute_all_metrics(pred_x_node_mix, x_train_np)
+                        metrics["mixture_emd"] = float(mix_all["emd"])
+                        metrics.update(mix_all)
+
+                        # Post-branch gene-wise 1D Wasserstein distance (t >= branch_age)
+                        eff_b_age = (
+                            float(b_age)
+                            if b_age is not None
+                            else float(getattr(self.cfg.node, "branch_age", 45.0))
+                        )
+                        post_t_mask = t_cont_np >= eff_b_age
+                        post_obs_mask = t_train_np >= eff_b_age
+                        if np.any(post_t_mask) and np.sum(post_obs_mask) >= 2:
+                            q_grid = np.linspace(0.005, 0.995, 100)
+                            obs_post_q = np.quantile(
+                                x_train_np[post_obs_mask], q_grid, axis=0
+                            )
+                            b0_post_flat = pred_x_node[post_t_mask].reshape(
+                                -1, pred_x_node.shape[-1]
+                            )
+                            mix_post_flat = pred_x_node_mix[post_t_mask].reshape(
+                                -1, pred_x_node_mix.shape[-1]
+                            )
+                            b0_post_q = np.quantile(b0_post_flat, q_grid, axis=0)
+                            mix_post_q = np.quantile(mix_post_flat, q_grid, axis=0)
+                            metrics["branch0_post_branch_gene_w1"] = float(
+                                np.mean(np.abs(b0_post_q - obs_post_q))
+                            )
+                            metrics["post_branch_gene_w1"] = float(
+                                np.mean(np.abs(mix_post_q - obs_post_q))
+                            )
+
+                # Held-out evaluation: legacy flag (are_all_data_used_for_train=False)
+                # OR any Pillar A split_strategy (donor_holdout / donor_kfold / age_window).
+                split_strategy_eval = str(
+                    getattr(self.cfg.data, "split_strategy", "none") or "none"
+                ).lower().strip()
+                holdout_active = (split_strategy_eval != "none") or (
                     not getattr(self.cfg.data, "are_all_data_used_for_train", True)
-                    and len(x_test) > 0
-                ):
+                )
+                if holdout_active and len(x_test) > 0:
                     self.logger.info("Evaluating metrics on test (hold-out) data")
-                    pred_at_test = f_interp(t_test.numpy())
+                    pred_at_test = f_interp_eval(t_test.numpy())
                     test_traj_metrics = compute_trajectory_metrics(
                         pred_at_test, x_test.numpy()
                     )
                     metrics.update(
                         {f"test_{k}": v for k, v in test_traj_metrics.items()}
                     )
+
+                # Pillar A split metadata (leak audit) & Pillar B compositional variance
+                split_info = getattr(adata_train, "uns", {}).get("ablation_split_info", None)
+                if isinstance(split_info, dict):
+                    for k_s in (
+                        "n_train_samples",
+                        "n_test_samples",
+                        "n_train_donors",
+                        "n_test_donors",
+                        "donor_overlap_count",
+                    ):
+                        v_s = split_info.get(k_s, None)
+                        if v_s is not None:
+                            metrics[k_s] = float(v_s)
+                if deconv_comp_var_frac is not None:
+                    metrics["compositional_variance_fraction"] = float(deconv_comp_var_frac)
+
+                # Sampling-density uncertainty calibration (+ holdout binned/W1/coverage)
+                try:
+                    from pipeline.core.ablation_splits import (
+                        evaluate_holdout_and_uncertainty_calibration,
+                    )
+
+                    is_mix_eval = mean_b1_np is not None
+                    eval_mean = mean_pred_x_mix if is_mix_eval else mean_pred_x
+                    eval_nodes = (
+                        pred_x_node_mix
+                        if (is_mix_eval and pred_x_node_b1_np is not None and pred_x_node is not None)
+                        else pred_x_node
+                    )
+                    std_src = std_b0_np if std_b0_np is not None else std_pred_x
+                    if isinstance(std_src, torch.Tensor):
+                        std_src = std_src.detach().cpu().numpy()
+                    cal_kwargs = dict(
+                        mean_pred_x=np.asarray(eval_mean),
+                        std_pred_x=(np.asarray(std_src) if std_src is not None else None),
+                        t_continuous=t_cont_np,
+                        x_train=x_train_np,
+                        t_train=t_train_np,
+                    )
+                    if holdout_active and len(x_test) > 0:
+                        cal_kwargs.update(
+                            x_test=x_test.numpy(),
+                            t_test=t_test.numpy(),
+                            num_bins=num_eval_bins,
+                            pred_x_node=(np.asarray(eval_nodes) if eval_nodes is not None else None),
+                        )
+                    metrics.update(evaluate_holdout_and_uncertainty_calibration(**cal_kwargs))
+                except Exception:
+                    self.logger.error(
+                        f"Holdout / uncertainty calibration failed:\n{traceback.format_exc()}"
+                    )
+                    raise
 
                 # Theoretical ground-truth metrics (ISE, GapISE, DISE, Peak Age, Turning Point, Coverage)
                 truth_grid_path = getattr(self.cfg.data, "ground_truth_grid_path", None)
@@ -1689,7 +2123,9 @@ class NeuralODEPipeline:
         if self.cfg.stages.clustering:
             self.logger.info("Performing kinematic analysis and clustering")
             x_traj, v_traj, a_traj, _, _, _, dynamic_features = (
-                compute_dynamic_features(mean_pred_x)
+                compute_dynamic_features(
+                    mean_pred_x, t_grid=t_continuous.detach().cpu().numpy()
+                )
             )
             if v_traj is None or a_traj is None or dynamic_features is None:
                 raise RuntimeError(
@@ -1935,11 +2371,11 @@ class NeuralODEPipeline:
                         if target_name != "integrated"
                         else target_trajectory[0]
                     )
-                    # mean_pred_x として転置 [T, genes] を渡す
-                    mean_pred_x = x_traj_target.T
+                    # peak_pred_x として転置 [T, genes] を渡す
+                    peak_pred_x = x_traj_target.T
 
                     plot_kinematic_peak_age_umap(
-                        mean_pred_x=mean_pred_x,
+                        mean_pred_x=peak_pred_x,
                         t_continuous=t_plot,
                         umap_embedding=base_umap_embedding,
                         filename=f"kinematic_umap_{target_name}_peak_age_{distance}.png",
@@ -3051,6 +3487,18 @@ class NeuralODEPipeline:
                 categories = []
                 cond_tensors_dict = {}
                 unique_conds = torch.unique(conditions_train, dim=0)
+                if (
+                    deconv_mode == "condition_proportions"
+                    and base_region_conditions_train is not None
+                    and deconv_w_ref is not None
+                ):
+                    unique_reg = torch.unique(base_region_conditions_train, dim=0)
+                    w_rep = (
+                        torch.tensor(np.asarray(deconv_w_ref), dtype=torch.float32)
+                        .unsqueeze(0)
+                        .expand(len(unique_reg), -1)
+                    )
+                    unique_conds = torch.cat([unique_reg, w_rep], dim=1)
                 # Try to load condition encoder to get real string names
                 cond_encoder_path = os.path.join(
                     self.cfg.data.data_root, "condition_encoder.pkl"
@@ -3071,27 +3519,59 @@ class NeuralODEPipeline:
                         f"Could not load condition encoder for names: {e}"
                     )
 
+                n_reg_cols = (
+                    int(base_region_conditions_train.shape[1])
+                    if base_region_conditions_train is not None
+                    else int(unique_conds.shape[1])
+                )
                 for i in range(len(unique_conds)):
-                    if real_names is not None and i < len(real_names):
-                        cat_name = str(real_names[i])
+                    cat_idx = int(unique_conds[i, :n_reg_cols].argmax().item())
+                    if real_names is not None and cat_idx < len(real_names):
+                        cat_name = str(real_names[cat_idx])
                     else:
-                        cat_name = f"Condition_{i}"
+                        cat_name = f"Condition_{cat_idx}"
                     categories.append(cat_name)
                     cond_tensors_dict[cat_name] = unique_conds[i].unsqueeze(0)
 
                 regional_out_dir = Path(out_dir) / "regional_analysis"
-                z0 = torch.zeros(1, self.cfg.ae.hidden_dim, device=self.cfg.device)
+                z0 = (
+                    ot_trajs[0].mean(dim=0, keepdim=True).to(self.cfg.device)
+                    if (ot_trajs is not None and len(ot_trajs) > 0)
+                    else torch.zeros(1, self.cfg.ae.hidden_dim, device=self.cfg.device)
+                )
 
-                run_all_regional_analyses(
+                if getattr(self.cfg.node, "time_space", "linear") == "log":
+                    log_off = float(getattr(self.cfg.node, "log_time_offset", 1.0))
+                    t_min_ref_val = (
+                        float(node_model._t_min_ref.item())
+                        if hasattr(node_model, "_t_min_ref")
+                        else float(t_train.min().item())
+                    )
+                    t_reg_steps, _ = transform_to_log_age(
+                        t_continuous, offset=log_off, t_min=t_min_ref_val
+                    )
+                else:
+                    t_reg_steps = t_continuous
+
+                import inspect
+                sig = inspect.signature(run_all_regional_analyses)
+                reg_kwargs = dict(
                     ae=ae_model,
                     vf=node_model,
                     categories=categories,
                     cond_tensors=cond_tensors_dict,
                     z0=z0,
-                    t_steps=t_train.sort().values.unique(),
                     output_dir=regional_out_dir,
                     gene_names=adata_train.var_names.tolist(),
                 )
+                if "t_span" in sig.parameters:
+                    reg_kwargs["t_span"] = t_reg_steps
+                else:
+                    reg_kwargs["t_steps"] = t_reg_steps
+
+                regional_res = run_all_regional_analyses(**reg_kwargs)
+                if regional_res:
+                    regional_trajectories = regional_res
             except Exception as e:
                 self.logger.error(f"Regional analyses failed: {e}")
                 raise
@@ -3222,6 +3702,7 @@ class NeuralODEPipeline:
                         selected_traj,
                         cfg=self.cfg.sindy,
                         thresholds=tuple(thresholds_grid),
+                        t=t_continuous.detach().cpu().numpy(),
                     )
                     sindy_diag = sindy_meta
                     if sindy_model is not None:
@@ -3242,6 +3723,8 @@ class NeuralODEPipeline:
             # ------------------------------------------------------------------
         # Causal analysis
         # ------------------------------------------------------------------
+        g_mat = None
+        granger_selected_names = None
         if self.cfg.stages.causal:
             self.logger.info(
                 f"Running causal (Granger) analysis (Top {self.cfg.causal.top_n_genes} genes)"
@@ -3253,6 +3736,7 @@ class NeuralODEPipeline:
 
                 selected_data = mean_pred_x[:, top_v_idx]
                 selected_names = [adata_train.var_names[i] for i in top_v_idx]
+                granger_selected_names = list(selected_names)
 
                 g_mat = granger_causality_matrix(
                     selected_data, maxlag=self.cfg.causal.maxlag
@@ -3595,6 +4079,188 @@ class NeuralODEPipeline:
                     f"- **Novel Partner Pairs Discovered**: `{plast_metrics.get('novel_plasticity_pairs_found', 0)}`\n\n"
                 )
                 self.logger.info("KEGG Neuroplasticity validation completed and artifacts logged.")
+
+                # Merge scalar plasticity metrics into the run-level metrics
+                for k_p, v_p in plast_metrics.items():
+                    if isinstance(v_p, (int, float, np.number)) and not isinstance(v_p, bool):
+                        metrics[f"plasticity_{k_p}"] = float(v_p)
+
+                # ---------------- Pillar B: cell-intrinsic plasticity retention ----------------
+                if deconv_mode != "none":
+                    from pipeline.core.deconvolution import (
+                        evaluate_intrinsic_plasticity_retention,
+                    )
+
+                    if deconv_mode == "condition_proportions":
+                        if counterfactual_mean_x is None:
+                            raise RuntimeError(
+                                "deconv.mode=condition_proportions but the composition-clamped "
+                                "counterfactual trajectory was not produced."
+                            )
+                        # raw = observed-composition rollout, intrinsic = young-adult composition clamp
+                        ret = evaluate_intrinsic_plasticity_retention(
+                            raw_traj=np.asarray(mean_pred_x),
+                            intrinsic_traj=np.asarray(counterfactual_mean_x),
+                            t_grid=plast_t_grid,
+                            gene_names=list(plast_genes),
+                            pathways=kegg_data["pathways"],
+                            raw_b1_traj=mean_b1_np,
+                            intrinsic_b1_traj=counterfactual_mean_b1,
+                            branch_age=float(b_age) if b_age is not None else 45.0,
+                        )
+                    else:
+                        # residualize_proportions: compare EMPIRICAL age-binned raw vs residualized
+                        # expression so that the retention isolates the effect of composition removal
+                        # (not model misfit).
+                        from pipeline.core.ot import _compute_smart_age_bins
+
+                        t_np_b = t_train.numpy().astype(np.float64)
+                        bins_b = _compute_smart_age_bins(
+                            t_np_b, num_bins=int(getattr(deconv_cfg, "num_age_bins", 15))
+                        )
+                        x_intr_np = x_train.numpy()
+                        t_c, raw_c, intr_c = [], [], []
+                        for b_lbl in np.unique(bins_b):
+                            m_b = bins_b == b_lbl
+                            if m_b.sum() < 2:
+                                continue
+                            t_c.append(float(t_np_b[m_b].mean()))
+                            raw_c.append(deconv_raw_x_train[m_b].mean(axis=0))
+                            intr_c.append(x_intr_np[m_b].mean(axis=0))
+                        order_b = np.argsort(t_c)
+                        t_c_arr = np.asarray(t_c)[order_b]
+                        raw_on_grid = interp1d(
+                            t_c_arr, np.asarray(raw_c)[order_b], axis=0,
+                            bounds_error=False, fill_value=(np.asarray(raw_c)[order_b][0], np.asarray(raw_c)[order_b][-1]),
+                        )(plast_t_grid)
+                        intr_on_grid = interp1d(
+                            t_c_arr, np.asarray(intr_c)[order_b], axis=0,
+                            bounds_error=False, fill_value=(np.asarray(intr_c)[order_b][0], np.asarray(intr_c)[order_b][-1]),
+                        )(plast_t_grid)
+                        ret = evaluate_intrinsic_plasticity_retention(
+                            raw_traj=raw_on_grid,
+                            intrinsic_traj=intr_on_grid,
+                            t_grid=plast_t_grid,
+                            gene_names=list(plast_genes),
+                            pathways=kegg_data["pathways"],
+                        )
+                    metrics.update({k_r: float(v_r) for k_r, v_r in ret.items()})
+                    self.logger.info(f"Pillar B intrinsic retention metrics: {ret}")
+
+                # ---------------- Pillar C: regulatory prior enrichment audit ----------------
+                if getattr(self.cfg, "grn", None) is not None and getattr(
+                    self.cfg.grn, "prior_enrichment_audit", False
+                ):
+                    from pipeline.analysis.perturbation import (
+                        evaluate_regulatory_prior_enrichment,
+                    )
+
+                    audit_out: dict[str, Any] = {}
+                    tf_path = getattr(self.cfg.grn, "tf_list_path", "data/DatabaseExtract_v_1.01.txt")
+                    if plast_sindy_mat is not None:
+                        # SINDy convention: [i, j] = coefficient of gene j on d(gene i)/dt
+                        # -> transpose to driver(row) -> target(col).
+                        s_drv = np.abs(np.nan_to_num(np.asarray(plast_sindy_mat, dtype=np.float64))).T
+                        np.fill_diagonal(s_drv, 0.0)
+                        # Restrict the permutation universe to genes participating in any edge
+                        active = np.where((s_drv.sum(axis=0) + s_drv.sum(axis=1)) > 0)[0]
+                        if len(active) >= 3:
+                            res_s = evaluate_regulatory_prior_enrichment(
+                                s_drv[np.ix_(active, active)],
+                                [str(plast_genes[i]) for i in active],
+                                tf_list_path=tf_path,
+                                pathways=kegg_data["pathways"],
+                                top_k=int(self.cfg.grn.prior_top_k),
+                                n_permutations=int(self.cfg.grn.prior_permutations),
+                            )
+                            res_s["n_active_genes"] = float(len(active))
+                            audit_out["sindy"] = res_s
+                            metrics.update({f"sindy_{k_a}": float(v_a) for k_a, v_a in res_s.items()})
+                    if g_mat is not None and granger_selected_names is not None:
+                        # Granger convention: [i, j] = p-value that gene j Granger-causes gene i
+                        # -> transpose to driver(row) -> target(col).
+                        g_drv = -np.log10(np.clip(np.asarray(g_mat, dtype=np.float64), 1e-12, 1.0)).T
+                        np.fill_diagonal(g_drv, 0.0)
+                        res_g = evaluate_regulatory_prior_enrichment(
+                            g_drv,
+                            [str(g) for g in granger_selected_names],
+                            tf_list_path=tf_path,
+                            pathways=kegg_data["pathways"],
+                            top_k=int(self.cfg.grn.prior_top_k),
+                            n_permutations=int(self.cfg.grn.prior_permutations),
+                        )
+                        audit_out["granger"] = res_g
+                        metrics.update({f"granger_{k_a}": float(v_a) for k_a, v_a in res_g.items()})
+                    with open(
+                        os.path.join(out_dir, "regulatory_prior_enrichment_audit.json"),
+                        "w",
+                        encoding="utf-8",
+                    ) as fa:
+                        json.dump(audit_out, fa, indent=2, default=float)
+                    self.logger.info(f"Pillar C prior enrichment audit: {audit_out}")
+
+                # ---------------- Pillar C: in-silico TF clamp perturbation ----------------
+                if getattr(self.cfg, "grn", None) is not None and getattr(
+                    self.cfg.grn, "insilico_perturbation", False
+                ):
+                    if ae_model is None or node_model is None:
+                        raise RuntimeError(
+                            "grn.insilico_perturbation=True requires a latent AE + vector-field model."
+                        )
+                    from pipeline.analysis.perturbation import run_insilico_tf_perturbation
+
+                    is_log_pert = getattr(self.cfg.node, "time_space", "linear") == "log"
+                    t_min_pert = (
+                        float(node_model._t_min_ref.item())
+                        if hasattr(node_model, "_t_min_ref")
+                        else float(t_train.min().item())
+                    )
+                    pert_res = run_insilico_tf_perturbation(
+                        ae_model=ae_model,
+                        node_model=node_model,
+                        x_obs=x_train,
+                        t_obs=t_train,
+                        t_continuous=t_continuous,
+                        gene_names=list(plast_genes),
+                        pathways=kegg_data["pathways"],
+                        tf_list_path=getattr(self.cfg.grn, "tf_list_path", "data/DatabaseExtract_v_1.01.txt"),
+                        conditions=(
+                            conditions_train
+                            if getattr(self.cfg.node, "use_condition", False)
+                            else None
+                        ),
+                        perturbation_age=float(self.cfg.grn.perturbation_age),
+                        young_age_window=(
+                            float(self.cfg.grn.perturbation_young_min),
+                            float(self.cfg.grn.perturbation_young_max),
+                        ),
+                        top_n_tfs=int(self.cfg.grn.perturbation_top_tfs),
+                        device=self.cfg.device,
+                        is_log_time=is_log_pert,
+                        log_offset=float(getattr(self.cfg.node, "log_time_offset", 1.0)),
+                        t_min_ref=t_min_pert,
+                    )
+                    pd.DataFrame(pert_res["ranking"]).to_csv(
+                        os.path.join(out_dir, "insilico_tf_perturbation_ranking.csv"), index=False
+                    )
+                    metrics.update(
+                        {k_q: float(v_q) for k_q, v_q in pert_res["summary_metrics"].items()}
+                    )
+                    self.logger.info(f"Pillar C in-silico perturbation: {pert_res['summary_metrics']}")
+
+                # Persist downstream metrics so metrics.json is complete on disk
+                if getattr(self.cfg.plots, "save_metrics_json", False) or self.cfg.outputs.save_metrics:
+                    with open(os.path.join(out_dir, "metrics.json"), "w", encoding="utf-8") as fh:
+                        json.dump(metrics, fh, indent=2, default=str)
+                tracker.log_metrics(
+                    {
+                        k_m: float(v_m)
+                        for k_m, v_m in metrics.items()
+                        if isinstance(v_m, (int, float, np.number))
+                        and not isinstance(v_m, bool)
+                        and np.isfinite(v_m)
+                    }
+                )
             except Exception as plast_err:
                 self.logger.error(f"KEGG Neuroplasticity validation failed:\n{traceback.format_exc()}")
                 raise
@@ -3643,7 +4309,11 @@ class NeuralODEPipeline:
 
         self.logger.info("Starting Downstream Analysis script...")
         try:
-            run_downstream_analysis(out_dir, self.cfg.data.h5ad_path)
+            run_downstream_analysis(
+                out_dir,
+                self.cfg.data.h5ad_path,
+                var_names=adata_train.var_names.tolist(),
+            )
             self.logger.info("Downstream Analysis script completed.")
         except Exception as e:
             self.logger.error(f"Downstream Analysis script failed: {e}", exc_info=True)

@@ -595,28 +595,88 @@ def load_data(cfg: DataConfig):
                 f"No data found for region '{cfg.target_region}' in column '{region_col}'. Cannot proceed."
             )
 
-    # --- Train / Test 分割 ---
-    test_mask = (adata_brain.obs["age_numerical"] >= cfg.test_age_min) & (
-        adata_brain.obs["age_numerical"] <= cfg.test_age_max
+    # --- Train / Test 分割 (Pillar A: ドナー層化隔離 / 複数年齢窓 Hold-out 対応) ---
+    from pipeline.core.ablation_splits import (
+        compute_ablation_test_mask,
+        resolve_unified_donor_ids,
+        restandardize_train_test_arrays,
     )
-    if cfg.are_all_data_used_for_train:
+
+    adata_brain.obs["unified_donor_id"] = resolve_unified_donor_ids(
+        adata_brain.obs, preferred_col=getattr(cfg, "donor_column", "donor_id")
+    )
+    split_strategy = str(getattr(cfg, "split_strategy", "none") or "none").lower().strip()
+    is_holdout_active = (split_strategy != "none") or (
+        not getattr(cfg, "are_all_data_used_for_train", True)
+    )
+
+    if not is_holdout_active:
         adata_train = adata_brain.copy()
         adata_test = adata_brain.copy()
+        x_tr_sc = (
+            adata_train.X.toarray()
+            if hasattr(adata_train.X, "toarray")
+            else np.asarray(adata_train.X, dtype=np.float32)
+        )
+        x_te_sc = (
+            adata_test.X.toarray()
+            if hasattr(adata_test.X, "toarray")
+            else np.asarray(adata_test.X, dtype=np.float32)
+        )
     else:
-        adata_train = adata_brain[~test_mask].copy()
+        test_mask, split_info = compute_ablation_test_mask(
+            adata_brain.obs,
+            split_strategy=split_strategy,
+            age_col=getattr(cfg, "age_column", "age_numerical"),
+            test_age_min=getattr(cfg, "test_age_min", 30.0),
+            test_age_max=getattr(cfg, "test_age_max", 40.0),
+            holdout_windows=getattr(cfg, "holdout_windows", None),
+            donor_col=getattr(cfg, "donor_column", "donor_id"),
+            donor_holdout_frac=getattr(cfg, "donor_holdout_frac", 0.2),
+            cv_n_folds=getattr(cfg, "cv_n_folds", 5),
+            cv_fold_index=getattr(cfg, "cv_fold_index", 0),
+            seed=getattr(cfg, "seed", 42),
+            are_all_data_used_for_train=False,
+        )
+        train_mask = ~test_mask
+        adata_train = adata_brain[train_mask].copy()
         adata_test = adata_brain[test_mask].copy()
+        adata_train.uns["ablation_split_info"] = split_info
+        adata_test.uns["ablation_split_info"] = split_info
+        print(
+            f"[Split: {split_info.get('split_strategy')}] "
+            f"Train={split_info.get('n_train_samples')} samples ({split_info.get('n_train_donors')} donors), "
+            f"Test={split_info.get('n_test_samples')} samples ({split_info.get('n_test_donors')} donors), "
+            f"DonorOverlap={split_info.get('donor_overlap_count')}"
+        )
+
+        x_full = (
+            adata_brain.X.toarray()
+            if hasattr(adata_brain.X, "toarray")
+            else np.asarray(adata_brain.X, dtype=np.float32)
+        )
+        if (
+            getattr(cfg, "standardize_on_train_only", True)
+            and np.sum(train_mask) >= 2
+            and np.sum(test_mask) > 0
+        ):
+            x_tr_sc, x_te_sc, _, _ = restandardize_train_test_arrays(
+                x_full,
+                train_mask,
+                scale_max_value=getattr(cfg, "scale_max_value", 10.0),
+            )
+            adata_train.X = x_tr_sc.copy()
+            adata_test.X = x_te_sc.copy()
+        else:
+            x_tr_sc = x_full[train_mask]
+            x_te_sc = x_full[test_mask]
 
     # --- Tensor 変換 ---
-    x_tr_sc = (
-        adata_train.X.toarray() if hasattr(adata_train.X, "toarray") else adata_train.X
-    )
-    x_te_sc = (
-        adata_test.X.toarray() if hasattr(adata_test.X, "toarray") else adata_test.X
-    )
-
-    t_train = torch.tensor(adata_train.obs["age_numerical"].values, dtype=torch.float32)
-    t_test = torch.tensor(adata_test.obs["age_numerical"].values, dtype=torch.float32)
+    age_col = getattr(cfg, "age_column", "age_numerical")
+    t_train = torch.tensor(adata_train.obs[age_col].values, dtype=torch.float32)
+    t_test = torch.tensor(adata_test.obs[age_col].values, dtype=torch.float32)
     x_train = torch.tensor(x_tr_sc, dtype=torch.float32)
     x_test = torch.tensor(x_te_sc, dtype=torch.float32)
 
     return adata_train, adata_test, x_train, t_train, x_test, t_test
+

@@ -26,11 +26,27 @@ from pipeline.utils.constants import (
 )
 
 
-def compute_dynamic_features(pred_x_mean: np.ndarray):
+def compute_dynamic_features(
+    pred_x_mean: np.ndarray,
+    t_grid: np.ndarray | None = None,
+):
     """Extracts position, velocity, and acceleration features from mean trajectories."""
-    x_traj = pred_x_mean.T  # [T, genes].T = [genes, T]
-    v_traj = np.gradient(x_traj, axis=1)
-    a_traj = np.gradient(v_traj, axis=1)
+    # Check if pred_x_mean is already [genes, T] or [T, genes]
+    if t_grid is not None and len(t_grid) > 1 and pred_x_mean.shape[1] == len(t_grid):
+        x_traj = pred_x_mean
+    elif t_grid is not None and len(t_grid) > 1 and pred_x_mean.shape[0] == len(t_grid):
+        x_traj = pred_x_mean.T
+    else:
+        # Default backward compatibility: assume [T, genes] -> transpose to [genes, T]
+        x_traj = pred_x_mean.T
+
+    if t_grid is not None and len(t_grid) == x_traj.shape[1] and len(t_grid) > 1:
+        t_arr = np.asarray(t_grid, dtype=np.float64)
+        v_traj = np.gradient(x_traj, t_arr, axis=1)
+        a_traj = np.gradient(v_traj, t_arr, axis=1)
+    else:
+        v_traj = np.gradient(x_traj, axis=1)
+        a_traj = np.gradient(v_traj, axis=1)
 
     scaler = StandardScaler()
     x_norm = scaler.fit_transform(
@@ -278,7 +294,7 @@ class KinematicTrajectoryAnalyzer:
             """単一の特徴量行列に対するOT距離を計算する内部関数"""
             # Z-score化された波形の形状を維持しつつ、OT入力用の非負の確率分布に変換する (Shift & L1 Normalize)
             data_t = torch.tensor(data, dtype=torch.float32, device=device)
-            data_min = torch.min(data_t, dim=1, keepdim=True).valuesa
+            data_min = torch.min(data_t, dim=1, keepdim=True).values
             data_pos = data_t - data_min + 1e-9  # 最小値を0にシフトし非負化
             data_dist = data_pos / torch.sum(
                 data_pos, dim=1, keepdim=True

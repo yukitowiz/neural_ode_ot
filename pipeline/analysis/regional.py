@@ -1,13 +1,123 @@
 from __future__ import annotations
 
-import torch
+import itertools
+from pathlib import Path
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from torchdiffeq import odeint
-import matplotlib.pyplot as plt
 import seaborn as sns
-from pathlib import Path
-import itertools
+import torch
+from torchdiffeq import odeint
+
+
+def _evaluate_vf(
+    vf_model: torch.nn.Module,
+    t: torch.Tensor | float,
+    z: torch.Tensor,
+    condition: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Evaluate vector field handling branched, conditioned, and unconditioned models."""
+    if hasattr(vf_model, "branch_vfs"):
+        try:
+            return vf_model(t, z, condition=condition, branch_idx=0)
+        except TypeError:
+            return vf_model(t, z, branch_idx=0)
+    elif getattr(vf_model, "condition_dim", None) is not None:
+        return vf_model(t, z, condition)
+    else:
+        try:
+            return vf_model(t, z)
+        except TypeError:
+            return vf_model(t, z, condition)
+
+
+def _decode_ae(
+    ae_model: torch.nn.Module,
+    z: torch.Tensor,
+    condition: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Decode latent trajectories to gene space handling conditioned and unconditioned AEs."""
+    is_cond = (
+        getattr(ae_model, "condition_dim", None) is not None
+        or "Conditioned" in type(ae_model).__name__
+    )
+    if is_cond and condition is not None:
+        c_exp = (
+            condition.expand(z.shape[0], -1)
+            if (condition.dim() == 2 and condition.shape[0] != z.shape[0])
+            else condition
+        )
+        try:
+            return ae_model.decode(z, c_exp)
+        except TypeError:
+            pass
+
+    try:
+        return ae_model.decode(z)
+    except TypeError:
+        if condition is not None:
+            c_exp = (
+                condition.expand(z.shape[0], -1)
+                if (condition.dim() == 2 and condition.shape[0] != z.shape[0])
+                else condition
+            )
+            return ae_model.decode(z, c_exp)
+        return ae_model.decode(z)
+
+
+def generate_regional_trajectories(
+    ae: torch.nn.Module,
+    vf: torch.nn.Module,
+    categories: list[str],
+    cond_tensors: dict[str, torch.Tensor],
+    z0: torch.Tensor,
+    t_steps: torch.Tensor,
+    method: str = "euler",
+    device: torch.device | str | None = None,
+) -> dict[str, np.ndarray]:
+    """Generates gene expression trajectories for each region condition over t_steps.
+
+    Returns:
+        dict[str, np.ndarray]: Mapping region_name -> x_traj of shape [T, genes].
+    """
+    ae.eval()
+    vf.eval()
+
+    if device is not None:
+        dev = torch.device(device)
+    else:
+        dev = (
+            z0.device
+            if z0 is not None
+            else (
+                next(vf.parameters()).device
+                if list(vf.parameters())
+                else torch.device("cpu")
+            )
+        )
+
+    z0 = z0.to(dev)
+    t_steps = t_steps.to(dev)
+
+    regional_trajectories: dict[str, np.ndarray] = {}
+
+    with torch.no_grad():
+        for cat in categories:
+            c = cond_tensors[cat].to(dev)
+
+            def ode_fn(t, z):
+                return _evaluate_vf(vf, t, z, c)
+
+            z_traj = odeint(ode_fn, z0, t_steps, method=method)
+            if z_traj.dim() == 3 and z_traj.shape[1] == 1:
+                z_traj = z_traj.squeeze(1)
+
+            x_hat = _decode_ae(ae, z_traj, c)
+            # Ensure shape is [T, genes]
+            x_np = x_hat.detach().cpu().numpy()
+            regional_trajectories[cat] = x_np
+
+    return regional_trajectories
 
 
 def run_divergence_simulation(
@@ -19,29 +129,34 @@ def run_divergence_simulation(
     c_b: torch.Tensor,
     method: str = "euler",
 ):
-    """
-    Simulates divergent trajectories for two different region conditions from a common initial state.
-    """
+    """Simulates divergent trajectories for two different region conditions from a common initial state."""
     ae.eval()
     vf.eval()
+    device = z0.device
+    c_a = c_a.to(device)
+    c_b = c_b.to(device)
+    t_steps = t_steps.to(device)
 
     with torch.no_grad():
         # 1. Integrate for region A
         def ode_a(t, z):
-            return vf(t, z, c_a)
+            return _evaluate_vf(vf, t, z, c_a)
 
-        z_traj_a = odeint(ode_a, z0, t_steps, method=method).squeeze(1)
+        z_traj_a = odeint(ode_a, z0, t_steps, method=method)
+        if z_traj_a.dim() == 3 and z_traj_a.shape[1] == 1:
+            z_traj_a = z_traj_a.squeeze(1)
 
         # 2. Integrate for region B
         def ode_b(t, z):
-            return vf(t, z, c_b)
+            return _evaluate_vf(vf, t, z, c_b)
 
-        z_traj_b = odeint(ode_b, z0, t_steps, method=method).squeeze(1)
+        z_traj_b = odeint(ode_b, z0, t_steps, method=method)
+        if z_traj_b.dim() == 3 and z_traj_b.shape[1] == 1:
+            z_traj_b = z_traj_b.squeeze(1)
 
         # 3. Decode to gene expression space
-        # Note: c_a/c_b need to be expanded to match the sequence length
-        x_hat_a = ae.decode(z_traj_a, c_a.expand(len(t_steps), -1))
-        x_hat_b = ae.decode(z_traj_b, c_b.expand(len(t_steps), -1))
+        x_hat_a = _decode_ae(ae, z_traj_a, c_a)
+        x_hat_b = _decode_ae(ae, z_traj_b, c_b)
 
         # 4. Compute difference
         delta_x = x_hat_a - x_hat_b
@@ -56,24 +171,24 @@ def compute_regional_grn_rewiring(
     c_b: torch.Tensor,
     t_val: float = 20.0,
 ):
-    """
-    Computes the Jacobian matrix difference (rewiring) between two conditions at a given time point.
-    """
+    """Computes the Jacobian matrix difference (rewiring) between two conditions at a given time point."""
     vf.eval()
 
     # Enable gradients for Jacobian computation
     z_t = z_t.clone().detach().requires_grad_(True)
     t_tensor = torch.tensor(t_val, dtype=torch.float32, device=z_t.device)
+    c_a = c_a.to(z_t.device)
+    c_b = c_b.to(z_t.device)
 
     # 1. Jacobian for region A
     def func_a(z):
-        return vf(t_tensor, z, c_a)
+        return _evaluate_vf(vf, t_tensor, z, c_a)
 
     J_a = torch.autograd.functional.jacobian(func_a, z_t).squeeze()
 
     # 2. Jacobian for region B
     def func_b(z):
-        return vf(t_tensor, z, c_b)
+        return _evaluate_vf(vf, t_tensor, z, c_b)
 
     J_b = torch.autograd.functional.jacobian(func_b, z_t).squeeze()
 
@@ -90,16 +205,43 @@ def run_all_regional_analyses(
     cond_tensors: dict[str, torch.Tensor],
     z0: torch.Tensor,
     t_steps: torch.Tensor,
-    output_dir: Path,
+    output_dir: Path | str,
     gene_names: list[str],
     t_val_for_jacobian: float = 30.0,
     top_n_genes: int = 20,
-):
-    """
-    Runs pairwise divergence simulations and Jacobian rewiring analysis for all combinations of region conditions.
+    method: str = "euler",
+) -> dict[str, np.ndarray]:
+    """Runs pairwise divergence simulations and Jacobian rewiring analysis for all combinations of region conditions.
+
+    Returns:
+        dict[str, np.ndarray]: Mapping region_name -> x_traj of shape [T, genes].
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    device = (
+        z0.device
+        if z0 is not None
+        else (
+            next(vf.parameters()).device
+            if list(vf.parameters())
+            else torch.device("cpu")
+        )
+    )
+    z0 = z0.to(device)
+    t_steps = t_steps.to(device)
+
+    # Generate regional trajectories for all categories
+    regional_trajectories = generate_regional_trajectories(
+        ae=ae,
+        vf=vf,
+        categories=categories,
+        cond_tensors=cond_tensors,
+        z0=z0,
+        t_steps=t_steps,
+        method=method,
+        device=device,
+    )
 
     pairs = list(itertools.combinations(categories, 2))
     print(f"Running regional analysis for {len(pairs)} pairs of conditions...")
@@ -112,7 +254,7 @@ def run_all_regional_analyses(
 
         # --- A. Regional Divergence Simulation ---
         z_a, z_b, x_a, x_b, delta_x = run_divergence_simulation(
-            ae, vf, z0, t_steps, c_a, c_b
+            ae, vf, z0, t_steps, c_a, c_b, method=method
         )
 
         # Compute mean absolute divergence across time for each gene
@@ -220,3 +362,4 @@ def run_all_regional_analyses(
     summary_df = pd.DataFrame(divergence_results)
     summary_df.to_csv(output_dir / "regional_analysis_summary.csv", index=False)
     print(f"Regional analysis complete. Results saved to {output_dir}")
+    return regional_trajectories

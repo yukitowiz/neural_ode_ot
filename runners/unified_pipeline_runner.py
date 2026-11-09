@@ -50,6 +50,12 @@ def main():
         default=[],
         help="List of stages to run exclusively (all others will be skipped)",
     )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=None,
+        help="Device override (e.g., cuda, cuda:0, cpu)",
+    )
     args = parser.parse_args()
 
     # Load config with legacy support
@@ -59,6 +65,9 @@ def main():
             cfg.target_name = args.target_name
     else:
         cfg = Config()
+
+    if args.device:
+        cfg.device = args.device
 
     # Apply stage toggles
     if args.only_stages:

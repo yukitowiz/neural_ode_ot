@@ -49,7 +49,11 @@ def inverse_log_age(
     return np.exp2(t_log) - offset + t_min
 
 
-def _compute_smart_age_bins(t_np: np.ndarray, num_bins: int = 15) -> np.ndarray:
+def _compute_smart_age_bins(
+    t_np: np.ndarray,
+    num_bins: int = 15,
+    raw_t: np.ndarray | None = None,
+) -> np.ndarray:
     """
     Computes age bin assignments that:
     1. Strictly separate prenatal (t < 0) and postnatal (t >= 0) samples when both exist.
@@ -58,19 +62,24 @@ def _compute_smart_age_bins(t_np: np.ndarray, num_bins: int = 15) -> np.ndarray:
     t_flat = np.asarray(t_np, dtype=np.float64).flatten()
     if len(t_flat) == 0:
         return np.array([], dtype=int)
+    ref_flat = (
+        np.asarray(raw_t, dtype=np.float64).flatten()
+        if raw_t is not None
+        else t_flat
+    )
 
-    has_pre = np.any(t_flat < 0)
-    has_post = np.any(t_flat >= 0)
+    has_pre = np.any(ref_flat < 0)
+    has_post = np.any(ref_flat >= 0)
 
     if has_pre and has_post and num_bins >= 2:
         n_post_bins = max(num_bins - 1, 1)
-        post_vals = t_flat[t_flat >= 0]
+        post_mask = ref_flat >= 0
+        post_vals = t_flat[post_mask]
         if len(np.unique(post_vals)) > 1:
             post_edges = np.histogram_bin_edges(post_vals, bins=n_post_bins)
-            post_edges[0] = 0.0
+            post_edges[0] -= 1e-5
             post_edges[-1] += 1e-5
             bins = np.zeros(len(t_flat), dtype=int)
-            post_mask = t_flat >= 0
             bins[post_mask] = np.clip(
                 np.digitize(t_flat[post_mask], bins=post_edges), 1, n_post_bins
             )
@@ -78,7 +87,7 @@ def _compute_smart_age_bins(t_np: np.ndarray, num_bins: int = 15) -> np.ndarray:
             bins = bins + 1
             bins[~post_mask] = 1
         else:
-            bins = np.where(t_flat < 0, 1, 2)
+            bins = np.where(ref_flat < 0, 1, 2)
     else:
         edges = np.histogram_bin_edges(t_flat, bins=max(num_bins, 1))
         edges[0] -= 1e-5
@@ -139,6 +148,7 @@ def build_ot_trajectory_highres(
     smooth: bool = True,
     time_space: str = "linear",
     log_time_offset: float = 1.0,
+    t_min_ref: float | None = None,
 ):
     """
     Builds high-resolution OT trajectories in latent space.
@@ -154,14 +164,18 @@ def build_ot_trajectory_highres(
 
     t_for_bins = t_np
     if time_space == "log":
-        t_for_bins, _ = transform_to_log_age(t_np, offset=log_time_offset)
+        t_for_bins, _ = transform_to_log_age(
+            t_np, offset=log_time_offset, t_min=t_min_ref
+        )
 
-    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins)
+    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins, raw_t=t_np)
     unique_bins = np.unique(age_bins)
 
     z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
     t_binned = [
-        float(t_np[age_bins == b].mean()) for b in unique_bins if np.any(age_bins == b)
+        float(t_for_bins[age_bins == b].mean())
+        for b in unique_bins
+        if np.any(age_bins == b)
     ]
     c_binned = (
         [
@@ -275,6 +289,7 @@ def compute_binned_ot_couplings(
     reg_m: float = 1.0,
     time_space: str = "linear",
     log_time_offset: float = 1.0,
+    t_min_ref: float | None = None,
 ) -> tuple[
     list[
         tuple[
@@ -303,25 +318,23 @@ def compute_binned_ot_couplings(
     )
 
     t_for_bins = t_np
-    t_log_arr = None
     if time_space == "log":
-        t_for_bins, _ = transform_to_log_age(t_np, offset=log_time_offset)
-        t_log_arr = t_for_bins
+        t_for_bins, _ = transform_to_log_age(
+            t_np, offset=log_time_offset, t_min=t_min_ref
+        )
 
-    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins)
-    unique_bins = np.unique(age_bins)
+    age_bins = _compute_smart_age_bins(t_for_bins, num_bins=num_bins, raw_t=t_np)
+    valid_bins = [b for b in np.unique(age_bins) if np.any(age_bins == b)]
 
-    z_binned = [z_np[age_bins == b] for b in unique_bins if np.any(age_bins == b)]
-    t_binned = [
-        float(t_np[age_bins == b].mean()) for b in unique_bins if np.any(age_bins == b)
-    ]
+    z_binned = [z_np[age_bins == b] for b in valid_bins]
+    t_binned = [float(t_for_bins[age_bins == b].mean()) for b in valid_bins]
+    t_vals_binned = [t_for_bins[age_bins == b] for b in valid_bins]
     c_binned = (
         [
             (c.detach().cpu().numpy() if isinstance(c, torch.Tensor) else np.asarray(c))[
                 age_bins == b
             ]
-            for b in unique_bins
-            if np.any(age_bins == b)
+            for b in valid_bins
         ]
         if c is not None
         else None
@@ -337,11 +350,7 @@ def compute_binned_ot_couplings(
 
     for i in range(n_bins - 1):
         z1, z2 = z_binned[i], z_binned[i + 1]
-        if time_space == "log" and t_log_arr is not None:
-            t1 = float(t_log_arr[age_bins == unique_bins[i]].mean())
-            t2 = float(t_log_arr[age_bins == unique_bins[i + 1]].mean())
-        else:
-            t1, t2 = t_binned[i], t_binned[i + 1]
+        t1, t2 = t_binned[i], t_binned[i + 1]
         c1 = c_binned[i] if c_binned is not None else None
         c2 = c_binned[i + 1] if c_binned is not None else None
 
@@ -385,12 +394,14 @@ def compute_binned_ot_couplings(
                     z2_r = z_binned[b_end][idx2]
                     c1_r = c_binned[b_start][idx1]
                     c2_r = c_binned[b_end][idx2]
+                    t_r1 = float(t_vals_binned[b_start][idx1].mean())
+                    t_r2 = float(t_vals_binned[b_end][idx2].mean())
                     p_r = _solve_ot_block(
                         z1_r, z2_r, sinkhorn_eps, unbalanced, reg_m
                     )
                     p_r = p_r / (p_r.sum() + 1e-12)
                     couplings.append(
-                        (z1_r, z2_r, t_binned[b_start], t_binned[b_end], p_r, c1_r, c2_r)
+                        (z1_r, z2_r, t_r1, t_r2, p_r, c1_r, c2_r)
                     )
 
     return couplings, t_binned

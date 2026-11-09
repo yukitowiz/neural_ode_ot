@@ -59,14 +59,24 @@ def trapz_mean(x: np.ndarray, t: np.ndarray, mask: np.ndarray | None = None) -> 
 
 def compute_sampling_geometry(
     observed_t: np.ndarray,
-    domain: tuple[float, float] = (0.0, 1.0),
+    domain: tuple[float, float] | None = None,
     local_bins: int = 20,
 ) -> dict[str, float]:
     """Compute sampling design geometry quantities (fill distance, separation, mesh ratio)."""
     t = np.sort(np.unique(np.asarray(observed_t, dtype=float)))
-    a, b = domain
     if len(t) == 0:
         raise ValueError("At least one sampling time is required to compute sampling geometry.")
+
+    if domain is None:
+        t_min, t_max = (float(np.min(t)), float(np.max(t))) if t.size > 0 else (0.0, 1.0)
+        if t_max <= t_min:
+            t_max = t_min + 1.0
+    else:
+        t_min, t_max = float(domain[0]), float(domain[1])
+
+    a, b = t_min, t_max
+    span = max(t_max - t_min, 1e-12)
+
     internal = np.diff(t) if len(t) > 1 else np.array([b - a])
     boundary = np.array([max(t[0] - a, 0.0), max(b - t[-1], 0.0)])
     max_gap = float(max(internal.max(initial=0.0), boundary.max(initial=0.0)))
@@ -302,7 +312,7 @@ def evaluate_theoretical_metrics(
     gene_df = pd.DataFrame(records)
 
     # Summary metrics for MLflow logging
-    geom = compute_sampling_geometry(observed_t)
+    geom = compute_sampling_geometry(observed_t, domain=(float(np.min(t)), float(np.max(t))))
     summary: dict[str, float] = {
         "mean_ISE": float(np.nanmean(ise)),
         "median_ISE": float(np.nanmedian(ise)),
@@ -399,7 +409,7 @@ def evaluate_theoretical_consistency(
         h3_desc = f"Derivative error ratio is elevated (DISE / ISE = {dise_ratio:.2f})."
 
     # 4. Uncertainty Calibration
-    geom = compute_sampling_geometry(obs_t)
+    geom = compute_sampling_geometry(obs_t, domain=(float(np.min(grid_t)), float(np.max(grid_t))))
     if std is not None:
         mean_cov = float(np.nanmean(gene_df.get("coverage", [np.nan])))
         mean_gap_cov = float(np.nanmean(gene_df.get("gap_coverage", [np.nan])))
