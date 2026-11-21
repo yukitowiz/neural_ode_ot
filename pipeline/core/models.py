@@ -1404,6 +1404,65 @@ def _sample_coupling_indices(
     return np.unravel_index(flat_indices, P.shape)
 
 
+def _compute_split_gain(
+    proj_t: torch.Tensor, cond_t: torch.Tensor | None = None
+) -> float:
+    """
+    Computes 1D Two-way Split Gain eta = SSB / SST along the principal velocity projection.
+    For unimodal Gaussian distributions, eta ~ 2/pi ~ 0.6366. For true bifurcations, eta -> 1.0.
+    Supports pooling condition-wise between-split variance when condition matrix is provided,
+    requiring >= 4 samples per subgroup (and >= 2 qualifying groups covering >= 50% of samples)
+    to avoid small-sample inflation (e.g., eta = 1.0 for n_sub = 2).
+    """
+    if (
+        cond_t is not None
+        and cond_t.ndim == 2
+        and cond_t.shape[0] == proj_t.shape[0]
+        and cond_t.shape[1] > 1
+    ):
+        labels = cond_t.argmax(dim=-1)
+        tot_ssb = torch.tensor(0.0, device=proj_t.device)
+        tot_sst = torch.tensor(0.0, device=proj_t.device)
+        n_qualifying_groups = 0
+        n_qualifying_samples = 0
+        for lbl in torch.unique(labels):
+            m = labels == lbl
+            p_sub = proj_t[m]
+            if p_sub.numel() >= 4:
+                n_qualifying_groups += 1
+                n_qualifying_samples += int(p_sub.numel())
+                mu = p_sub.mean()
+                sst = ((p_sub - mu) ** 2).sum()
+                m0 = p_sub >= 0
+                m1 = ~m0
+                if m0.sum() > 0 and m1.sum() > 0:
+                    mu0 = p_sub[m0].mean()
+                    mu1 = p_sub[m1].mean()
+                    ssb = m0.sum() * ((mu0 - mu) ** 2) + m1.sum() * ((mu1 - mu) ** 2)
+                else:
+                    ssb = torch.tensor(0.0, device=proj_t.device)
+                tot_ssb = tot_ssb + ssb
+                tot_sst = tot_sst + sst
+        if (
+            n_qualifying_groups >= 2
+            and n_qualifying_samples >= 0.5 * proj_t.numel()
+            and tot_sst.item() > 1e-8
+        ):
+            return float((tot_ssb / (tot_sst + 1e-8)).item())
+
+    if proj_t.numel() >= 2:
+        mu = proj_t.mean()
+        sst = ((proj_t - mu) ** 2).sum()
+        m0 = proj_t >= 0
+        m1 = ~m0
+        if m0.sum() > 0 and m1.sum() > 0:
+            mu0 = proj_t[m0].mean()
+            mu1 = proj_t[m1].mean()
+            ssb = m0.sum() * ((mu0 - mu) ** 2) + m1.sum() * ((mu1 - mu) ** 2)
+            return float((ssb / (sst + 1e-8)).item())
+    return 0.0
+
+
 def train_flow_matching(
     couplings: list[
         tuple[
@@ -1422,7 +1481,7 @@ def train_flow_matching(
     conditions: torch.Tensor | None = None,
     return_history: bool = False,
     t_min_ref: float | None = None,
-) -> nn.Module | tuple[nn.Module, dict[str, list[float]]]:
+) -> nn.Module | tuple[nn.Module, dict[str, Any]]:
     """
     Simulation-free Flow Matching / Schrödinger Bridge matching training routine
     with Chained Barycentric Trajectory Anchoring and Cohort Branch Splitting.
@@ -1431,7 +1490,7 @@ def train_flow_matching(
       - Axis 2-A: Branched Mixture Vector Field (Trunk + Branches)
       - Axis 2-B: Branched Schrödinger Bridge (Brownian Bridge noise addition)
     """
-    history: dict[str, list[float]] = {
+    history: dict[str, Any] = {
         "loss": [],
         "lr": [],
         "branch0_loss": [],
@@ -1594,54 +1653,6 @@ def train_flow_matching(
                     m1 = torch.ones_like(proj_t, dtype=torch.bool)
         return m0, m1
 
-    def _compute_split_gain(
-        proj_t: torch.Tensor, cond_t: torch.Tensor | None = None
-    ) -> float:
-        """
-        Computes 1D Two-way Split Gain eta = SSB / SST along the principal velocity projection.
-        For unimodal Gaussian distributions, eta ~ 2/pi ~ 0.6366. For true bifurcations, eta -> 1.0.
-        Supports pooling condition-wise between-split variance when condition matrix is provided.
-        """
-        if (
-            cond_t is not None
-            and cond_t.ndim == 2
-            and cond_t.shape[0] == proj_t.shape[0]
-            and cond_t.shape[1] > 1
-        ):
-            labels = cond_t.argmax(dim=-1)
-            tot_ssb = torch.tensor(0.0, device=proj_t.device)
-            tot_sst = torch.tensor(0.0, device=proj_t.device)
-            for lbl in torch.unique(labels):
-                m = labels == lbl
-                p_sub = proj_t[m]
-                if p_sub.numel() >= 2:
-                    mu = p_sub.mean()
-                    sst = ((p_sub - mu) ** 2).sum()
-                    m0 = p_sub >= 0
-                    m1 = ~m0
-                    if m0.sum() > 0 and m1.sum() > 0:
-                        mu0 = p_sub[m0].mean()
-                        mu1 = p_sub[m1].mean()
-                        ssb = m0.sum() * ((mu0 - mu) ** 2) + m1.sum() * ((mu1 - mu) ** 2)
-                    else:
-                        ssb = torch.tensor(0.0, device=proj_t.device)
-                    tot_ssb = tot_ssb + ssb
-                    tot_sst = tot_sst + sst
-            if tot_sst.item() > 1e-8:
-                return float((tot_ssb / (tot_sst + 1e-8)).item())
-        if proj_t.numel() >= 2:
-            mu = proj_t.mean()
-            sst = ((proj_t - mu) ** 2).sum()
-            m0 = proj_t >= 0
-            m1 = ~m0
-            if m0.sum() > 0 and m1.sum() > 0:
-                mu0 = proj_t[m0].mean()
-                mu1 = proj_t[m1].mean()
-                ssb = m0.sum() * ((mu0 - mu) ** 2) + m1.sum() * ((mu1 - mu) ** 2)
-                return float((ssb / (sst + 1e-8)).item())
-        return 0.0
-
-
     # Distinguish chronological adjacent-bin couplings from cross-gap single-region bridge couplings
     dts_all = np.array(
         [max(float(c[3] - c[2]), 1e-4) for c in couplings], dtype=np.float64
@@ -1677,6 +1688,8 @@ def train_flow_matching(
     v_ref = torch.zeros(latent_dim, dtype=torch.float32, device=device)
     v_ref[0] = 1.0
     r_thresh = 2.5
+    med_early = 0.0
+    per_coupling_eta: list[dict[str, float]] = []
     use_cond_flag = bool(getattr(cfg, "use_condition", False))
 
     if is_branched and cfg.num_branches > 1 and len(regular_couplings) > 0:
@@ -1707,11 +1720,13 @@ def train_flow_matching(
                     v_ref = v_cand / (torch.norm(v_cand) + 1e-8)
 
         rng_early = np.random.RandomState(42)
-        n_eff = min(max(32, batch_size // n_regular), 512)
+        n_eff = min(max(64, batch_size // n_regular), 512)
         early_etas: list[float] = []
-        for z1_e, z2_e, t1_e, t2_e, P_e, c1_e, _ in regular_couplings[
-            : max(1, len(regular_couplings) // 4)
-        ]:
+        early_sub_ns: list[float] = []
+        n_early = max(1, len(regular_couplings) // 4)
+        for idx_c, (z1_e, z2_e, t1_e, t2_e, P_e, c1_e, _) in enumerate(
+            regular_couplings
+        ):
             dt_e = max(float(t2_e - t1_e), 1e-4)
             n_se = min(n_eff, P_e.size)
             i0_e, i1_e = _sample_coupling_indices(P_e, n_se, rng=rng_early)
@@ -1726,6 +1741,7 @@ def train_flow_matching(
                 else None
             )
             dc_e, _ = _center_vel_by_cond(raw_e, cond_e_t)
+            eta_val = 0.0
             if dc_e.shape[0] >= 2 and float(torch.norm(dc_e).item()) > 1e-6:
                 if latent_dim > 1:
                     _, _, vh_e = torch.linalg.svd(dc_e, full_matrices=False)
@@ -1735,13 +1751,61 @@ def train_flow_matching(
                     proj_e = dc_e @ v_axis_e
                 else:
                     proj_e = dc_e.squeeze(-1)
-                early_etas.append(_compute_split_gain(proj_e, cond_e_t))
+                eta_val = _compute_split_gain(proj_e, cond_e_t)
+                if idx_c < n_early:
+                    early_etas.append(eta_val)
+                    sub_n = float(n_se)
+                    if (
+                        cond_e_t is not None
+                        and cond_e_t.ndim == 2
+                        and cond_e_t.shape[1] > 1
+                    ):
+                        lbls_e = cond_e_t.argmax(dim=-1)
+                        qual_sizes = [
+                            int((lbls_e == lbl).sum().item())
+                            for lbl in torch.unique(lbls_e)
+                        ]
+                        qual_sizes = [sz for sz in qual_sizes if sz >= 4]
+                        if (
+                            len(qual_sizes) >= 2
+                            and sum(qual_sizes) >= 0.5 * proj_e.numel()
+                        ):
+                            # Unique draws are bounded by P_e rows when sampling with replacement
+                            n_unique_rows = max(int(P_e.shape[0]), 1)
+                            eff_ratio = min(1.0, n_unique_rows / max(n_se, 1))
+                            sub_n = max(4.0, float(np.mean(qual_sizes)) * eff_ratio)
+                    early_sub_ns.append(sub_n)
+            t1_real = (
+                float(
+                    inverse_log_age(
+                        np.array([float(t1_e)]), offset=log_offset, t_min=t_min_val
+                    )[0]
+                )
+                if is_log_time
+                else float(t1_e)
+            )
+            t2_real = (
+                float(
+                    inverse_log_age(
+                        np.array([float(t2_e)]), offset=log_offset, t_min=t_min_val
+                    )[0]
+                )
+                if is_log_time
+                else float(t2_e)
+            )
+            per_coupling_eta.append(
+                {"t1": t1_real, "t2": t2_real, "eta": float(eta_val)}
+            )
 
-        null_eta = 2.0 / math.pi + 0.6 / max(n_eff, 4)
+        n_eff_sub = float(np.median(early_sub_ns)) if early_sub_ns else float(n_eff)
+        null_eta = 2.0 / math.pi + 0.6 / max(n_eff_sub, 4.0)
+        null_std = 0.34 / math.sqrt(max(n_eff, 4))
         med_early = float(np.median(early_etas)) if early_etas else null_eta
         base_eta = max(med_early, null_eta)
         gate_reg = float(getattr(cfg, "branch_gate_reg", 0.05))
-        r_thresh = min(base_eta * (1.0 + gate_reg), 0.95)
+        r_thresh = min(
+            max(base_eta * (1.0 + gate_reg), null_eta + 2.0 * null_std), 0.95
+        )
 
     learnable_b_age = (
         is_branched
@@ -1786,7 +1850,7 @@ def train_flow_matching(
         for (z1, z2, t1, t2, P, c1, c2), is_reg, w_coup in zip(
             couplings, regular_flags, coupling_weights
         ):
-            n_pairs = min(max(32, batch_size // n_regular), 512)
+            n_pairs = min(max(64, batch_size // n_regular), 512)
             n_pairs = min(n_pairs, P.size)
 
             idx_0, idx_1 = _sample_coupling_indices(P, n_pairs)
@@ -1954,6 +2018,36 @@ def train_flow_matching(
                     history["branch_age_history"].append(real_b_age)
                 else:
                     history["branch_age_history"].append(raw_b_age)
+
+    raw_span = max(all_t2 - all_t1, 0.0)
+    clamp_lo = all_t1 + 0.10 * raw_span
+    clamp_hi = max(clamp_lo, all_t2 - 0.05 * raw_span)
+    if is_branched and hasattr(model, "branch_age"):
+        raw_b_age = float(model.branch_age.item())
+        if is_log_time:
+            real_clamp_lo = float(
+                inverse_log_age(
+                    np.array([clamp_lo]), offset=log_offset, t_min=t_min_val
+                )[0]
+            )
+            real_clamp_hi = float(
+                inverse_log_age(
+                    np.array([clamp_hi]), offset=log_offset, t_min=t_min_val
+                )[0]
+            )
+        else:
+            real_clamp_lo = float(clamp_lo)
+            real_clamp_hi = float(clamp_hi)
+        hit_lo = bool(raw_b_age <= clamp_lo + 1e-3 * max(raw_span, 1e-4))
+        hit_hi = bool(raw_b_age >= clamp_hi - 1e-3 * max(raw_span, 1e-4))
+        history["branch_age_clamp_lo"] = real_clamp_lo
+        history["branch_age_clamp_hi"] = real_clamp_hi
+        history["branch_age_hit_lower_clamp"] = hit_lo
+        history["branch_age_hit_upper_clamp"] = hit_hi
+        history["bifurcation_detected"] = bool(not hit_hi and not hit_lo)
+        history["branch_gate_r_thresh"] = float(r_thresh)
+        history["branch_gate_early_med_eta"] = float(med_early)
+        history["branch_gate_per_coupling_eta"] = per_coupling_eta
 
     if return_history:
         return model, history

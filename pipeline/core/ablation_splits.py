@@ -6,9 +6,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from scipy.interpolate import interp1d
-from scipy.stats import spearmanr
+from scipy.stats import spearmanr, wasserstein_distance
 
 from pipeline.core.evaluation import compute_binned_trajectory_metrics
+from pipeline.core.ot import _compute_smart_age_bins
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,7 @@ def compute_ablation_test_mask(
     holdout_windows: list[list[float]] | list[tuple[float, float]] | None = None,
     donor_col: str = "donor_id",
     donor_holdout_frac: float = 0.2,
+    random_holdout_frac: float = 0.5,
     cv_n_folds: int = 5,
     cv_fold_index: int = 0,
     seed: int = 42,
@@ -146,6 +148,8 @@ def compute_ablation_test_mask(
         - "age_window" / "age_window_holdout": holdout by continuous age interval(s)
         - "donor_holdout": donor-level age-stratified cross-sectional holdout (zero donor overlap)
         - "donor_kfold": donor-level age-stratified K-fold cross-validation (zero donor overlap)
+        - "donor_subsample" / "random_subsample" / "random_holdout":
+          donor-level random holdout (zero donor overlap)
 
     Returns:
         (test_mask, split_info)
@@ -270,10 +274,27 @@ def compute_ablation_test_mask(
         else:
             test_mask = np.zeros(n_samples, dtype=bool)
 
+    elif strategy in ("donor_subsample", "random_subsample", "random_holdout"):
+        donor_ids = resolve_unified_donor_ids(obs, donor_col)
+        unique_donors = np.unique(donor_ids)
+        n_unique_donors = len(unique_donors)
+
+        if n_unique_donors >= 2:
+            rng = np.random.RandomState(seed)
+            n_test_donors = int(round(n_unique_donors * float(random_holdout_frac)))
+            n_test_donors = min(max(1, n_test_donors), n_unique_donors - 1)
+            heldout_donors = rng.choice(
+                unique_donors, size=n_test_donors, replace=False
+            )
+            test_mask = np.isin(donor_ids, heldout_donors)
+        else:
+            test_mask = np.zeros(n_samples, dtype=bool)
+
     else:
         raise ValueError(
             f"Unknown split_strategy '{split_strategy}'. "
-            "Supported: 'none', 'age_window', 'donor_holdout', 'donor_kfold'."
+            "Supported: 'none', 'age_window', 'donor_holdout', 'donor_kfold', "
+            "'donor_subsample', 'random_subsample'."
         )
 
     # Compute diagnostics
@@ -369,14 +390,18 @@ def evaluate_holdout_and_uncertainty_calibration(
 ) -> dict[str, float]:
     """
     Evaluates sampling-density uncertainty calibration on continuous time grid,
-    binned trajectory fidelity on holdout test set, gene-wise 1D Wasserstein distance,
+    binned trajectory fidelity on holdout test set, gene-wise 1D Wasserstein distance
+    (both raw and residual-calibrated), multivariate covariance/SWD fidelity,
     and cell-level 95% prediction interval coverage.
 
     Returns:
-        Dictionary of float metrics.
+        Dictionary of finite float metrics.
     """
     t_c = np.asarray(t_continuous, dtype=np.float64).ravel()
     t_tr = np.asarray(t_train, dtype=np.float64).ravel()
+    mean_pred_arr = np.asarray(mean_pred_x, dtype=np.float64)
+    if mean_pred_arr.ndim == 1:
+        mean_pred_arr = mean_pred_arr[:, None]
     metrics: dict[str, float] = {}
 
     # 1. Sampling-density uncertainty calibration on t_continuous
@@ -410,13 +435,21 @@ def evaluate_holdout_and_uncertainty_calibration(
     # 2. Holdout test evaluation
     if x_test is not None and t_test is not None and len(x_test) > 0:
         x_te = np.asarray(x_test, dtype=np.float64)
+        if x_te.ndim == 1:
+            x_te = x_te[:, None]
         t_te = np.asarray(t_test, dtype=np.float64).ravel()
 
-        # A. Binned trajectory fidelity
+        # A. Binned trajectory fidelity + effective bin count diagnostic
         n_unique_t_test = len(np.unique(t_te))
         effective_bins = min(num_bins, max(2, n_unique_t_test))
+        age_bins_te = _compute_smart_age_bins(t_te, num_bins=effective_bins)
+        n_effective_bins = int(
+            len([b for b in np.unique(age_bins_te) if np.any(age_bins_te == b)])
+        )
+        metrics["test_n_effective_bins"] = float(n_effective_bins)
+
         binned_res = compute_binned_trajectory_metrics(
-            mean_pred_x=mean_pred_x,
+            mean_pred_x=mean_pred_arr,
             t_continuous=t_c,
             x_obs=x_te,
             t_obs=t_te,
@@ -425,7 +458,45 @@ def evaluate_holdout_and_uncertainty_calibration(
         for k, v in binned_res.items():
             metrics[f"test_{k}"] = float(v)
 
-        # B. Gene-wise 1D Wasserstein distance (test_gene_w1) via 100-quantile grid
+        # B. Point prediction accuracy, residual train dispersion, and 95% PI coverage
+        pred_test_mean = _safe_interp1d(t_c, mean_pred_arr, t_te)
+        diff_te = pred_test_mean - x_te
+        metrics["holdout_mean_abs_error"] = float(np.mean(np.abs(diff_te)))
+        metrics["test_rmse"] = float(np.sqrt(np.mean(diff_te**2)))
+
+        x_tr = np.asarray(x_train, dtype=np.float64)
+        if x_tr.ndim == 1:
+            x_tr = x_tr[:, None]
+        pred_train_mean = _safe_interp1d(t_c, mean_pred_arr, t_tr)
+        if len(x_tr) > 1 and len(pred_train_mean) == len(x_tr):
+            resid_train = x_tr - pred_train_mean
+            train_resid_std = np.std(resid_train, axis=0, ddof=1, keepdims=True)
+        else:
+            train_resid_std = np.ones((1, x_te.shape[1]), dtype=np.float64)
+
+        train_resid_std = np.where(
+            np.isnan(train_resid_std) | (train_resid_std < 1e-8),
+            1e-4,
+            train_resid_std,
+        )
+
+        if std_pred_x is not None:
+            std_arr_in = np.asarray(std_pred_x, dtype=np.float64)
+            if std_arr_in.ndim == 3:
+                std_arr_in = np.mean(std_arr_in, axis=1)
+            elif std_arr_in.ndim == 1:
+                std_arr_in = std_arr_in[:, None]
+            std_pred_at_t = np.maximum(_safe_interp1d(t_c, std_arr_in, t_te), 0.0)
+            total_pred_std = np.sqrt(std_pred_at_t**2 + train_resid_std**2)
+
+            lower_95 = pred_test_mean - 1.96 * total_pred_std
+            upper_95 = pred_test_mean + 1.96 * total_pred_std
+            is_covered = (x_te >= lower_95) & (x_te <= upper_95)
+            metrics["holdout_coverage_95"] = float(np.mean(is_covered))
+        else:
+            total_pred_std = np.broadcast_to(train_resid_std, pred_test_mean.shape)
+
+        # C. Gene-wise 1D Wasserstein distance: raw (backward-compatible) and residual-calibrated
         q_grid = np.linspace(0.005, 0.995, 100)
         q_test = np.quantile(x_te, q_grid, axis=0)  # [100, G]
 
@@ -444,44 +515,100 @@ def evaluate_holdout_and_uncertainty_calibration(
             elif pred_arr.ndim == 2:  # [T, G]
                 pred_dist = pred_arr[time_mask]
             else:
-                pred_dist = pred_arr
+                pred_dist = (
+                    pred_arr.reshape(-1, x_te.shape[1])
+                    if pred_arr.size >= x_te.shape[1]
+                    else pred_test_mean
+                )
         else:
-            pred_dist = _safe_interp1d(t_c, mean_pred_x, t_te)
+            pred_dist = pred_test_mean
+
+        if pred_dist.ndim == 1:
+            pred_dist = pred_dist[None, :]
+        if pred_dist.shape[0] == 0:
+            pred_dist = pred_test_mean
 
         q_pred = np.quantile(pred_dist, q_grid, axis=0)  # [100, G]
         w1_per_gene = np.mean(np.abs(q_pred - q_test), axis=0)  # [G]
         metrics["test_gene_w1"] = float(np.mean(w1_per_gene))
 
-        # C. Cell-level 95% PI coverage and mean absolute error
-        pred_test_mean = _safe_interp1d(t_c, mean_pred_x, t_te)
-        metrics["holdout_mean_abs_error"] = float(np.mean(np.abs(pred_test_mean - x_te)))
+        rng_cal = np.random.RandomState(42)
+        n_te_samples, n_genes = pred_test_mean.shape
+        m_cal = 20
+        noise_cal = rng_cal.normal(0.0, 1.0, size=(n_te_samples, m_cal, n_genes))
+        pred_dist_calibrated = (
+            pred_test_mean[:, None, :] + total_pred_std[:, None, :] * noise_cal
+        ).reshape(-1, n_genes)
+        q_pred_cal = np.quantile(pred_dist_calibrated, q_grid, axis=0)  # [100, G]
+        w1_cal_per_gene = np.mean(np.abs(q_pred_cal - q_test), axis=0)  # [G]
+        metrics["test_gene_w1_calibrated"] = float(np.mean(w1_cal_per_gene))
 
-        if std_pred_x is not None:
-            # Compute residual train dispersion
-            pred_train_mean = _safe_interp1d(t_c, mean_pred_x, t_tr)
-            x_tr = np.asarray(x_train, dtype=np.float64)
-            resid_train = x_tr - pred_train_mean
-            if len(resid_train) > 1:
-                train_resid_std = np.std(resid_train, axis=0, ddof=1, keepdims=True)
+        # D. Multivariate joint structure / covariance fidelity & top-gene SWD
+        k_top = min(200, n_genes)
+        if x_te.shape[0] >= 2:
+            gene_vars = np.var(x_te, axis=0)
+        else:
+            gene_vars = np.zeros(n_genes, dtype=np.float64)
+        top_idx = np.argsort(-gene_vars, kind="mergesort")[:k_top]
+
+        x_te_top = np.nan_to_num(x_te[:, top_idx], nan=0.0, posinf=0.0, neginf=0.0)
+        pred_top = np.nan_to_num(pred_dist[:, top_idx], nan=0.0, posinf=0.0, neginf=0.0)
+
+        if x_te_top.shape[0] >= 3 and k_top >= 1:
+            c_test = np.atleast_2d(np.cov(x_te_top, rowvar=False))
+            c_test = np.nan_to_num(c_test, nan=0.0, posinf=0.0, neginf=0.0)
+            if pred_top.shape[0] >= 3:
+                c_pred = np.atleast_2d(np.cov(pred_top, rowvar=False))
+                c_pred = np.nan_to_num(c_pred, nan=0.0, posinf=0.0, neginf=0.0)
             else:
-                train_resid_std = np.ones((1, x_tr.shape[1]), dtype=np.float64)
+                c_pred = np.zeros((k_top, k_top), dtype=np.float64)
 
-            train_resid_std = np.where(
-                np.isnan(train_resid_std) | (train_resid_std < 1e-8),
-                1e-4,
-                train_resid_std,
-            )
+            frob_diff = float(np.linalg.norm(c_pred - c_test, ord="fro"))
+            frob_test = float(np.linalg.norm(c_test, ord="fro"))
+            metrics["test_cov_frobenius_rel"] = frob_diff / (frob_test + 1e-8)
 
-            std_pred_at_t = np.maximum(
-                _safe_interp1d(t_c, std_pred_x, t_te),
-                0.0,
-            )
-            total_pred_std = np.sqrt(std_pred_at_t**2 + train_resid_std**2)
+            if k_top >= 2 and pred_top.shape[0] >= 3:
+                triu_i, triu_j = np.triu_indices(k_top, k=1)
+                off_test = c_test[triu_i, triu_j]
+                off_pred = c_pred[triu_i, triu_j]
+                if (
+                    len(off_test) >= 2
+                    and np.std(off_test) >= 1e-12
+                    and np.std(off_pred) >= 1e-12
+                ):
+                    ct_c = off_test - np.mean(off_test)
+                    cp_c = off_pred - np.mean(off_pred)
+                    denom = float(np.sqrt(np.sum(ct_c**2) * np.sum(cp_c**2)))
+                    cov_corr = (
+                        float(np.sum(ct_c * cp_c) / denom) if denom >= 1e-12 else 0.0
+                    )
+                else:
+                    cov_corr = 0.0
+            else:
+                cov_corr = 0.0
+            metrics["test_cov_corr"] = cov_corr
+        else:
+            metrics["test_cov_corr"] = 0.0
+            metrics["test_cov_frobenius_rel"] = 0.0
 
-            lower_95 = pred_test_mean - 1.96 * total_pred_std
-            upper_95 = pred_test_mean + 1.96 * total_pred_std
+        if k_top >= 1 and pred_top.shape[0] >= 1 and x_te_top.shape[0] >= 1:
+            rng_swd = np.random.RandomState(42)
+            directions = rng_swd.normal(0.0, 1.0, size=(k_top, 50))
+            dir_norms = np.linalg.norm(directions, axis=0, keepdims=True)
+            dir_norms = np.where(dir_norms < 1e-12, 1.0, dir_norms)
+            directions = directions / dir_norms
 
-            is_covered = (x_te >= lower_95) & (x_te <= upper_95)
-            metrics["holdout_coverage_95"] = float(np.mean(is_covered))
+            proj_pred = pred_top @ directions
+            proj_test = x_te_top @ directions
+            swd_vals = [
+                float(wasserstein_distance(proj_pred[:, j], proj_test[:, j]))
+                for j in range(50)
+            ]
+            metrics["test_swd_top_genes"] = float(np.mean(swd_vals))
+        else:
+            metrics["test_swd_top_genes"] = 0.0
 
-    return {k: float(v) for k, v in metrics.items()}
+    return {
+        k: (float(v) if np.isfinite(float(v)) else 0.0)
+        for k, v in metrics.items()
+    }

@@ -92,6 +92,7 @@ class DataConfig:
     donor_holdout_frac: float = 0.2
     cv_n_folds: int = 5
     cv_fold_index: int = 0
+    random_holdout_frac: float = 0.5
 
 @dataclass
 class AutoencoderConfig:

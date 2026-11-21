@@ -113,3 +113,119 @@ def test_evaluate_theoretical_metrics():
     assert "coverage" in gene_df.columns
     assert "median_ISE" in summary
     assert "geom_fill_distance" in summary
+
+
+def test_align_ground_truth_scale_reduces_mismatched_ise(tmp_path):
+    import anndata as ad
+    from pipeline.workflow import _align_ground_truth_scale
+
+    rng = np.random.default_rng(42)
+    n_obs, n_grid, n_genes = 120, 60, 8
+    t_grid = np.linspace(-0.5, 80.0, n_grid)
+    t_obs = rng.uniform(-0.5, 80.0, n_obs)
+
+    # Raw log-CPM scale truth (non-zero mean ~2.5, gene-varying offsets & scales)
+    gene_offsets = np.linspace(1.5, 4.0, n_genes)[None, :]
+    gene_amps = np.linspace(0.6, 2.2, n_genes)[None, :]
+    truth_raw = gene_offsets + gene_amps * np.sin(0.08 * t_grid[:, None])
+    obs_raw = gene_offsets + gene_amps * np.sin(0.08 * t_obs[:, None]) + rng.normal(0, 0.2, (n_obs, n_genes))
+
+    genes = [f"GENE_{i}" for i in range(n_genes)]
+    obs_names = [f"cell_{i}" for i in range(n_obs)]
+    obs_path = tmp_path / "observations.h5ad"
+    truth_path = tmp_path / "truth_grid.h5ad"
+    ad.AnnData(X=obs_raw.astype(np.float32), obs=pd.DataFrame(index=obs_names), var=pd.DataFrame(index=genes)).write(obs_path)
+    ad.AnnData(X=truth_raw.astype(np.float32), obs=pd.DataFrame({"age_numerical": t_grid}), var=pd.DataFrame(index=genes)).write(truth_path)
+
+    # Standardized training observations (mean ~0, std ~1) and accurate Z-scored prediction
+    mu = obs_raw.mean(axis=0, keepdims=True)
+    sd = obs_raw.std(axis=0, ddof=1, keepdims=True)
+    x_train_z = (obs_raw - mu) / sd
+    pred_z = (truth_raw - mu) / sd
+
+    _, raw_summary = evaluate_theoretical_metrics(
+        pred=pred_z, truth=truth_raw, t=t_grid, observed_t=t_obs, gene_names=genes
+    )
+    aligned_truth, scale_aligned, _, _ = _align_ground_truth_scale(
+        truth_matrix=truth_raw,
+        x_train_np=x_train_z,
+        common_genes=genes,
+        raw_obs_path=str(obs_path),
+        truth_grid_path=str(truth_path),
+        train_obs_names=obs_names,
+        standardize_on_train_only=False,
+    )
+    _, aligned_summary = evaluate_theoretical_metrics(
+        pred=pred_z, truth=aligned_truth, t=t_grid, observed_t=t_obs, gene_names=genes
+    )
+
+    assert scale_aligned is True
+    assert raw_summary["mean_ISE"] > 1.0
+    assert aligned_summary["mean_ISE"] < 1e-6
+    assert aligned_summary["mean_ISE"] < 0.01 * raw_summary["mean_ISE"]
+
+    # Already-aligned truth should not trigger re-alignment
+    _, already_aligned, _, _ = _align_ground_truth_scale(
+        truth_matrix=aligned_truth,
+        x_train_np=x_train_z,
+        common_genes=genes,
+        raw_obs_path=str(obs_path),
+        truth_grid_path=str(truth_path),
+    )
+    assert already_aligned is False
+
+
+def test_evaluate_bifurcating_branch_ground_truth(tmp_path):
+    import json
+    import anndata as ad
+    from pipeline.workflow import _evaluate_bifurcating_branch_ground_truth
+
+    t_grid = np.linspace(0.0, 80.0, 81)
+    genes = ["G0", "G1", "G2"]
+    tb0 = np.stack([np.sin(0.05 * t_grid), np.cos(0.05 * t_grid), 0.01 * t_grid], axis=1)
+    tb1 = np.stack([-np.sin(0.05 * t_grid), np.cos(0.05 * t_grid), -0.01 * t_grid], axis=1)
+
+    truth_path = tmp_path / "truth_grid.h5ad"
+    ad.AnnData(X=0.5 * (tb0 + tb1), obs=pd.DataFrame({"age_numerical": t_grid}), var=pd.DataFrame(index=genes)).write(truth_path)
+    ad.AnnData(X=tb0, obs=pd.DataFrame({"age_numerical": t_grid}), var=pd.DataFrame(index=genes)).write(tmp_path / "truth_branch0.h5ad")
+    ad.AnnData(X=tb1, obs=pd.DataFrame({"age_numerical": t_grid}), var=pd.DataFrame(index=genes)).write(tmp_path / "truth_branch1.h5ad")
+    (tmp_path / "metadata.json").write_text(json.dumps({"true_branch_age": 42.5}))
+
+    # Intentionally swap predicted branches (b0 predicts tb1, b1 predicts tb0)
+    res = _evaluate_bifurcating_branch_ground_truth(
+        truth_grid_path=str(truth_path),
+        pred_genes=genes,
+        common_genes=genes,
+        t_cont_np=t_grid,
+        mean_b0=tb1,
+        mean_b1=tb0,
+        b_age=45.0,
+    )
+    assert np.isclose(res["branch_matched_mean_ISE"], 0.0, atol=1e-7)
+    assert np.isclose(res["true_branch_age"], 42.5)
+    assert np.isclose(res["true_branch_age_error"], 2.5)
+
+
+def test_compute_branch_gate_metrics_clamp_flags():
+    import torch
+    from pipeline.workflow import _compute_branch_gate_metrics
+
+    t_train = torch.linspace(0.0, 80.0, 50)
+    # Clamp bounds: lo = 0 + 0.10 * 80 = 8.0, hi = 80 - 0.05 * 80 = 76.0
+    m_interior = _compute_branch_gate_metrics(branch_age=42.0, t_train=t_train)
+    assert np.isclose(m_interior["branch_age_clamp_lo"], 8.0)
+    assert np.isclose(m_interior["branch_age_clamp_hi"], 76.0)
+    assert m_interior["branch_age_hit_lower_clamp"] == 0.0
+    assert m_interior["branch_age_hit_upper_clamp"] == 0.0
+    assert m_interior["bifurcation_detected"] == 1.0
+
+    m_upper = _compute_branch_gate_metrics(branch_age=76.0, t_train=t_train)
+    assert m_upper["branch_age_hit_lower_clamp"] == 0.0
+    assert m_upper["branch_age_hit_upper_clamp"] == 1.0
+    assert m_upper["bifurcation_detected"] == 0.0
+
+    m_lower = _compute_branch_gate_metrics(branch_age=8.0, t_train=t_train)
+    assert m_lower["branch_age_hit_lower_clamp"] == 1.0
+    assert m_lower["branch_age_hit_upper_clamp"] == 0.0
+    assert m_lower["bifurcation_detected"] == 0.0
+

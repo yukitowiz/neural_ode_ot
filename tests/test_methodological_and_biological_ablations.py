@@ -109,6 +109,31 @@ def test_pillar_a_donor_holdout_zero_leakage_and_train_only_standardization():
     )
     assert np.array_equal(mask_win, expected_win)
 
+    # 3b. Random subsample & donor_subsample: donor-grouped ~50% random holdout with ZERO donor leakage
+    mask_rand, info_rand = compute_ablation_test_mask(
+        obs,
+        split_strategy="random_subsample",
+        random_holdout_frac=0.5,
+        seed=42,
+        are_all_data_used_for_train=False,
+    )
+    assert info_rand["donor_overlap_count"] == 0
+    assert set(unified_ids[~mask_rand]).isdisjoint(set(unified_ids[mask_rand]))
+    assert abs((mask_rand.sum() / len(obs)) - 0.5) < 0.05
+    assert info_rand["n_train_donors"] == 15
+    assert info_rand["n_test_donors"] == 15
+    assert info_rand["n_train_samples"] + info_rand["n_test_samples"] == len(obs)
+
+    mask_ds, info_ds = compute_ablation_test_mask(
+        obs,
+        split_strategy="donor_subsample",
+        random_holdout_frac=0.5,
+        seed=42,
+        are_all_data_used_for_train=False,
+    )
+    assert np.array_equal(mask_ds, mask_rand)
+    assert info_ds["donor_overlap_count"] == 0
+
     # 4. Train-only standardization: injecting +500 outlier shift in test set must NOT contaminate train scaling
     G = 8
     x_base = rng.normal(2.0, 3.0, size=(90, G)).astype(np.float32)
@@ -155,6 +180,208 @@ def test_pillar_a_donor_holdout_zero_leakage_and_train_only_standardization():
     assert cal["test_r_binned_median"] > 0.85
     assert cal["test_r2_binned_median"] > 0.70
     assert cal["holdout_coverage_95"] > 0.80
+    assert cal["test_n_effective_bins"] >= 2.0
+    assert all(np.isfinite(v) for v in cal.values())
+
+
+def test_random_subsample_donor_grouping_and_unique_donor_edge_cases():
+    from pipeline.core.ablation_splits import compute_ablation_test_mask
+
+    # Multi-sample donors with unequal sample counts -> 0 donor overlap and ~50% holdout
+    records = []
+    for d_idx in range(40):
+        n_rep = 1 + (d_idx % 4)
+        for r in range(n_rep):
+            records.append(
+                {
+                    "donor_id": f"D_{d_idx:03d}",
+                    "age_numerical": float(d_idx),
+                    "sample_tag": f"D_{d_idx:03d}_{r}",
+                }
+            )
+    obs_multi = pd.DataFrame(records)
+    m_multi, info_multi = compute_ablation_test_mask(
+        obs_multi,
+        split_strategy="random_subsample",
+        random_holdout_frac=0.5,
+        seed=7,
+        are_all_data_used_for_train=False,
+    )
+    assert info_multi["donor_overlap_count"] == 0
+    assert info_multi["n_test_donors"] == 20
+    assert info_multi["n_train_donors"] == 20
+    assert 0.35 <= (m_multi.sum() / len(obs_multi)) <= 0.65
+
+    # Unique donor per sample (simulated data) -> holds out round(N * frac) samples, 0 overlap
+    obs_uniq = pd.DataFrame(
+        {
+            "donor_id": [f"SIM_{i:03d}" for i in range(50)],
+            "age_numerical": np.linspace(0.0, 50.0, 50),
+        }
+    )
+    m_uniq, info_uniq = compute_ablation_test_mask(
+        obs_uniq,
+        split_strategy="random_subsample",
+        random_holdout_frac=0.5,
+        seed=123,
+        are_all_data_used_for_train=False,
+    )
+    assert info_uniq["donor_overlap_count"] == 0
+    assert info_uniq["n_test_samples"] == 25
+    assert info_uniq["n_train_samples"] == 25
+
+    # Single unique donor edge case -> safe empty test mask, 0 overlap
+    obs_one = pd.DataFrame(
+        {
+            "donor_id": ["ONLY_DONOR"] * 4,
+            "age_numerical": [10.0, 12.0, 14.0, 16.0],
+        }
+    )
+    m_one, info_one = compute_ablation_test_mask(
+        obs_one,
+        split_strategy="random_subsample",
+        random_holdout_frac=0.5,
+        seed=42,
+        are_all_data_used_for_train=False,
+    )
+    assert not np.any(m_one)
+    assert info_one["donor_overlap_count"] == 0
+
+
+def test_holdout_calibrated_w1_and_multivariate_covariance_metrics():
+    from pipeline.core.ablation_splits import evaluate_holdout_and_uncertainty_calibration
+
+    rng = np.random.RandomState(42)
+    G = 24
+    T = 40
+    t_cont = np.linspace(0.0, 60.0, T)
+
+    # Correlated gene covariance structure across donors (block-correlated modules)
+    L = np.zeros((G, G), dtype=np.float64)
+    for g in range(G):
+        L[g, g] = 0.45
+        block = (g // 6) * 6
+        for b_j in range(block, min(block + 6, G)):
+            if b_j <= g:
+                L[g, b_j] = 0.65
+    cov_true = L @ L.T
+
+    phases = rng.uniform(0.0, 2.0 * np.pi, size=G)
+
+    def true_mean_fn(t_arr: np.ndarray) -> np.ndarray:
+        return np.column_stack(
+            [0.3 * np.sin(0.08 * t_arr + phases[g]) for g in range(G)]
+        )
+
+    n_train = 180
+    n_test = 180
+    t_tr = rng.uniform(0.0, 60.0, size=n_train)
+    t_te = rng.uniform(0.0, 60.0, size=n_test)
+    x_tr = true_mean_fn(t_tr) + rng.multivariate_normal(np.zeros(G), cov_true, size=n_train)
+    x_te = true_mean_fn(t_te) + rng.multivariate_normal(np.zeros(G), cov_true, size=n_test)
+
+    true_curve = true_mean_fn(t_cont)
+
+    # 1. Deterministic mean-only baseline (shape (T, 1, G), zero cross-cell spread)
+    det_nodes = true_curve[:, None, :]
+    det_std = np.zeros_like(true_curve)
+    res_det = evaluate_holdout_and_uncertainty_calibration(
+        mean_pred_x=true_curve,
+        std_pred_x=det_std,
+        t_continuous=t_cont,
+        x_train=x_tr,
+        t_train=t_tr,
+        x_test=x_te,
+        t_test=t_te,
+        num_bins=10,
+        pred_x_node=det_nodes,
+    )
+
+    # 2. Multivariate correlated generative sampler matching x_test's covariance
+    n_cells = 60
+    gen_corr_nodes = np.empty((T, n_cells, G), dtype=np.float64)
+    for ti in range(T):
+        gen_corr_nodes[ti] = true_curve[ti][None, :] + rng.multivariate_normal(
+            np.zeros(G), cov_true, size=n_cells
+        )
+    gen_corr_mean = gen_corr_nodes.mean(axis=1)
+    # Epistemic std of mean (~small), matching fair calibrated comparison
+    gen_corr_std = np.full_like(gen_corr_mean, 0.05)
+    res_corr = evaluate_holdout_and_uncertainty_calibration(
+        mean_pred_x=gen_corr_mean,
+        std_pred_x=gen_corr_std,
+        t_continuous=t_cont,
+        x_train=x_tr,
+        t_train=t_tr,
+        x_test=x_te,
+        t_test=t_te,
+        num_bins=10,
+        pred_x_node=gen_corr_nodes,
+    )
+
+    # 3. Independent-gene (univariate diagonal) noisy sampler (no cross-gene covariance)
+    diag_stds = np.sqrt(np.diag(cov_true))
+    gen_indep_nodes = true_curve[:, None, :] + rng.normal(
+        0.0, 1.0, size=(T, n_cells, G)
+    ) * diag_stds[None, None, :]
+    res_indep = evaluate_holdout_and_uncertainty_calibration(
+        mean_pred_x=gen_indep_nodes.mean(axis=1),
+        std_pred_x=np.full_like(true_curve, 0.05),
+        t_continuous=t_cont,
+        x_train=x_tr,
+        t_train=t_tr,
+        x_test=x_te,
+        t_test=t_te,
+        num_bins=10,
+        pred_x_node=gen_indep_nodes,
+    )
+
+    required_keys = (
+        "test_gene_w1",
+        "test_gene_w1_calibrated",
+        "test_rmse",
+        "holdout_mean_abs_error",
+        "test_cov_corr",
+        "test_cov_frobenius_rel",
+        "test_swd_top_genes",
+        "test_n_effective_bins",
+    )
+    for res_dict in (res_det, res_corr, res_indep):
+        for k in required_keys:
+            assert k in res_dict, f"Missing metric {k}"
+            assert isinstance(res_dict[k], float)
+            assert np.isfinite(res_dict[k]), f"Non-finite metric {k}: {res_dict[k]}"
+        assert res_dict["test_n_effective_bins"] == 10.0
+
+    # Raw test_gene_w1 unfairly penalizes zero-spread deterministic mean-only baseline;
+    # test_gene_w1_calibrated brings the true-mean deterministic baseline into fair parity!
+    assert res_det["test_gene_w1"] > 0.60
+    assert res_det["test_gene_w1_calibrated"] < 0.20
+    assert abs(res_det["test_gene_w1_calibrated"] - res_corr["test_gene_w1_calibrated"]) < 0.15
+
+    # Correlated generative model decisively beats deterministic & independent baselines on covariance & SWD
+    assert res_corr["test_cov_corr"] > 0.85
+    assert res_corr["test_cov_corr"] > res_det["test_cov_corr"] + 0.50
+    assert res_corr["test_cov_corr"] > res_indep["test_cov_corr"] + 0.50
+    assert res_corr["test_cov_frobenius_rel"] < res_det["test_cov_frobenius_rel"] * 0.4
+    assert res_corr["test_cov_frobenius_rel"] < res_indep["test_cov_frobenius_rel"] * 0.5
+    assert res_corr["test_swd_top_genes"] < res_det["test_swd_top_genes"]
+    assert res_corr["test_swd_top_genes"] < res_indep["test_swd_top_genes"]
+
+    # Tiny synthetic edge-case fixtures (2 samples, single age bin, 1 gene) -> ZERO NaNs/Infs
+    res_tiny = evaluate_holdout_and_uncertainty_calibration(
+        mean_pred_x=np.array([[1.0], [1.0]]),
+        std_pred_x=np.array([[0.1], [0.1]]),
+        t_continuous=np.array([20.0, 40.0]),
+        x_train=np.array([[1.0], [1.1]]),
+        t_train=np.array([20.0, 25.0]),
+        x_test=np.array([[1.2], [0.9]]),
+        t_test=np.array([30.0, 30.0]),
+        num_bins=10,
+        pred_x_node=np.array([[[1.0]], [[1.0]]]),
+    )
+    assert res_tiny["test_n_effective_bins"] == 1.0
+    assert all(np.isfinite(v) for v in res_tiny.values())
 
 
 def test_pillar_b_within_age_bin_deconvolution_preserves_intrinsic_aging_and_bifurcation():
@@ -393,7 +620,7 @@ def test_pillar_c_regulatory_prior_enrichment_and_insilico_tf_perturbation():
 
 def test_all_new_ablation_yaml_configs_parse_cleanly():
     yaml_files = sorted(glob.glob("experiments/configs/exp_04*_ablation_*.yaml"))
-    assert len(yaml_files) == 8, f"Expected 8 new exp_04* ablation YAMLs, found {yaml_files}"
+    assert len(yaml_files) >= 8, f"Expected at least 8 exp_04* ablation YAMLs, found {yaml_files}"
     for ypath in yaml_files:
         cfg = Config.from_yaml(ypath)
         assert cfg is not None

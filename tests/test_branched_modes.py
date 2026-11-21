@@ -155,3 +155,157 @@ def test_branch_gate_detects_bifurcation_without_clamp_collapse():
     b_nobif = float(m_nobif.branch_age.item())
     assert b_nobif >= 38.0, f"Control branch age {b_nobif} unexpectedly collapsed below 38.0y"
 
+
+def test_split_gain_ignores_small_subgroups_n_sub_2():
+    """
+    Small condition subgroups (n_sub == 2 or 3) must not inflate split-gain eta to 1.0
+    on unimodal Gaussian noise; _compute_split_gain should fall back to pooled projection.
+    """
+    from pipeline.core.models import _compute_split_gain
+
+    torch.manual_seed(0)
+    # 12 subgroups of size 2 each; per-group centering produces symmetric pairs (x, -x)
+    # which previously yielded eta == 1.0 for every group.
+    n_groups = 12
+    n_sub = 2
+    cond = torch.zeros(n_groups * n_sub, n_groups)
+    raw = torch.randn(n_groups * n_sub)
+    proj = torch.empty_like(raw)
+    for g in range(n_groups):
+        sl = slice(g * n_sub, (g + 1) * n_sub)
+        cond[sl, g] = 1.0
+        proj[sl] = raw[sl] - raw[sl].mean()
+
+    eta_cond = _compute_split_gain(proj, cond)
+    eta_pooled = _compute_split_gain(proj, None)
+    assert eta_cond < 0.85, f"Small-group eta inflated to {eta_cond}"
+    assert np.isclose(eta_cond, eta_pooled, atol=1e-6)
+
+    # Also test < 50% qualifying samples (2 groups of 4, 6 groups of 2 -> 8/20 < 50%)
+    cond_mix = torch.zeros(20, 8)
+    raw_mix = torch.randn(20)
+    proj_mix = torch.empty_like(raw_mix)
+    idx = 0
+    for g, sz in enumerate([4, 4, 2, 2, 2, 2, 2, 2]):
+        sl = slice(idx, idx + sz)
+        cond_mix[sl, g] = 1.0
+        proj_mix[sl] = raw_mix[sl] - raw_mix[sl].mean()
+        idx += sz
+    eta_mix = _compute_split_gain(proj_mix, cond_mix)
+    eta_mix_pooled = _compute_split_gain(proj_mix, None)
+    assert np.isclose(eta_mix, eta_mix_pooled, atol=1e-6)
+
+
+def _make_span_couplings(has_bif: bool, true_bif: float = 50.0, seed: int = 42):
+    rng = np.random.RandomState(seed)
+    C = 4
+    n_per_reg = 12
+    D = 4
+    N = C * n_per_reg
+    t_edges = np.linspace(0.0, 80.0, 9)
+    v_dev = np.array([1.2, 0.0, 0.0, 0.0], dtype=np.float32)
+    v_bif = np.array([0.0, 1.5, -1.0, 0.0], dtype=np.float32)
+    c_bin = np.zeros((N, C), dtype=np.float32)
+    for r in range(C):
+        c_bin[r * n_per_reg : (r + 1) * n_per_reg, r] = 1.0
+
+    couplings = []
+    P_diag = np.eye(N, dtype=np.float32) / float(N)
+    for k in range(len(t_edges) - 1):
+        t0, t1 = float(t_edges[k]), float(t_edges[k + 1])
+        dt = t1 - t0
+        t_mid = 0.5 * (t0 + t1)
+        z0 = rng.normal(0.0, 0.1, size=(N, D)).astype(np.float32)
+        vel = np.zeros((N, D), dtype=np.float32)
+        for r in range(C):
+            sl = slice(r * n_per_reg, (r + 1) * n_per_reg)
+            vel[sl] = v_dev * (1.0 + 0.1 * r) + rng.normal(
+                0.0, 0.15, size=(n_per_reg, D)
+            ).astype(np.float32)
+            if has_bif and t_mid >= true_bif:
+                half = n_per_reg // 2
+                vel[r * n_per_reg : r * n_per_reg + half] += v_bif
+                vel[r * n_per_reg + half : (r + 1) * n_per_reg] -= v_bif
+        z1 = (z0 + vel * dt).astype(np.float32)
+        couplings.append((z0, z1, t0, t1, P_diag, c_bin, c_bin))
+    return couplings, c_bin
+
+
+def test_branch_gate_unimodal_control_hits_upper_clamp():
+    """
+    On a unimodal no-bifurcation control dataset, learnable branch_age must push
+    to the upper clamp and report bifurcation_detected == False.
+    """
+    couplings_nobif, c_bin = _make_span_couplings(has_bif=False, seed=42)
+    cfg = NodeConfig(
+        training_method="flow_matching",
+        trajectory_mode="branched_mixture",
+        use_condition=True,
+        num_branches=2,
+        branch_age=40.0,
+        learnable_branch_age=True,
+        branch_transition_width=4.0,
+        epochs=120,
+        lr=8e-3,
+        fm_batch_size=128,
+        dropout_p=0.0,
+    )
+    torch.manual_seed(42)
+    np.random.seed(42)
+    _, history = train_flow_matching(
+        couplings_nobif,
+        cfg,
+        latent_dim=4,
+        conditions=torch.from_numpy(c_bin),
+        return_history=True,
+        device="cpu",
+    )
+    assert history["branch_age_hit_upper_clamp"] is True
+    assert history["branch_age_hit_lower_clamp"] is False
+    assert history["bifurcation_detected"] is False
+    assert history["branch_age_clamp_lo"] == pytest.approx(8.0)
+    assert history["branch_age_clamp_hi"] == pytest.approx(76.0)
+    assert len(history["branch_gate_per_coupling_eta"]) == len(couplings_nobif)
+
+
+def test_branch_gate_true_bifurcation_recovers_branch_age():
+    """
+    On a synthetic dataset with a true bifurcation at t=50.0 over span [0, 80],
+    learnable branch_age initialized at 35.0 must converge within +-8y of 50.0
+    without hitting either clamp and report bifurcation_detected == True.
+    """
+    couplings_bif, c_bin = _make_span_couplings(
+        has_bif=True, true_bif=50.0, seed=42
+    )
+    cfg = NodeConfig(
+        training_method="flow_matching",
+        trajectory_mode="branched_mixture",
+        use_condition=True,
+        num_branches=2,
+        branch_age=35.0,
+        learnable_branch_age=True,
+        branch_transition_width=4.0,
+        epochs=120,
+        lr=6e-3,
+        fm_batch_size=128,
+        dropout_p=0.0,
+    )
+    torch.manual_seed(42)
+    np.random.seed(42)
+    model, history = train_flow_matching(
+        couplings_bif,
+        cfg,
+        latent_dim=4,
+        conditions=torch.from_numpy(c_bin),
+        return_history=True,
+        device="cpu",
+    )
+    learned_b_age = float(model.branch_age.item())
+    assert abs(learned_b_age - 50.0) <= 8.0, (
+        f"Learned branch_age {learned_b_age:.2f} not within +-8y of 50.0"
+    )
+    assert history["branch_age_hit_upper_clamp"] is False
+    assert history["branch_age_hit_lower_clamp"] is False
+    assert history["bifurcation_detected"] is True
+
+

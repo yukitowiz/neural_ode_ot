@@ -54,6 +54,7 @@ from pipeline.analysis import (
     perform_kinematic_clustering,
     run_cluster_sindy_analysis,
 )
+from pipeline.analysis.theoretical_metrics import compute_ise
 from pipeline.analysis.causal import granger_causality_matrix
 from pipeline.analysis.grn import (
     run_decoupler_ulm,
@@ -308,6 +309,258 @@ def _sample_node_predictions(
             preds.append(pred_z.cpu().unsqueeze(0))
     return torch.cat(preds, dim=0)  # [n_samples, T, cells, zdim]
 
+
+def _build_inference_time_grid(
+    t_train: torch.Tensor,
+    t_test: torch.Tensor | None,
+    steps: int,
+) -> torch.Tensor:
+    """Build inference time grid spanning both train and held-out test ages."""
+    t_inf_min = float(t_train.min().item())
+    t_inf_max = float(t_train.max().item())
+    if t_test is not None and len(t_test) > 0:
+        valid_test = t_test[torch.isfinite(t_test)]
+        if len(valid_test) > 0:
+            t_inf_min = min(t_inf_min, float(valid_test.min().item()))
+            t_inf_max = max(t_inf_max, float(valid_test.max().item()))
+    return torch.linspace(t_inf_min, t_inf_max, steps=steps)
+
+
+def _compute_branch_gate_metrics(
+    branch_age: float,
+    t_train: torch.Tensor | np.ndarray,
+    node_hist: dict[str, Any] | None = None,
+    t_binned: list[float] | np.ndarray | torch.Tensor | None = None,
+    time_space: str = "linear",
+    log_time_offset: float = 1.0,
+    t_min_ref: float | None = None,
+) -> dict[str, float]:
+    """Compute branch-gate clamp bounds and hit flags from training history or time span."""
+    t_tr_np = (
+        t_train.detach().cpu().numpy().ravel()
+        if isinstance(t_train, torch.Tensor)
+        else np.asarray(t_train, dtype=float).ravel()
+    )
+    t_min_data = float(np.min(t_tr_np)) if len(t_tr_np) > 0 else 0.0
+    t_max_data = float(np.max(t_tr_np)) if len(t_tr_np) > 0 else 0.0
+
+    has_hist_bounds = (
+        isinstance(node_hist, dict)
+        and "branch_age_clamp_lo" in node_hist
+        and "branch_age_clamp_hi" in node_hist
+    )
+    if has_hist_bounds:
+        clamp_lo = float(node_hist["branch_age_clamp_lo"])
+        clamp_hi = float(node_hist["branch_age_clamp_hi"])
+    else:
+        if t_binned is not None and len(t_binned) >= 2:
+            tb_arr = (
+                t_binned.detach().cpu().numpy().ravel()
+                if isinstance(t_binned, torch.Tensor)
+                else np.asarray(t_binned, dtype=float).ravel()
+            )
+            t1, t2 = float(np.min(tb_arr)), float(np.max(tb_arr))
+        else:
+            t1, t2 = t_min_data, t_max_data
+            if time_space == "log":
+                t_ref = float(t_min_ref) if t_min_ref is not None else t_min_data
+                t_pair, _ = transform_to_log_age(
+                    np.array([t1, t2]), offset=log_time_offset, t_min=t_ref
+                )
+                t1, t2 = float(t_pair[0]), float(t_pair[1])
+
+        raw_span = max(t2 - t1, 0.0)
+        lo_space = t1 + 0.10 * raw_span
+        hi_space = max(lo_space, t2 - 0.05 * raw_span)
+        if time_space == "log":
+            t_ref = float(t_min_ref) if t_min_ref is not None else t_min_data
+            bounds_real = inverse_log_age(
+                np.array([lo_space, hi_space]), offset=log_time_offset, t_min=t_ref
+            )
+            clamp_lo, clamp_hi = float(bounds_real[0]), float(bounds_real[1])
+        else:
+            clamp_lo, clamp_hi = float(lo_space), float(hi_space)
+
+    span_real = max(clamp_hi - clamp_lo, 1.0)
+    tol = max(1e-3, 2e-3 * span_real)
+
+    if isinstance(node_hist, dict) and "branch_age_hit_lower_clamp" in node_hist:
+        hit_lo = float(node_hist["branch_age_hit_lower_clamp"])
+    else:
+        hit_lo = 1.0 if float(branch_age) <= clamp_lo + tol else 0.0
+
+    if isinstance(node_hist, dict) and "branch_age_hit_upper_clamp" in node_hist:
+        hit_hi = float(node_hist["branch_age_hit_upper_clamp"])
+    else:
+        hit_hi = 1.0 if float(branch_age) >= clamp_hi - tol else 0.0
+
+    if isinstance(node_hist, dict) and "bifurcation_detected" in node_hist:
+        bifurcation_detected = float(node_hist["bifurcation_detected"])
+    else:
+        bifurcation_detected = 0.0 if (hit_lo > 0.5 or hit_hi > 0.5) else 1.0
+
+    return {
+        "branch_age_clamp_lo": clamp_lo,
+        "branch_age_clamp_hi": clamp_hi,
+        "branch_age_hit_lower_clamp": hit_lo,
+        "branch_age_hit_upper_clamp": hit_hi,
+        "bifurcation_detected": bifurcation_detected,
+    }
+
+
+def _resolve_truth_grid_ages(truth_ad: ad.AnnData) -> np.ndarray:
+    """Extract numerical age axis (years) from a ground-truth AnnData grid."""
+    if "age_numerical" in truth_ad.obs.columns:
+        return truth_ad.obs["age_numerical"].to_numpy(dtype=float)
+    if "age" in truth_ad.obs.columns:
+        return truth_ad.obs["age"].to_numpy(dtype=float)
+    if "age_scaled" in truth_ad.obs.columns:
+        return truth_ad.obs["age_scaled"].to_numpy(dtype=float)
+    return np.asarray(truth_ad.obs.index, dtype=float)
+
+
+def _align_ground_truth_scale(
+    truth_matrix: np.ndarray,
+    x_train_np: np.ndarray,
+    common_genes: list[str],
+    raw_obs_path: str | None,
+    truth_grid_path: str,
+    train_obs_names: Any = None,
+    standardize_on_train_only: bool = True,
+) -> tuple[np.ndarray, bool, np.ndarray | None, np.ndarray | None]:
+    """Align raw un-standardized ground truth into the model's Z-scored coordinate space."""
+    truth_arr = np.asarray(truth_matrix, dtype=np.float64)
+    x_tr = np.asarray(x_train_np, dtype=np.float64)
+    if x_tr.size == 0 or truth_arr.size == 0:
+        return truth_arr, False, None, None
+
+    x_mean = float(np.mean(x_tr))
+    x_std = float(np.std(x_tr))
+    truth_mean = float(np.mean(truth_arr))
+    is_x_standardized = abs(x_mean) < 0.3 and 0.5 < x_std < 1.5
+    scale_mismatch = is_x_standardized and (
+        abs(truth_mean) > 0.5 or abs(truth_mean - x_mean) > 0.5
+    )
+    if not scale_mismatch:
+        return truth_arr, False, None, None
+
+    candidate_paths = []
+    if raw_obs_path:
+        candidate_paths.append(raw_obs_path)
+    sibling_obs = os.path.join(
+        os.path.dirname(os.path.abspath(truth_grid_path)), "observations.h5ad"
+    )
+    if sibling_obs not in candidate_paths:
+        candidate_paths.append(sibling_obs)
+
+    obs_source_path = next((p for p in candidate_paths if p and os.path.exists(p)), None)
+    if obs_source_path is None:
+        return truth_arr, False, None, None
+
+    raw_ad = ad.read_h5ad(obs_source_path)
+    raw_gene_set = set(raw_ad.var_names)
+    if not all(g in raw_gene_set for g in common_genes):
+        return truth_arr, False, None, None
+
+    raw_sub = raw_ad[:, common_genes]
+    if standardize_on_train_only and train_obs_names is not None:
+        train_mask = raw_ad.obs_names.isin(train_obs_names)
+        if int(np.sum(train_mask)) >= 2:
+            raw_sub = raw_sub[train_mask]
+
+    x_raw = (
+        raw_sub.X.toarray()
+        if hasattr(raw_sub.X, "toarray")
+        else np.asarray(raw_sub.X)
+    )
+    x_raw = np.asarray(x_raw, dtype=np.float64)
+    if x_raw.shape[0] == 0:
+        return truth_arr, False, None, None
+
+    mu_raw = np.mean(x_raw, axis=0, keepdims=True)
+    ddof = 1 if x_raw.shape[0] > 1 else 0
+    sd_raw = np.std(x_raw, axis=0, ddof=ddof, keepdims=True)
+    sd_raw = np.where(np.isnan(sd_raw) | (sd_raw < 1e-8), 1.0, sd_raw)
+    aligned_truth = (truth_arr - mu_raw) / sd_raw
+    return aligned_truth, True, mu_raw, sd_raw
+
+
+def _evaluate_bifurcating_branch_ground_truth(
+    truth_grid_path: str,
+    pred_genes: list[str],
+    common_genes: list[str],
+    t_cont_np: np.ndarray,
+    mean_b0: np.ndarray,
+    mean_b1: np.ndarray | None,
+    b_age: float | None = None,
+    mu_raw: np.ndarray | None = None,
+    sd_raw: np.ndarray | None = None,
+) -> dict[str, float]:
+    """Evaluate branch-matched ISE and true_branch_age_error when branch truth files exist."""
+    out: dict[str, float] = {}
+    truth_dir = os.path.dirname(os.path.abspath(truth_grid_path))
+    tb0_path = os.path.join(truth_dir, "truth_branch0.h5ad")
+    tb1_path = os.path.join(truth_dir, "truth_branch1.h5ad")
+
+    if mean_b1 is not None and os.path.exists(tb0_path) and os.path.exists(tb1_path):
+        tb0_ad = ad.read_h5ad(tb0_path)
+        tb1_ad = ad.read_h5ad(tb1_path)
+        tb0_genes = list(tb0_ad.var_names)
+        tb1_genes = list(tb1_ad.var_names)
+        tb0_set, tb1_set = set(tb0_genes), set(tb1_genes)
+        branch_common = [g for g in common_genes if g in tb0_set and g in tb1_set]
+
+        if branch_common:
+            pred_idx = [pred_genes.index(g) for g in branch_common]
+            tb0_idx = [tb0_genes.index(g) for g in branch_common]
+            tb1_idx = [tb1_genes.index(g) for g in branch_common]
+            branch_grid_t = _resolve_truth_grid_ages(tb0_ad)
+
+            tb0_raw = (
+                tb0_ad.X.toarray()
+                if hasattr(tb0_ad.X, "toarray")
+                else np.asarray(tb0_ad.X)
+            )
+            tb1_raw = (
+                tb1_ad.X.toarray()
+                if hasattr(tb1_ad.X, "toarray")
+                else np.asarray(tb1_ad.X)
+            )
+            tb0_mat = np.asarray(tb0_raw, dtype=np.float64)[:, tb0_idx]
+            tb1_mat = np.asarray(tb1_raw, dtype=np.float64)[:, tb1_idx]
+
+            if mu_raw is not None and sd_raw is not None:
+                common_idx = [common_genes.index(g) for g in branch_common]
+                mu_sub = mu_raw[:, common_idx]
+                sd_sub = sd_raw[:, common_idx]
+                tb0_mat = (tb0_mat - mu_sub) / sd_sub
+                tb1_mat = (tb1_mat - mu_sub) / sd_sub
+
+            pred_b0_grid = interp1d(
+                t_cont_np, mean_b0[:, pred_idx], axis=0, fill_value="extrapolate"
+            )(branch_grid_t)
+            pred_b1_grid = interp1d(
+                t_cont_np, mean_b1[:, pred_idx], axis=0, fill_value="extrapolate"
+            )(branch_grid_t)
+
+            ise_00 = float(np.mean(compute_ise(pred_b0_grid, tb0_mat, branch_grid_t)))
+            ise_11 = float(np.mean(compute_ise(pred_b1_grid, tb1_mat, branch_grid_t)))
+            ise_01 = float(np.mean(compute_ise(pred_b0_grid, tb1_mat, branch_grid_t)))
+            ise_10 = float(np.mean(compute_ise(pred_b1_grid, tb0_mat, branch_grid_t)))
+            out["branch_matched_mean_ISE"] = float(
+                0.5 * min(ise_00 + ise_11, ise_01 + ise_10)
+            )
+
+    meta_path = os.path.join(truth_dir, "metadata.json")
+    if b_age is not None and os.path.exists(meta_path):
+        with open(meta_path, "r", encoding="utf-8") as mf:
+            meta = json.load(mf)
+        if isinstance(meta, dict) and meta.get("true_branch_age") is not None:
+            true_b_age = float(meta["true_branch_age"])
+            out["true_branch_age"] = true_b_age
+            out["true_branch_age_error"] = float(abs(float(b_age) - true_b_age))
+
+    return out
 
 
 class NeuralODEPipeline:
@@ -1208,10 +1461,8 @@ class NeuralODEPipeline:
         # Step 1.4: Trajectory Simulation
         # ------------------------------------------------------------------
         if getattr(self.cfg.stages, "run_inference", True):
-            t_continuous = torch.linspace(
-                t_train.min().item(),
-                t_train.max().item(),
-                steps=self.cfg.node.inference_time_step,
+            t_continuous = _build_inference_time_grid(
+                t_train, t_test, steps=self.cfg.node.inference_time_step
             )
 
             node_mtype = getattr(self.cfg.node, "model_type", "node").lower()
@@ -1663,6 +1914,30 @@ class NeuralODEPipeline:
                     metrics["branch_divergence_max"] = float(np.max(branch_div))
                     if b_age is not None:
                         metrics["branch_age_learned"] = float(b_age)
+                        t_min_ref_gate = (
+                            float(node_model._t_min_ref.item())
+                            if hasattr(node_model, "_t_min_ref")
+                            else None
+                        )
+                        gate_metrics = _compute_branch_gate_metrics(
+                            branch_age=float(b_age),
+                            t_train=t_train,
+                            node_hist=node_hist,
+                            t_binned=t_binned,
+                            time_space=getattr(self.cfg.node, "time_space", "linear"),
+                            log_time_offset=float(
+                                getattr(self.cfg.node, "log_time_offset", 1.0)
+                            ),
+                            t_min_ref=t_min_ref_gate,
+                        )
+                        metrics.update(gate_metrics)
+                        self.logger.info(
+                            f"Branch gate: age={float(b_age):.2f}y, "
+                            f"clamp=[{gate_metrics['branch_age_clamp_lo']:.2f}, {gate_metrics['branch_age_clamp_hi']:.2f}], "
+                            f"hit_lo={gate_metrics['branch_age_hit_lower_clamp']:.0f}, "
+                            f"hit_hi={gate_metrics['branch_age_hit_upper_clamp']:.0f}, "
+                            f"bifurcation_detected={gate_metrics['bifurcation_detected']:.0f}"
+                        )
 
                     f_interp_b1 = interp1d(
                         t_cont_np, mean_b1_np, axis=0, fill_value="extrapolate"
@@ -1834,14 +2109,7 @@ class NeuralODEPipeline:
                         truth_idx = [truth_genes.index(g) for g in common_genes]
 
                         # Use raw numerical age (Years) directly to match model inference and observations
-                        if "age_numerical" in truth_ad.obs.columns:
-                            grid_t = truth_ad.obs["age_numerical"].to_numpy(dtype=float)
-                        elif "age" in truth_ad.obs.columns:
-                            grid_t = truth_ad.obs["age"].to_numpy(dtype=float)
-                        elif "age_scaled" in truth_ad.obs.columns:
-                            grid_t = truth_ad.obs["age_scaled"].to_numpy(dtype=float)
-                        else:
-                            grid_t = np.asarray(truth_ad.obs.index, dtype=float)
+                        grid_t = _resolve_truth_grid_ages(truth_ad)
 
                         t_cont_np = (
                             t_continuous.numpy()
@@ -1866,7 +2134,34 @@ class NeuralODEPipeline:
                             )
                             std_on_grid = np.maximum(f_std(grid_t), 0.0)
 
-                        truth_matrix = np.asarray(truth_ad.X)[:, truth_idx]
+                        raw_truth_x = (
+                            truth_ad.X.toarray()
+                            if hasattr(truth_ad.X, "toarray")
+                            else np.asarray(truth_ad.X)
+                        )
+                        truth_matrix = np.asarray(raw_truth_x)[:, truth_idx]
+                        raw_obs_source = (
+                            getattr(self.cfg.data, "brain_integrated_h5ad", None)
+                            if getattr(self.cfg.data, "use_integrated_data", True)
+                            else getattr(self.cfg.data, "gtex_brain_h5ad", None)
+                        )
+                        truth_matrix, scale_aligned, mu_raw, sd_raw = _align_ground_truth_scale(
+                            truth_matrix=truth_matrix,
+                            x_train_np=x_train_np,
+                            common_genes=common_genes,
+                            raw_obs_path=raw_obs_source,
+                            truth_grid_path=truth_grid_path,
+                            train_obs_names=adata_train.obs_names,
+                            standardize_on_train_only=getattr(
+                                self.cfg.data, "standardize_on_train_only", True
+                            ),
+                        )
+                        metrics["truth_scale_aligned"] = 1.0 if scale_aligned else 0.0
+                        if scale_aligned:
+                            self.logger.info(
+                                "Aligned ground-truth matrix to model Z-scored coordinate space."
+                            )
+
                         obs_t_np = (
                             t_train.numpy()
                             if isinstance(t_train, torch.Tensor)
@@ -1894,6 +2189,24 @@ class NeuralODEPipeline:
                             f"Fill dist: {theo_summary.get('geom_fill_distance', 0.0):.4f}"
                         )
                         metrics.update(theo_summary)
+
+                        branch_truth_metrics = _evaluate_bifurcating_branch_ground_truth(
+                            truth_grid_path=truth_grid_path,
+                            pred_genes=pred_genes,
+                            common_genes=common_genes,
+                            t_cont_np=t_cont_np,
+                            mean_b0=mean_pred_x,
+                            mean_b1=mean_b1_np,
+                            b_age=b_age,
+                            mu_raw=mu_raw,
+                            sd_raw=sd_raw,
+                        )
+                        if branch_truth_metrics:
+                            metrics.update(branch_truth_metrics)
+                            self.logger.info(
+                                f"Bifurcating Ground-Truth Metrics: {branch_truth_metrics}"
+                            )
+
                         tracker.log_artifact(theo_csv_path)
 
                         # Evaluate theoretical consistency hypotheses
@@ -1936,9 +2249,18 @@ class NeuralODEPipeline:
                             if fig_err and os.path.exists(fig_err):
                                 tracker.log_artifact(fig_err)
 
+                            truth_ad_for_plot = (
+                                ad.AnnData(
+                                    X=truth_matrix,
+                                    obs=truth_ad.obs.copy(),
+                                    var=pd.DataFrame(index=common_genes),
+                                )
+                                if scale_aligned
+                                else truth_ad
+                            )
                             fig_gal = plot_theoretical_gene_gallery(
                                 obs_adata=adata_train,
-                                truth_adata=truth_ad,
+                                truth_adata=truth_ad_for_plot,
                                 pred_traj=pred_on_grid,
                                 t_grid=grid_t,
                                 gene_df=theo_gene_df,
@@ -3006,7 +3328,7 @@ class NeuralODEPipeline:
 
                     # Phase portrait
                     try:
-                        plot_phase_portrait(pred_x_node, kinematics_dir)
+                        plot_phase_portrait(pred_x_node, kinematics_dir, t_continuous=t_continuous.numpy() if hasattr(t_continuous, "numpy") else t_continuous)
                         self.logger.info("Saved phase_portrait.png")
                     except Exception as e:
                         self.logger.warning(f"plot_phase_portrait failed: {e}")
@@ -3135,7 +3457,7 @@ class NeuralODEPipeline:
 
             # Phase portrait
             try:
-                plot_phase_portrait(pred_x_node, kinematics_dir)
+                plot_phase_portrait(pred_x_node, kinematics_dir, t_continuous=t_continuous.numpy() if hasattr(t_continuous, "numpy") else t_continuous)
                 self.logger.info("Saved phase_portrait.png")
                 pp_path = os.path.join(kinematics_dir, "phase_portrait.png")
                 if os.path.exists(pp_path):

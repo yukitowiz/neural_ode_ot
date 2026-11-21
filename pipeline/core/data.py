@@ -633,6 +633,7 @@ def load_data(cfg: DataConfig):
             holdout_windows=getattr(cfg, "holdout_windows", None),
             donor_col=getattr(cfg, "donor_column", "donor_id"),
             donor_holdout_frac=getattr(cfg, "donor_holdout_frac", 0.2),
+            random_holdout_frac=getattr(cfg, "random_holdout_frac", 0.5),
             cv_n_folds=getattr(cfg, "cv_n_folds", 5),
             cv_fold_index=getattr(cfg, "cv_fold_index", 0),
             seed=getattr(cfg, "seed", 42),
@@ -655,8 +656,13 @@ def load_data(cfg: DataConfig):
             if hasattr(adata_brain.X, "toarray")
             else np.asarray(adata_brain.X, dtype=np.float32)
         )
+        is_zero_shot_regional = bool(
+            getattr(cfg, "global_model_regional_inference", False)
+            and getattr(cfg, "target_region", None) is not None
+        )
         if (
             getattr(cfg, "standardize_on_train_only", True)
+            and not is_zero_shot_regional
             and np.sum(train_mask) >= 2
             and np.sum(test_mask) > 0
         ):
