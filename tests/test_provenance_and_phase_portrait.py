@@ -112,6 +112,22 @@ def test_yaml_catalog_zero_phantom_filenames_and_exact_count() -> None:
     for rel in disk_rel:
         assert f"`{rel}`" in text, f"Disk YAML {rel} missing from YAML_CATALOG_AND_PAPER_POSITIONING.md"
 
+    # Verify all 10 new flagship NODE/Poly2 configs are categorized in Tier 1
+    t1_section = text.split("## 2. Tier 1:", 1)[1].split("## 3. Tier 2:", 1)[0]
+    for cfg in [
+        "exp_040_node_donor_holdout_20pct.yaml",
+        "exp_041a_node_gap_12_25y.yaml",
+        "exp_041c_gap_12_25y_nature2026_poly2.yaml",
+        "exp_042_node_midlife_38_52y_holdout.yaml",
+        "exp_043_node_celltype_intrinsic_residualized.yaml",
+        "exp_044_node_celltype_conditioned_counterfactual.yaml",
+        "exp_047_node_random_subsample_50pct.yaml",
+        "exp_048_node_late_life_holdout_65y.yaml",
+        "exp_sim_02_node_central_gap_ground_truth.yaml",
+        "exp_sim_03_node_random_subsample_50pct_ground_truth.yaml",
+    ]:
+        assert f"`{cfg}`" in t1_section, f"Expected {cfg} in Tier 1 section of catalog"
+
 
 def _iter_provenance_records(obj: Any):
     """Yield every provenance record dict containing value, source_file, source_key, run_dir."""
@@ -154,13 +170,25 @@ def test_provenance_tables_exact_numerical_equality() -> None:
 
     md_text = tables_md_path.read_text(encoding="utf-8")
     for required_heading in [
-        "Table M1-1",
+        "Table M1-1A",
         "Table M1-1B",
         "Table M1-1C",
         "Table M1-2",
-        "Table M1-3",
+        "Table M1-3A",
+        "Table M1-3B",
+        "Table M1-4A",
+        "Table M1-4B",
+        "Table M1-4C",
+        "Table M1-4D",
+        "Table M1-5",
+        "Table M1-5B",
+        "Table M1-6A",
+        "Table M1-6B",
+        "Table M1-7A",
+        "Table M1-7B",
         "Table M2-1",
         "Table M2-2",
+        "Table M2-2C",
         "Table M2-3",
         "Provenance Map",
     ]:
@@ -169,6 +197,36 @@ def test_provenance_tables_exact_numerical_equality() -> None:
     prov_data = json.loads(prov_path.read_text(encoding="utf-8"))
     records = list(_iter_provenance_records(prov_data))
     assert len(records) > 50, "Expected at least 50 provenance metric records"
+
+    # Verify flagship biological suite & live Oct 20 exp_033 + live R dreamlet (20261122_014405)
+    assert "flagship_exp033_biological_suite" in prov_data
+    suite = prov_data["flagship_exp033_biological_suite"]
+    assert suite["status"] == "COMPLETED"
+    for mod_key in [
+        "pillar1_9scope_benchmark",
+        "pillar2_single_cell_deconvolution",
+        "pillar3_disease_gwas_mapping",
+        "regional_heterochrony",
+        "kegg_deep_analysis",
+        "co_dynamic_discovery",
+        "leiden_sindy_go",
+        "celltype_intrinsic_node_audit",
+    ]:
+        assert mod_key in suite, f"Missing module {mod_key} in flagship_exp033_biological_suite"
+
+    assert (
+        suite["manifest"]["flagship_exp033_dir"]["value"]
+        == "exp_033_conditional_node_improved_20261020_115218_821396_position_leiden_integrated"
+    )
+    m1_1 = prov_data["tables"]["M1_1_core_models_and_ablations"]
+    assert (
+        m1_1["exp_033_conditional_node_improved"]["run_dir"]
+        == "exp_033_conditional_node_improved_20261020_115218_821396_position_leiden_integrated"
+    )
+    assert (
+        m1_1["exp_000_nature2026_dreamlet_baseline"]["run_dir"]
+        == "exp_000_nature2026_dreamlet_baseline_20261122_014405_843056_position_leiden_integrated"
+    )
 
     # Verify Phase 2 P0 gate audit fixes & legacy labels
     m2_1 = prov_data["tables"]["M2_1_branched_and_bifurcation_audit"]
@@ -200,7 +258,7 @@ def test_provenance_tables_exact_numerical_equality() -> None:
                 json_cache[src_path] = json.loads(src_path.read_text(encoding="utf-8"))
             found, disk_val = _lookup_json(json_cache[src_path], src_key)
             if val is None:
-                assert (not found) or (
+                assert (not found) or (disk_val is None) or (
                     isinstance(disk_val, float) and math.isnan(disk_val)
                 ), f"Expected None/NaN for {src_rel}:{src_key}, got {disk_val}"
             else:
@@ -256,6 +314,7 @@ def test_verify_manuscript_provenance_catches_phantom_yaml_and_banned_claims(tmp
                 "We used `exp_999_phantom_config.yaml` for validation.",
                 "Top TFs were JUN, CREB1, FOS with 41.5% reduction and 99.8% coverage.",
                 "Also 6.5035 and 0.22% and Lyapunov exponent and discrete late-life transcriptomic bifurcation at 70.75.",
+                "Legacy artifacts: 95.83%, 16D FiLM, and 20261006_185924.",
             ]
         ),
         encoding="utf-8",
@@ -276,6 +335,9 @@ def test_verify_manuscript_provenance_catches_phantom_yaml_and_banned_claims(tmp
         "0.22%",
         "Lyapunov exponent",
         "discrete late-life transcriptomic bifurcation at 70.75",
+        "95.83%",
+        "16D FiLM",
+        "20261006_185924",
     ]:
         assert pat in joined
 
@@ -287,7 +349,8 @@ def test_verify_manuscript_provenance_catches_phantom_yaml_and_banned_claims(tmp
                 "# Annotated Correction Note",
                 "> [!WARNING] Correction / Debunked Legacy Claims",
                 "> Earlier drafts erroneously reported JUN, CREB1, FOS, 41.5%, 6.5035, 0.22%,",
-                "> Lyapunov exponent, discrete late-life transcriptomic bifurcation at 70.75, and 99.8%.",
+                "> Lyapunov exponent, discrete late-life transcriptomic bifurcation at 70.75, 99.8%,",
+                "> 95.83%, 16D FiLM, and 20261006_185924.",
             ]
         ),
         encoding="utf-8",
@@ -341,6 +404,23 @@ def test_verify_manuscript_provenance_catches_wrong_table_numbers(tmp_path: Path
     assert "0.9999" in joined_bad
     assert "88.88%" in joined_bad
 
+    # Verify biological suite table verification catches wrong numbers in Pillar 1 / Leiden+SINDy
+    bad_suite_table = tmp_path / "bad_suite_table.md"
+    bad_suite_table.write_text(
+        "\n".join(
+            [
+                "## Table M1-1B: Pillar 1 Complete 9-Scope Zero-Shot vs. Per-Region Refit Benchmark",
+                "| Model (Scope Mode) | `GLOBAL` | `DFC` | `CB` | 8-Reg Mean EMD |",
+                "| :--- | :---: | :---: | :---: | :---: |",
+                "| `Cond-OT-NODE (exp_033, Zero-Shot)` | 0.1234 | 0.3358 | 0.2645 | 0.3266 |",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    code_suite_bad, errs_suite_bad, _ = vmp.verify_all(manuscript_paths=[bad_suite_table], repo_root=REPO_ROOT)
+    assert code_suite_bad != 0
+    assert "0.1234" in "\n".join(errs_suite_bad)
+
 
 def test_verify_manuscript_provenance_missing_files_flag(tmp_path: Path) -> None:
     """Missing manuscript fails by default, but is skipped cleanly with --allow-missing."""
@@ -361,4 +441,83 @@ def test_verify_manuscript_provenance_missing_files_flag(tmp_path: Path) -> None
         allow_missing=True,
     )
     assert code_allow == 0, f"Expected allow_missing=True to pass, got: {errs_allow}"
+
+
+def test_gap_closure_suite_and_suite7810_provenance(tmp_path: Path) -> None:
+    """Verify gap_closure_suite & Suite 7/8/10 ablations exist in provenance_tables.json and are strictly verified."""
+    from scripts import verify_manuscript_provenance as vmp
+
+    prov_data = json.loads(
+        (REPO_ROOT / "docs" / "manuscript" / "provenance_tables.json").read_text(encoding="utf-8")
+    )
+
+    # 1. Verify all 4 Suite 7/8/10 architecture ablations in M1-1A & provenance_map
+    expected_suite_dirs = {
+        "exp_suite7_ae_timeaware_improved": "exp_suite7_ae_timeaware_improved_20261020_151029_889240_position_leiden_integrated",
+        "exp_suite7_ae_timeaware_mlp_improved": "exp_suite7_ae_timeaware_mlp_improved_20261020_210204_989491_position_leiden_integrated",
+        "exp_suite8_model_phoenix_improved": "exp_suite8_model_phoenix_improved_20261011_213444_2391520_position_leiden_integrated",
+        "exp_suite10_binn_reactome_improved": "exp_suite10_binn_reactome_improved_20261012_034340_2485757_position_leiden_integrated",
+    }
+    m1_1 = prov_data["tables"]["M1_1_core_models_and_ablations"]
+    pmap = prov_data["provenance_map"]
+    for exp_id, expected_dir in expected_suite_dirs.items():
+        assert exp_id in m1_1 and m1_1[exp_id]["status"] == "COMPLETED"
+        assert m1_1[exp_id]["run_dir"] == expected_dir
+        assert exp_id in pmap and pmap[exp_id]["run_dir"] == expected_dir
+
+    # 2. Verify gap_closure_suite modules and key facts
+    assert "gap_closure_suite" in prov_data
+    gc = prov_data["gap_closure_suite"]
+    assert gc["status"] == "COMPLETED"
+    for mod in [
+        "regional_mse_trap",
+        "kegg_4pattern",
+        "leiden_vs_kmeans_umap",
+        "multimetric_clustermap",
+        "go_enrichment",
+        "legacy_reconciliation",
+    ]:
+        assert mod in gc, f"Missing module {mod} in gap_closure_suite"
+
+    assert gc["kegg_4pattern"]["late_life_rebound_audit"]["positive_mean_rebound_pathway_scope_count"]["value"] == 0
+    assert gc["kegg_4pattern"]["late_life_rebound_audit"]["positive_mean_rebound_ieg_scope_count"]["value"] == 14
+    lp2 = gc["legacy_reconciliation"]["legacy_part2_bimodality_reconciliation"]
+    assert lp2["n_reg_resid_significant_bimodal"]["value"] == 0
+    assert len(lp2["records"]) == 10
+    assert all(r["reg_resid_significant_bimodal"]["value"] is False for r in lp2["records"])
+
+    # 3. Verify Stage 4 catches wrong numbers in M1-1C, M1-4D, M1-5B, M2-2C
+    bad_gc = tmp_path / "bad_gap_closure.md"
+    bad_gc.write_text(
+        "\n".join(
+            [
+                "## Table M1-1C: Regional MSE vs. Global EMD \"Cerebellar Bias Trap\" Matrix",
+                "| Model | Global EMD | Global Smoothness |",
+                "| :--- | :---: | :---: |",
+                "| `Cond-OT-NODE (exp_033)` | 0.9999 | 5.7270 |",
+                "",
+                "## Table M1-4D: Honest Late-Life Rebound Audit",
+                "| Scope | Pathway | 45-55y Mean |",
+                "| :---: | :--- | :---: |",
+                "| `GLOBAL` | `long_term_potentiation` | 0.8888 |",
+                "",
+                "### M1-5B(i): Leiden 14 vs. K-means 14 Manifold Ablation",
+                "| Partition | Clusters (K) | Silhouette (L1 3k) | Calinski-Harabasz (3k) |",
+                "| :--- | :---: | :---: | :---: |",
+                "| `Leiden 14` | 14 | 0.7777 | 1039.61 |",
+                "",
+                "### Table M2-2C: Legacy Part 2 Gene-Level Bimodality Reconciliation",
+                "| Gene | Age Cutoff | n | Raw BC | Reg-Resid BC |",
+                "| :--- | :---: | :---: | :---: | :---: |",
+                "| `PDE4B` | >=45y | 1816 | 0.3098 | 0.6666 |",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    code_bad, errs_bad, _ = vmp.verify_all(manuscript_paths=[bad_gc], repo_root=REPO_ROOT)
+    assert code_bad != 0
+    joined = "\n".join(errs_bad)
+    for fake in ("0.9999", "0.8888", "0.7777", "0.6666"):
+        assert fake in joined, f"Expected fake number {fake} to be caught, got: {joined}"
+
 

@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import warnings
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -429,8 +430,15 @@ class Nature2026Model(nn.Module):
             grid_df = pd.DataFrame({"Age": t_grid_np})
             grid_df.to_csv(grid_path, index=False)
 
-            cmd = [
-                "pixi", "run", "Rscript", self.rscript_path,
+            prefix_bin = os.path.join(sys.prefix, "bin")
+            pixi_rscript = os.path.join(prefix_bin, "Rscript")
+            rscript_bin = (
+                pixi_rscript
+                if os.path.isfile(pixi_rscript) and os.access(pixi_rscript, os.X_OK)
+                else shutil.which("Rscript")
+            )
+            r_args = [
+                self.rscript_path,
                 "--expr", expr_path,
                 "--meta", meta_path,
                 "--grid", grid_path,
@@ -439,12 +447,31 @@ class Nature2026Model(nn.Module):
                 "--log_transform", "TRUE" if self.log_transform else "FALSE",
                 "--random_effects", "TRUE" if self.use_donor_random_effects else "FALSE",
             ]
+            if rscript_bin is not None:
+                cmd = [rscript_bin, *r_args]
+            else:
+                pixi_bin = shutil.which("pixi") or "pixi"
+                cmd = [pixi_bin, "run", "Rscript", *r_args]
+
+            env = os.environ.copy()
+            if os.path.isdir(prefix_bin):
+                existing_path = env.get("PATH", "")
+                path_parts = existing_path.split(os.pathsep) if existing_path else []
+                if prefix_bin not in path_parts:
+                    env["PATH"] = (
+                        f"{prefix_bin}{os.pathsep}{existing_path}"
+                        if existing_path
+                        else prefix_bin
+                    )
 
             logger.info(f"Running command: {' '.join(cmd)}")
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, capture_output=True, text=True, env=env)
 
             if res.returncode != 0:
-                logger.error(f"R dreamlet execution failed (code {res.returncode}):\n{res.stderr}")
+                logger.error(
+                    f"R dreamlet execution failed (code {res.returncode}):\n{res.stderr}"
+                    + (f"\n[stdout]\n{res.stdout}" if res.stdout else "")
+                )
                 logger.warning("Falling back to Python vectorized log_poly...")
                 pred_grid, pred_eval, std_pred, self.W, self.R = fit_vectorized_log_poly(
                     X=x_np,
@@ -461,6 +488,32 @@ class Nature2026Model(nn.Module):
 
             pred_grid_df = pd.read_csv(pred_grid_file)
             pred_train_df = pd.read_csv(pred_train_file, index_col=0)
+
+            # Realign to full gene list if R dream() dropped singular genes (e.g. 2/11735 in STR)
+            if pred_grid_df.shape[1] != len(genes) or list(pred_grid_df.columns) != genes:
+                missing_idx = [i for i, g in enumerate(genes) if g not in pred_grid_df.columns]
+                if missing_idx:
+                    logger.warning(
+                        f"R dream() dropped {len(missing_idx)}/{len(genes)} singular gene(s); "
+                        f"filling dropped columns via vectorized log_poly."
+                    )
+                    fb_grid, fb_eval, _, _, _ = fit_vectorized_log_poly(
+                        X=x_np[:, missing_idx],
+                        t=t_np,
+                        t_grid=t_grid_np,
+                        degree=self.degree,
+                        log_transform=self.log_transform,
+                        smoothing_alpha=self.smoothing_alpha,
+                    )
+                    pred_grid_df = pred_grid_df.reindex(columns=genes)
+                    pred_train_df = pred_train_df.reindex(columns=genes)
+                    for k, gi in enumerate(missing_idx):
+                        gname = genes[gi]
+                        pred_grid_df[gname] = fb_grid[:, k]
+                        pred_train_df[gname] = fb_eval[:, k]
+                else:
+                    pred_grid_df = pred_grid_df[genes]
+                    pred_train_df = pred_train_df[genes]
 
             mean_pred_x = pred_grid_df.values.astype(np.float32)
             pred_x_at_train = pred_train_df.values.astype(np.float32)
