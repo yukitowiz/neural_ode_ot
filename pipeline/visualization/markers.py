@@ -699,72 +699,128 @@ def plot_high_kinematic_score_genes(
     std_pred_x: np.ndarray | None = None,
     std_pred_x_branch1: np.ndarray | None = None,
     branch_age: float | None = None,
+    velocity_mode: str = "gene_linear",
+    add_postnatal_inset: bool = True,
+    stratify_by_epoch: bool = False,
+    epoch_windows: list[tuple[str, float, float]] | None = None,
 ) -> None:
     """
-    Line plot of high kinematic score genes over time using specified scoring method.
-    Supports single trajectory, branched trajectories (Br0: solid, Br1: dashed),
-    and SDE diffusion uncertainty bands.
+    Line plot of system-wide transition rate and top kinematic driver genes over time.
+
+    Parameters
+    ----------
+    velocity_mode : {"gene_linear", "latent", "gene_log_age"}
+        Coordinate space for the left system-transition curve:
+          - "gene_linear": Decoded transcriptomic transition rate ||dx/dt|| (default;
+            coordinate-invariant under nonlinear decoders and exposes adult re-acceleration).
+          - "latent": Latent phase-space speed ||dz/dt||.
+          - "gene_log_age": Proportional log-age transition rate ||dx / d log2(t + 1)||.
+    add_postnatal_inset : bool
+        When True and velocity_mode == "gene_linear" (with scoring_method == "peak"),
+        adds a 10–74.5y adult zoom inset so perinatal dominance does not flatten adult waves.
+    stratify_by_epoch : bool
+        When True, renders a 3-epoch stratified driver panel (perinatal / midlife / late-life)
+        on the right half instead of single-peak genes, eliminating epoch conflation.
     """
+    from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+
+    if velocity_mode not in ("gene_linear", "latent", "gene_log_age"):
+        raise ValueError(
+            f"Unknown velocity_mode={velocity_mode!r}; expected 'gene_linear', 'latent', or 'gene_log_age'."
+        )
+
     # ==========================================
     # 1. 基本的な速度 (Velocity) の計算
     # ==========================================
-    z_mean_traj = pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
-    t_vals = t_continuous.cpu().numpy()
-    dt = np.diff(t_vals)  # [99]
+    z_mean_traj = (
+        pred_z_samples.mean(dim=(0, 2)).cpu().numpy()
+        if hasattr(pred_z_samples, "cpu")
+        else np.asarray(pred_z_samples).mean(axis=(0, 2))
+    )
+    t_vals = (
+        t_continuous.cpu().numpy().flatten()
+        if hasattr(t_continuous, "cpu")
+        else np.asarray(t_continuous).flatten()
+    )
+    dt = np.diff(t_vals)  # [T-1]
+    dlog2_t = np.diff(np.log2(np.maximum(t_vals + 1.0, 1e-3)))  # [T-1]
 
-    dz = np.diff(z_mean_traj, axis=0)  # [99, 64]
-    system_velocity = np.linalg.norm(dz, axis=1) / dt  # [99]
-    
-    dx = np.diff(mean_pred_x, axis=0)  # [99, 56200]
-    gene_velocity = dx / dt[:, None]  # [99, 56200]
+    dz = np.diff(z_mean_traj, axis=0)  # [T-1, D]
+    latent_velocity = np.linalg.norm(dz, axis=1) / dt  # [T-1]
+
+    dx = np.diff(mean_pred_x, axis=0)  # [T-1, G]
+    gene_velocity = dx / dt[:, None]  # [T-1, G]
+    gene_speed_linear = np.linalg.norm(gene_velocity, axis=1)  # [T-1]
+    gene_speed_log2 = np.linalg.norm(dx / dlog2_t[:, None], axis=1)  # [T-1]
+
+    if velocity_mode == "latent":
+        system_velocity = latent_velocity
+        left_t_base = t_vals[:-1]
+        vel_title_base = "System-Wide Latent Phase-Space Speed ($||dz/dt||$)"
+        vel_ylabel_base = "Latent Speed ($||dz/dt||$, units / yr)"
+        tv_title_base = r"Cumulative Latent Variation ($\int ||dz/dt||\,dt$)"
+        accel_title_base = "System-Wide Latent Acceleration ($||d^2z/dt^2||$)"
+        accel_ylabel_base = "Latent Acceleration"
+    elif velocity_mode == "gene_log_age":
+        system_velocity = gene_speed_log2
+        left_t_base = 0.5 * (t_vals[:-1] + t_vals[1:])
+        vel_title_base = r"Proportional Log-Age Transition Rate ($||dx / d\log_2(t+1)||$)"
+        vel_ylabel_base = r"Turnover per Age Doubling ($z$-norm / $\log_2(t+1)$)"
+        tv_title_base = r"Cumulative Log-Age Transcriptomic Variation"
+        accel_title_base = r"Log-Age Transcriptomic Acceleration"
+        accel_ylabel_base = "Log-Age Acceleration"
+    else:  # "gene_linear"
+        system_velocity = gene_speed_linear
+        left_t_base = t_vals[:-1]
+        vel_title_base = "System-Wide Transcriptomic Transition Rate ($||dx/dt||$)"
+        vel_ylabel_base = "Gene-Space Speed ($||dx/dt||$, $z$-norm / yr)"
+        tv_title_base = r"Cumulative Transcriptomic Variation ($\int ||dx/dt||\,dt$)"
+        accel_title_base = "System-Wide Transcriptomic Acceleration ($||d^2x/dt^2||$)"
+        accel_ylabel_base = "Transcriptomic Acceleration"
 
     # ==========================================
     # 2. 手法ごとの左図 (System Metric) と 右図 (Gene Score) の計算
     # ==========================================
     if scoring_method == "peak":
-        # Left side: System Velocity
-        left_t_vals = t_vals[:-1]
+        left_t_vals = left_t_base
         left_metric = system_velocity
-        left_title = "System-wide Brain Plasticity ($||dz/dt||$)"
-        left_ylabel = "Latent Velocity"
-        
-        peak_idx = np.argmax(left_metric)
-        peak_age = t_vals[peak_idx]
-        
-        # Right side: Gene Velocity at peak
+        left_title = vel_title_base
+        left_ylabel = vel_ylabel_base
+
+        peak_idx = int(np.argmax(left_metric))
+        peak_age = float(left_t_vals[peak_idx])
+
         score = np.abs(gene_velocity[peak_idx, :])
-        score_label = "Peak Velocity (Approach A)"
+        score_label = f"Peak Rate @ {peak_age:.1f}y"
         show_peak_line = True
 
     elif scoring_method == "tv":
-        # Left side: Cumulative System Variation
-        left_t_vals = t_vals[:-1]
-        left_metric = np.cumsum(system_velocity * dt)
-        left_title = r"Cumulative System Variation ($\int ||dz/dt|| dt$)"
+        left_t_vals = left_t_base
+        step_w = dlog2_t if velocity_mode == "gene_log_age" else dt
+        left_metric = np.cumsum(system_velocity * step_w)
+        left_title = tv_title_base
         left_ylabel = "Cumulative Variation"
-        
+
+        peak_idx = int(np.argmax(system_velocity))
         peak_age = None
-        
-        # Right side: Total Variation of genes
+
         score = np.sum(np.abs(gene_velocity) * dt[:, None], axis=0)
         score_label = "Total Variation (Approach B)"
         show_peak_line = False
 
     elif scoring_method == "accel":
-        # Left side: System Acceleration
-        dt_accel = np.diff(t_vals[:-1])
-        dv_sys = np.diff(system_velocity) # [98]
+        dt_accel = np.diff(left_t_base)
+        dv_sys = np.diff(system_velocity)
         left_metric = np.abs(dv_sys) / dt_accel
-        left_t_vals = t_vals[:-2]
-        left_title = "System-wide Brain Acceleration ($||d^2z/dt^2||$)"
-        left_ylabel = "Latent Acceleration"
-        
-        peak_idx = np.argmax(left_metric)
-        peak_age = left_t_vals[peak_idx]
-        
-        # Right side: Max Acceleration of genes
-        dv_gene = np.diff(gene_velocity, axis=0) # [98, 56200]
-        accel_gene = dv_gene / dt_accel[:, None]
+        left_t_vals = left_t_base[:-1]
+        left_title = accel_title_base
+        left_ylabel = accel_ylabel_base
+
+        peak_idx = int(np.argmax(left_metric))
+        peak_age = float(left_t_vals[peak_idx])
+
+        dv_gene = np.diff(gene_velocity, axis=0)
+        accel_gene = dv_gene / np.diff(t_vals[:-1])[:, None]
         score = np.max(np.abs(accel_gene), axis=0)
         score_label = "Max Acceleration (Approach C)"
         show_peak_line = True
@@ -773,114 +829,194 @@ def plot_high_kinematic_score_genes(
         raise ValueError(f"Unknown scoring_method: {scoring_method}")
 
     top_n_genes_list = list()
-    if type(top_n_genes) == int:
+    if isinstance(top_n_genes, int):
         top_n_genes_list.append(top_n_genes)
-    elif type(top_n_genes) == list:
+    elif isinstance(top_n_genes, list):
         top_n_genes_list.extend(top_n_genes)
-    for top_n_genes in top_n_genes_list:
+
+    default_epochs = epoch_windows or [
+        ("Perinatal (-0.5–1.5y)", -0.5, 1.5),
+        ("Midlife (39–47y)", 39.0, 47.0),
+        ("Late-Life (60–74.5y)", 60.0, 74.5),
+    ]
+
+    for top_n in top_n_genes_list:
         n_rank_order = np.argsort(score)[::-1]
-        top_n_gene_names = [
-            adata_train.var_names[i] for i in n_rank_order[:top_n_genes]
-        ]
-        print(f"Top Kinematic Genes ({scoring_method}): {top_n_gene_names}")
+        top_n_gene_names = [adata_train.var_names[i] for i in n_rank_order[:top_n]]
+        print(f"Top Kinematic Genes ({scoring_method}, {velocity_mode}): {top_n_gene_names}")
 
         # ==========================================
         # 4. 可視化 (プロット関数)
         # ==========================================
-        fig, axes = plt.subplots(1, 2, figsize=(15, 5))
+        if stratify_by_epoch:
+            import matplotlib.gridspec as gridspec
+
+            fig = plt.figure(figsize=(15, 5.2))
+            outer = gridspec.GridSpec(1, 2, width_ratios=[1.05, 1.05], wspace=0.22, right=0.89)
+            ax_left = fig.add_subplot(outer[0, 0])
+            right_gs = gridspec.GridSpecFromSubplotSpec(
+                len(default_epochs), 1, subplot_spec=outer[0, 1], hspace=0.40
+            )
+            ax_right = None
+        else:
+            fig, axes = plt.subplots(1, 2, figsize=(15, 5))
+            ax_left, ax_right = axes[0], axes[1]
+            right_gs = None
 
         # --- Plot 1: System Metric (左側のシステム指標推移) ---
-        axes[0].plot(left_t_vals, left_metric, color="black", linewidth=2)
+        ax_left.plot(left_t_vals, left_metric, color="#0072B2" if velocity_mode != "latent" else "#1F2937", linewidth=2.2)
         if show_peak_line and peak_age is not None:
-            axes[0].axvline(
+            peak_lbl = (
+                f"Perinatal Peak ({peak_age:.1f}y)"
+                if peak_age <= 2.0
+                else f"Peak ({peak_age:.1f}y)"
+            )
+            ax_left.axvline(
                 x=peak_age,
-                color="red",
+                color="#D55E00",
                 linestyle="--",
-                label=f"Peak ({peak_age:.1f}y)",
+                label=peak_lbl,
             )
         if branch_age is not None:
-            axes[0].axvline(
+            ax_left.axvline(
                 x=branch_age,
                 color="purple",
                 linestyle=":",
                 linewidth=2,
                 label=f"Branch ({branch_age:.1f}y)",
             )
-        axes[0].set_title(left_title)
-        axes[0].set_xlabel("Age (Time)")
-        axes[0].set_ylabel(left_ylabel)
-        axes[0].legend()
-        axes[0].grid(True, alpha=0.3)
+        ax_left.set_title(left_title, fontweight="bold")
+        ax_left.set_xlabel("Age (years)")
+        ax_left.set_ylabel(left_ylabel)
+        ax_left.legend(loc="upper right" if not (add_postnatal_inset and velocity_mode == "gene_linear" and scoring_method == "peak") else "lower right", fontsize=8.5)
+        ax_left.grid(True, alpha=0.3)
 
-        # --- Plot 2: Top Kinematic Genes (トップ遺伝子の軌跡) ---
-        # 上位の遺伝子の発現変動を描画 (Branch 0: 実線, Branch 1: 破線, SDE: 帯)
-        colors = plt.cm.tab10(np.linspace(0, 1, top_n_genes))
-        for idx, gene_idx in enumerate(n_rank_order[:top_n_genes]):
-            gene_name = adata_train.var_names[gene_idx]
-            c = colors[idx]
-            lbl = f"{gene_name} (Br0)" if mean_pred_x_branch1 is not None else gene_name
-            axes[1].plot(
-                t_vals,
-                mean_pred_x[:, gene_idx],
-                label=lbl,
-                color=c,
-                linewidth=2,
-            )
+        # Optional adult 10-74.5y zoom inset for linear gene-space velocity
+        if (
+            add_postnatal_inset
+            and velocity_mode == "gene_linear"
+            and scoring_method == "peak"
+            and np.any(left_t_vals >= 10.0)
+        ):
+            m_ad = left_t_vals >= 10.0
+            ax_in = inset_axes(ax_left, width="56%", height="54%", loc="upper right", borderpad=1.0)
+            ax_in.plot(left_t_vals[m_ad], left_metric[m_ad], color="#0072B2", linewidth=1.8)
+            m_mid = (left_t_vals >= 30.0) & (left_t_vals <= 55.0)
+            if np.any(m_mid):
+                mid_i = int(np.where(m_mid)[0][np.argmax(left_metric[m_mid])])
+                ax_in.axvline(left_t_vals[mid_i], color="#D55E00", linestyle=":", linewidth=1.1)
+                ax_in.scatter([left_t_vals[mid_i]], [left_metric[mid_i]], color="#D55E00", s=24, zorder=5)
+            ax_in.set_title("Adult Zoom (10–74.5y)", fontsize=8.0, fontweight="bold", pad=2)
+            ax_in.tick_params(labelsize=7.0)
+            ax_in.grid(True, alpha=0.25)
 
-            # SDE diffusion band for Branch 0
-            if std_pred_x is not None:
-                s0 = std_pred_x[:, gene_idx]
-                axes[1].fill_between(
+        # --- Plot 2: Right Panel (Epoch-stratified OR single-peak with non-overflowing legend) ---
+        if stratify_by_epoch and right_gs is not None:
+            track_colors = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00"]
+            axes_r = []
+            for e_idx, (ep_lbl, t_lo, t_hi) in enumerate(default_epochs):
+                ax_e = fig.add_subplot(right_gs[e_idx, 0], sharex=axes_r[0] if axes_r else None)
+                axes_r.append(ax_e)
+                ax_e.axvspan(t_lo, t_hi, color="#E5E7EB", alpha=0.5, zorder=0)
+                mask = (t_vals[:-1] >= t_lo) & (t_vals[:-1] <= t_hi)
+                if not np.any(mask):
+                    mask[int(np.argmin(np.abs(t_vals[:-1] - 0.5 * (t_lo + t_hi))))] = True
+                ep_scores = np.mean(np.abs(gene_velocity[mask, :]), axis=0)
+                ep_order = np.argsort(ep_scores)[::-1][:5]
+                for c_i, g_idx in enumerate(ep_order):
+                    g_name = adata_train.var_names[g_idx]
+                    c = track_colors[c_i % len(track_colors)]
+                    ax_e.plot(t_vals, mean_pred_x[:, g_idx], color=c, linewidth=1.7, label=g_name)
+                    if std_pred_x is not None:
+                        s0 = std_pred_x[:, g_idx]
+                        ax_e.fill_between(t_vals, mean_pred_x[:, g_idx] - s0, mean_pred_x[:, g_idx] + s0, color=c, alpha=0.12)
+                ax_e.set_title(ep_lbl, fontsize=9.0, fontweight="bold", loc="left", pad=3)
+                ax_e.set_ylabel("Expr (z)", fontsize=8.0)
+                ax_e.grid(True, alpha=0.25)
+                ax_e.legend(loc="center left", bbox_to_anchor=(1.01, 0.5), frameon=False, fontsize=7.5)
+                if e_idx < len(default_epochs) - 1:
+                    plt.setp(ax_e.get_xticklabels(), visible=False)
+                else:
+                    ax_e.set_xlabel("Age (years)")
+        else:
+            colors = plt.cm.tab10(np.linspace(0, 1, max(top_n, 1)))
+            max_legend_items = 12
+            for idx, gene_idx in enumerate(n_rank_order[:top_n]):
+                gene_name = adata_train.var_names[gene_idx]
+                c = colors[idx]
+                lbl = (
+                    (f"{gene_name} (Br0)" if mean_pred_x_branch1 is not None else gene_name)
+                    if idx < max_legend_items
+                    else "_nolegend_"
+                )
+                ax_right.plot(
                     t_vals,
-                    mean_pred_x[:, gene_idx] - s0,
-                    mean_pred_x[:, gene_idx] + s0,
+                    mean_pred_x[:, gene_idx],
+                    label=lbl,
                     color=c,
-                    alpha=0.15,
+                    linewidth=1.8 if idx < max_legend_items else 1.2,
+                    alpha=0.95 if idx < max_legend_items else 0.45,
                 )
 
-            # Branch 1 trajectory (dashed line)
-            if mean_pred_x_branch1 is not None:
-                axes[1].plot(
-                    t_vals,
-                    mean_pred_x_branch1[:, gene_idx],
-                    linestyle="--",
-                    color=c,
-                    linewidth=2,
-                    alpha=0.85,
-                )
-                if std_pred_x_branch1 is not None:
-                    s1 = std_pred_x_branch1[:, gene_idx]
-                    axes[1].fill_between(
+                if std_pred_x is not None:
+                    s0 = std_pred_x[:, gene_idx]
+                    ax_right.fill_between(
                         t_vals,
-                        mean_pred_x_branch1[:, gene_idx] - s1,
-                        mean_pred_x_branch1[:, gene_idx] + s1,
+                        mean_pred_x[:, gene_idx] - s0,
+                        mean_pred_x[:, gene_idx] + s0,
                         color=c,
-                        alpha=0.10,
+                        alpha=0.12,
                     )
 
-        if show_peak_line and peak_age is not None:
-            axes[1].axvline(x=peak_age, color="red", linestyle="--", alpha=0.5)
-        if branch_age is not None:
-            axes[1].axvline(
-                x=branch_age,
-                color="purple",
-                linestyle=":",
-                linewidth=2,
-                label=f"Branch ({branch_age:.1f}y)",
-            )
-        axes[1].set_title(f"Top Driver Genes by Kinematic Score ({score_label})")
-        axes[1].set_xlabel("Age (Time)")
-        axes[1].set_ylabel("Decoded Expression Level")
-        axes[1].legend()
-        axes[1].grid(True, alpha=0.3)
+                if mean_pred_x_branch1 is not None:
+                    ax_right.plot(
+                        t_vals,
+                        mean_pred_x_branch1[:, gene_idx],
+                        linestyle="--",
+                        color=c,
+                        linewidth=1.8,
+                        alpha=0.85,
+                    )
+                    if std_pred_x_branch1 is not None:
+                        s1 = std_pred_x_branch1[:, gene_idx]
+                        ax_right.fill_between(
+                            t_vals,
+                            mean_pred_x_branch1[:, gene_idx] - s1,
+                            mean_pred_x_branch1[:, gene_idx] + s1,
+                            color=c,
+                            alpha=0.10,
+                        )
 
-        plt.tight_layout()
+            if show_peak_line and peak_age is not None:
+                ax_right.axvline(x=peak_age, color="#D55E00", linestyle="--", alpha=0.5)
+            if branch_age is not None:
+                ax_right.axvline(
+                    x=branch_age,
+                    color="purple",
+                    linestyle=":",
+                    linewidth=2,
+                    label=f"Branch ({branch_age:.1f}y)",
+                )
+            ax_right.set_title(f"Top Driver Genes ({score_label}, Top-{min(top_n, max_legend_items)} labeled)", fontweight="bold")
+            ax_right.set_xlabel("Age (years)")
+            ax_right.set_ylabel("Decoded Expression Level (z)")
+            ax_right.legend(
+                loc="upper right",
+                ncol=2,
+                fontsize=7.5,
+                framealpha=0.88,
+            )
+            ax_right.grid(True, alpha=0.3)
+
+        if not stratify_by_epoch:
+            plt.tight_layout()
         plt.savefig(
             os.path.join(
                 out_dir,
-                f"kinematic_score_genes_{scoring_method}_trajectory_top{top_n_genes}.png",
+                f"kinematic_score_genes_{scoring_method}_trajectory_top{top_n}.png",
             ),
             dpi=300,
+            bbox_inches="tight",
         )
         plt.close()
 
