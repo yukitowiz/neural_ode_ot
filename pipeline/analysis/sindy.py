@@ -10,6 +10,8 @@ from tqdm.auto import tqdm
 
 import pysindy as ps
 
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +42,22 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
             and bool(np.all(np.isfinite(sim)))
             and (float(np.max(np.abs(sim))) < 1e5)
         )
+        if is_bounded:
+            report_status(
+                "sindy.evaluate_forward_stability",
+                STATUS_NORMAL,
+                f"SINDy forward simulation bounded (sim_max={float(np.max(np.abs(sim))):.4f}).",
+                logger_obj=logger,
+            )
+        else:
+            report_status(
+                "sindy.evaluate_forward_stability",
+                STATUS_DEGRADED,
+                f"SINDy forward simulation unbounded/diverged (reached_end={reached_end}).",
+                fallback_used=False,
+                fallback_reason="sindy_forward_unbounded",
+                logger_obj=logger,
+            )
         return {
             "forward_simulation_bounded": bool(is_bounded),
             "sim_max": float(
@@ -49,6 +67,14 @@ def evaluate_forward_stability(model_sindy, module_traj_std, t_eval):
             ),
         }
     except Exception as e:
+        report_status(
+            "sindy.evaluate_forward_stability",
+            STATUS_DEGRADED,
+            f"SINDy forward stability simulation failed: {e}",
+            fallback_used=True,
+            fallback_reason="sindy_forward_simulation_exception",
+            logger_obj=logger,
+        )
         return {"forward_simulation_bounded": False, "error": str(e)}
 
 
@@ -70,6 +96,7 @@ def run_cluster_sindy_analysis(
         diff_method = ps.FiniteDifference()
 
     results = {}
+    failed_clusters: list[Any] = []
     for c, top in tqdm(
         cluster_representative_genes.items(), desc="Running SINDy per Cluster"
     ):
@@ -109,6 +136,14 @@ def run_cluster_sindy_analysis(
             try:
                 eqs = str(model.equations(precision=3))
             except Exception as eq_e:
+                report_status(
+                    "sindy.run_cluster_sindy_analysis",
+                    STATUS_DEGRADED,
+                    f"Cluster {c}: equation formatting failed ({eq_e}).",
+                    fallback_used=True,
+                    fallback_reason="sindy_equation_format_failed",
+                    logger_obj=logger,
+                )
                 eqs = f"Formatting failed: {eq_e}"
 
             logger.info(
@@ -133,11 +168,27 @@ def run_cluster_sindy_analysis(
             }
         except Exception as e:
             tb = traceback.format_exc()
+            failed_clusters.append(c)
+            report_status(
+                "sindy.run_cluster_sindy_analysis",
+                STATUS_DEGRADED,
+                f"Cluster {c} failed at step '{step}': {e}",
+                fallback_used=True,
+                fallback_reason="cluster_sindy_failed",
+                logger_obj=logger,
+            )
             logger.error(
                 f"SINDy analysis for cluster {c} failed at step '{step}':\n{tb}"
             )
             results[c] = {"error": str(e), "failed_step": step, "traceback": tb}
 
+    if not failed_clusters:
+        report_status(
+            "sindy.run_cluster_sindy_analysis",
+            STATUS_NORMAL,
+            f"Completed SINDy analysis cleanly across {len(results)} clusters.",
+            logger_obj=logger,
+        )
     return results
 
 
@@ -164,11 +215,21 @@ def aggregate_cluster_sindy_matrix(
     n_genes = len(gene_names)
     matrix = np.zeros((n_genes, n_genes), dtype=np.float64)
     counts = np.zeros((n_genes, n_genes), dtype=np.int32)
+    skipped_clusters: list[Any] = []
 
     for c, res in sindy_cluster_results.items():
         if not isinstance(res, dict) or "coefficients" not in res or "feature_names" not in res:
+            skipped_clusters.append(c)
+            report_status(
+                "sindy.aggregate_cluster_sindy_matrix",
+                STATUS_DEGRADED,
+                f"Skipping cluster {c}: missing coefficients or feature_names.",
+                fallback_used=True,
+                fallback_reason="skipped_cluster_missing_fields",
+                logger_obj=logger,
+            )
             continue
-        coeffs = res["coefficients"]  # shape: (n_cluster_genes, n_lib_features)
+        coeffs = np.asarray(res["coefficients"])  # shape: (n_cluster_genes, n_lib_features)
         cluster_genes = res["feature_names"]
         model = res.get("model", None)
 
@@ -176,15 +237,48 @@ def aggregate_cluster_sindy_matrix(
         if model is not None and hasattr(model, "get_feature_names"):
             try:
                 lib_names = model.get_feature_names()
-            except Exception:
+            except Exception as err:
+                report_status(
+                    "sindy.aggregate_cluster_sindy_matrix",
+                    STATUS_DEGRADED,
+                    f"Cluster {c}: model.get_feature_names() failed ({err}).",
+                    fallback_used=True,
+                    fallback_reason="get_feature_names_failed",
+                    logger_obj=logger,
+                )
                 lib_names = None
 
         if lib_names is None:
-            if coeffs.shape[1] == len(cluster_genes) + 1:
+            if coeffs.ndim != 2 or coeffs.shape[1] > len(cluster_genes) + 1 or coeffs.shape[1] < len(cluster_genes):
+                skipped_clusters.append(c)
+                report_status(
+                    "sindy.aggregate_cluster_sindy_matrix",
+                    STATUS_DEGRADED,
+                    f"Cluster {c}: cannot infer library feature names for coeffs shape {coeffs.shape} vs {len(cluster_genes)} genes; skipping cluster to prevent bias-column shift.",
+                    fallback_used=True,
+                    fallback_reason="ambiguous_sindy_feature_names",
+                    logger_obj=logger,
+                )
+                continue
+            elif coeffs.shape[1] == len(cluster_genes) + 1:
+                report_status(
+                    "sindy.aggregate_cluster_sindy_matrix",
+                    STATUS_DEGRADED,
+                    f"Cluster {c}: model.get_feature_names() unavailable; assuming ['1'] + cluster_genes layout.",
+                    fallback_used=True,
+                    fallback_reason="inferred_bias_plus_linear_feature_names",
+                    logger_obj=logger,
+                )
                 lib_names = ["1"] + [str(g) for g in cluster_genes]
-            elif coeffs.shape[1] == len(cluster_genes):
-                lib_names = [str(g) for g in cluster_genes]
             else:
+                report_status(
+                    "sindy.aggregate_cluster_sindy_matrix",
+                    STATUS_DEGRADED,
+                    f"Cluster {c}: model.get_feature_names() unavailable; assuming linear cluster_genes layout.",
+                    fallback_used=True,
+                    fallback_reason="inferred_linear_feature_names",
+                    logger_obj=logger,
+                )
                 lib_names = [str(g) for g in cluster_genes]
 
         for i_local, target_gene in enumerate(cluster_genes):
@@ -206,6 +300,13 @@ def aggregate_cluster_sindy_matrix(
 
     nonzero = counts > 0
     matrix[nonzero] /= counts[nonzero]
+    if not skipped_clusters:
+        report_status(
+            "sindy.aggregate_cluster_sindy_matrix",
+            STATUS_NORMAL,
+            f"Aggregated SINDy matrix ({n_genes}x{n_genes}) across {len(sindy_cluster_results)} clusters ({int(nonzero.sum())} nonzero entries).",
+            logger_obj=logger,
+        )
     return matrix
 
 

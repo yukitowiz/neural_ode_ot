@@ -40,13 +40,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import json
 import math
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 
 try:
     import matplotlib.pyplot as plt
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (matplotlib); checked before plotting
     plt = None
 
 try:
@@ -54,7 +55,7 @@ try:
     from sklearn.decomposition import PCA, NMF
     from sklearn.metrics import silhouette_score
     from sklearn.preprocessing import StandardScaler
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (scikit-learn); checked before use
     KMeans = None
     AgglomerativeClustering = None
     PCA = None
@@ -64,7 +65,7 @@ except Exception:  # pragma: no cover
 
 try:
     from statsmodels.gam.api import GLMGam, BSplines
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (statsmodels); checked before use
     GLMGam = None
     BSplines = None
 
@@ -170,8 +171,8 @@ def _infer_gene_names(adata: Any, n_genes: int) -> List[str]:
     if adata is not None and hasattr(adata, "var_names"):
         try:
             return [str(x) for x in list(adata.var_names)]
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Could not read adata.var_names: {exc}; using default gene names", file=sys.stderr)
     return _default_gene_names(n_genes)
 
 
@@ -349,7 +350,8 @@ def fit_clusters(
     if silhouette_score is not None and len(np.unique(labels)) > 1 and len(labels) > len(np.unique(labels)):
         try:
             sil = float(silhouette_score(X_prepared, labels))
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] silhouette_score failed: {exc}", file=sys.stderr)
             sil = np.nan
 
     metadata["silhouette"] = sil
@@ -483,7 +485,7 @@ def _quantile_bins(values: np.ndarray, q: int = 10) -> np.ndarray:
         return np.zeros_like(values, dtype=int)
     try:
         return pd.qcut(values, q=q, labels=False, duplicates="drop").to_numpy(dtype=int)
-    except Exception:
+    except Exception:  # NO-SILENT-FALLBACK-EXEMPT: benign binning fallback from qcut to rank-based quantile bins on tied distributions
         ranks = pd.Series(values).rank(method="average").to_numpy()
         scaled = (ranks - ranks.min()) / max(1.0, ranks.max() - ranks.min())
         return np.clip(np.floor(scaled * q), 0, q - 1).astype(int)
@@ -595,7 +597,8 @@ def evaluate_cluster_solution(
     if silhouette_score is not None and len(np.unique(labels)) > 1 and len(labels) > len(np.unique(labels)):
         try:
             metrics["silhouette"] = float(silhouette_score(X_arr, labels))
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] silhouette_score failed: {exc}", file=sys.stderr)
             metrics["silhouette"] = np.nan
     else:
         metrics["silhouette"] = np.nan
@@ -803,6 +806,7 @@ def fit_cluster_gam(
         }
     except Exception as e:
         # Simple fallback smoother if GAM fitting fails.
+        print(f"[STATUS: DEGRADED] GAM fitting failed ({type(e).__name__}: {e}); using interpolation fallback", file=sys.stderr)
         log(f"[DEBUG fit_cluster_gam] EXCEPTION CAUGHT: {type(e).__name__}: {e}")
         log(f"[DEBUG fit_cluster_gam] At exception - t.shape={t.shape}, y.shape={y.shape}, t.size={t.size}, y.size={y.size}")
         log(f"GAM fitting failed, using interpolation fallback: {e}")
@@ -831,6 +835,7 @@ def fit_cluster_gam(
                     # Safely interpolate
                     pred = np.interp(age_grid, t_sorted, y_sorted)
         except Exception as interp_error:
+            print(f"[STATUS: DEGRADED] Fallback interpolation also failed: {interp_error}", file=sys.stderr)
             log(f"[DEBUG fit_cluster_gam] Fallback interpolation also failed: {interp_error}")
             # Final fallback: use mean value
             pred = np.full_like(age_grid, float(np.nanmean(y)))
@@ -1382,8 +1387,8 @@ def analyze_cluster_age_trends(
     if "cluster_selection_curve.csv" in result:
         try:
             result["curve_df"] = pd.read_csv(result["cluster_selection_curve.csv"])
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to load cluster_selection_curve.csv: {exc}", file=sys.stderr)
     return result
 
 

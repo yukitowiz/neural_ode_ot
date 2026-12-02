@@ -36,6 +36,13 @@ from pipeline.core.models import (
     VectorFieldNet,
 )
 from pipeline.core.ot import transform_to_log_age
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    STATUS_SKIPPED,
+    report_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +106,15 @@ CURATED_NEUROPLASTICITY_TF_TARGETS: dict[str, list[str]] = {
 
 def _load_tf_symbols_from_file(file_path: str) -> set[str]:
     """Load human TF symbols from file (TSV/CSV with header or plain 1-per-line)."""
-    if not os.path.exists(file_path):
+    if not file_path or not os.path.exists(file_path):
+        report_status(
+            "perturbation.load_tf_symbols",
+            STATUS_DEGRADED,
+            f"TF reference file not found at '{file_path}'; returning empty file TF set.",
+            fallback_used=True,
+            fallback_reason="missing_tf_file",
+            logger_obj=logger,
+        )
         return set()
 
     # Attempt structured table parse
@@ -107,7 +122,8 @@ def _load_tf_symbols_from_file(file_path: str) -> set[str]:
         sep = "\t" if (file_path.endswith(".txt") or file_path.endswith(".tsv")) else None
         try:
             df = pd.read_csv(file_path, sep=sep, engine="python" if sep is None else "c")
-        except Exception:
+        except Exception as parse_err:
+            logger.warning(f"Primary table parse of {file_path} failed ({parse_err}); retrying auto-sep.")
             df = pd.read_csv(file_path, sep=None, engine="python")
 
         cols_lower = {str(c).strip().lower(): c for c in df.columns}
@@ -126,9 +142,22 @@ def _load_tf_symbols_from_file(file_path: str) -> set[str]:
             extracted = df[sym_col].dropna().astype(str).str.strip()
             symbols = {s for s in extracted if s and s.lower() != "nan"}
             if len(symbols) > 0:
+                report_status(
+                    "perturbation.load_tf_symbols",
+                    STATUS_NORMAL,
+                    f"Loaded {len(symbols)} TF symbols from '{file_path}'.",
+                    logger_obj=logger,
+                )
                 return symbols
     except Exception as e:
-        logger.debug(f"Structured read of {file_path} failed: {e}")
+        report_status(
+            "perturbation.load_tf_symbols",
+            STATUS_DEGRADED,
+            f"Structured read of '{file_path}' failed ({e}); falling back to line-by-line parser.",
+            fallback_used=True,
+            fallback_reason="structured_tf_parse_failed",
+            logger_obj=logger,
+        )
 
     # Fallback: line-by-line reading
     symbols = set()
@@ -144,7 +173,32 @@ def _load_tf_symbols_from_file(file_path: str) -> set[str]:
                 elif tokens:
                     symbols.add(tokens[0])
     except Exception as e:
-        logger.warning(f"Fallback reading of {file_path} failed: {e}")
+        report_status(
+            "perturbation.load_tf_symbols",
+            STATUS_DEGRADED,
+            f"Fallback line-by-line reading of '{file_path}' failed: {e}",
+            fallback_used=True,
+            fallback_reason="tf_file_read_error",
+            logger_obj=logger,
+        )
+        return set()
+
+    if len(symbols) == 0:
+        report_status(
+            "perturbation.load_tf_symbols",
+            STATUS_DEGRADED,
+            f"Parsed 0 TF symbols from '{file_path}'.",
+            fallback_used=True,
+            fallback_reason="empty_tf_file",
+            logger_obj=logger,
+        )
+    else:
+        report_status(
+            "perturbation.load_tf_symbols",
+            STATUS_NORMAL,
+            f"Loaded {len(symbols)} TF symbols via line-by-line parse from '{file_path}'.",
+            logger_obj=logger,
+        )
 
     return symbols
 
@@ -154,6 +208,7 @@ def load_curated_regulatory_priors(
     tf_list_path: str = "data/DatabaseExtract_v_1.01.txt",
     pathways: dict[str, Any] | None = None,
     custom_tf_targets: dict[str, list[str]] | None = None,
+    allow_tf_all_targets_fallback: bool = False,
 ) -> dict[str, Any]:
     """Load TF symbols and build binary prior adjacency matrix over eval_gene_names.
 
@@ -162,12 +217,11 @@ def load_curated_regulatory_priors(
         tf_list_path: Path to database TF extract (e.g. Lambert et al. 2018).
         pathways: KEGG / custom pathway dict mapping pathway names to gene lists or dicts.
         custom_tf_targets: Optional custom dict mapping TF symbol -> target gene list.
+        allow_tf_all_targets_fallback: Opt-in flag allowing fallback where all off-diagonal
+            edges from known TFs are marked as 1.0 when 0 curated/pathway edges match.
 
     Returns:
-        dict with keys:
-            - "prior_adj": (M, M) binary adjacency matrix (prior_adj[i, j] = 1 for i != j).
-            - "is_tf_mask": (M,) boolean array indicating whether each gene is a known TF.
-            - "tf_symbols": Set of all recognized TF symbols.
+        dict with prior_adj, is_tf_mask, tf_symbols, and status provenance metadata.
     """
     file_tfs = _load_tf_symbols_from_file(tf_list_path)
     curated_tfs = set(CURATED_NEUROPLASTICITY_TF_TARGETS.keys())
@@ -178,10 +232,25 @@ def load_curated_regulatory_priors(
 
     M = len(eval_gene_names)
     if M == 0:
+        report_status(
+            "perturbation.load_curated_regulatory_priors",
+            STATUS_SKIPPED,
+            "eval_gene_names is empty (M=0); returning empty prior matrix.",
+            fallback_used=False,
+            fallback_reason="empty_eval_gene_names",
+            logger_obj=logger,
+        )
         return {
             "prior_adj": np.zeros((0, 0), dtype=np.float32),
             "is_tf_mask": np.zeros(0, dtype=bool),
             "tf_symbols": all_tfs,
+            "status": STATUS_SKIPPED,
+            "prior_mode": "empty",
+            "fallback_used": False,
+            "fallback_reason": "empty_eval_gene_names",
+            "n_prior_edges": 0,
+            "tf_file_loaded": bool(file_tfs),
+            "n_file_tfs": len(file_tfs),
         }
 
     is_tf_mask = np.array(
@@ -252,18 +321,96 @@ def load_curated_regulatory_priors(
                             if i_idx != j_idx:
                                 prior_adj[i_idx, j_idx] = 1.0
 
-    # 3. Fallback: if prior_adj is all-zero, mark all off-diagonal edges from known TFs
+    # 3. Empty prior handling (no silent all-TF proxy by default)
     if prior_adj.sum() == 0.0 and M > 1:
+        if not allow_tf_all_targets_fallback:
+            report_status(
+                "perturbation.load_curated_regulatory_priors",
+                STATUS_DEGRADED,
+                "0 curated/pathway TF->target edges matched eval_gene_names; silent all-TF fallback is disabled.",
+                fallback_used=False,
+                fallback_reason="no_prior_edges_matched",
+                logger_obj=logger,
+            )
+            return {
+                "prior_adj": prior_adj,
+                "is_tf_mask": is_tf_mask,
+                "tf_symbols": all_tfs,
+                "status": "EMPTY_PRIOR",
+                "prior_mode": "empty",
+                "fallback_used": False,
+                "fallback_reason": "no_prior_edges_matched",
+                "n_prior_edges": 0,
+                "tf_file_loaded": bool(file_tfs),
+                "n_file_tfs": len(file_tfs),
+            }
         off_diag = ~np.eye(M, dtype=bool)
         tf_origins = is_tf_mask[:, None] & off_diag
         prior_adj[tf_origins] = 1.0
+        np.fill_diagonal(prior_adj, 0.0)
+        n_edges = int(prior_adj.sum())
+        report_status(
+            "perturbation.load_curated_regulatory_priors",
+            STATUS_DEGRADED,
+            f"0 curated/pathway edges matched; populated {n_edges} all-TF off-diagonal proxy edges (explicit opt-in).",
+            fallback_used=True,
+            fallback_reason="tf_all_targets_proxy_explicitly_enabled",
+            logger_obj=logger,
+        )
+        return {
+            "prior_adj": prior_adj,
+            "is_tf_mask": is_tf_mask,
+            "tf_symbols": all_tfs,
+            "status": STATUS_DEGRADED,
+            "prior_mode": "fallback_tf_all_targets",
+            "fallback_used": True,
+            "fallback_reason": "tf_all_targets_proxy_explicitly_enabled",
+            "n_prior_edges": n_edges,
+            "tf_file_loaded": bool(file_tfs),
+            "n_file_tfs": len(file_tfs),
+        }
 
     np.fill_diagonal(prior_adj, 0.0)
+    n_edges = int(prior_adj.sum())
+    if n_edges == 0:
+        report_status(
+            "perturbation.load_curated_regulatory_priors",
+            STATUS_DEGRADED,
+            f"0 curated/pathway TF->target edges matched eval_gene_names (M={M}).",
+            fallback_used=False,
+            fallback_reason="no_prior_edges_matched",
+            logger_obj=logger,
+        )
+        return {
+            "prior_adj": prior_adj,
+            "is_tf_mask": is_tf_mask,
+            "tf_symbols": all_tfs,
+            "status": "EMPTY_PRIOR",
+            "prior_mode": "empty",
+            "fallback_used": False,
+            "fallback_reason": "no_prior_edges_matched",
+            "n_prior_edges": 0,
+            "tf_file_loaded": bool(file_tfs),
+            "n_file_tfs": len(file_tfs),
+        }
 
+    report_status(
+        "perturbation.load_curated_regulatory_priors",
+        STATUS_NORMAL,
+        f"Loaded {n_edges} TF->target prior edges across M={M} genes",
+        logger_obj=logger,
+    )
     return {
         "prior_adj": prior_adj,
         "is_tf_mask": is_tf_mask,
         "tf_symbols": all_tfs,
+        "status": STATUS_NORMAL,
+        "prior_mode": "curated_and_pathway",
+        "fallback_used": False,
+        "fallback_reason": None,
+        "n_prior_edges": n_edges,
+        "tf_file_loaded": bool(file_tfs),
+        "n_file_tfs": len(file_tfs),
     }
 
 
@@ -281,7 +428,8 @@ def evaluate_regulatory_prior_enrichment(
     top_k: int = 50,
     n_permutations: int = 1000,
     seed: int = 42,
-) -> dict[str, float]:
+    allow_tf_all_targets_fallback: bool = False,
+) -> dict[str, Any]:
     """Permutation test assessing whether top dynamical edges are enriched for known regulatory priors.
 
     Args:
@@ -293,14 +441,10 @@ def evaluate_regulatory_prior_enrichment(
         top_k: Maximum number of top directed edges evaluated.
         n_permutations: Number of node-label random permutations.
         seed: Random seed for deterministic reproducibility.
+        allow_tf_all_targets_fallback: Forwarded to load_curated_regulatory_priors.
 
     Returns:
-        dict with keys:
-            - "prior_precision_at_k"
-            - "prior_expected_precision_null"
-            - "prior_fold_enrichment"
-            - "prior_permutation_pvalue"
-            - "tf_source_fraction_top_k"
+        dict with enrichment metrics and structured status provenance.
     """
     M = len(eval_gene_names)
     prior_info = load_curated_regulatory_priors(
@@ -308,17 +452,31 @@ def evaluate_regulatory_prior_enrichment(
         tf_list_path=tf_list_path,
         pathways=pathways,
         custom_tf_targets=custom_tf_targets,
+        allow_tf_all_targets_fallback=allow_tf_all_targets_fallback,
     )
     prior_adj = prior_info["prior_adj"]
     is_tf_mask = prior_info["is_tf_mask"]
 
     if M < 3 or prior_adj.sum() == 0.0:
+        report_status(
+            "perturbation.evaluate_regulatory_prior_enrichment",
+            STATUS_SKIPPED,
+            f"Skipping regulatory prior enrichment (M={M}, n_prior_edges={int(prior_adj.sum())}); returning NaN metrics.",
+            fallback_used=False,
+            fallback_reason="insufficient_genes_or_empty_prior",
+            logger_obj=logger,
+        )
         return {
-            "prior_precision_at_k": 0.0,
-            "prior_expected_precision_null": 0.0,
-            "prior_fold_enrichment": 1.0,
-            "prior_permutation_pvalue": 1.0,
-            "tf_source_fraction_top_k": float(is_tf_mask.mean()) if M > 0 else 0.0,
+            "prior_precision_at_k": float("nan"),
+            "prior_expected_precision_null": float("nan"),
+            "prior_fold_enrichment": float("nan"),
+            "prior_permutation_pvalue": float("nan"),
+            "tf_source_fraction_top_k": float("nan"),
+            "n_prior_edges": 0,
+            "prior_mode": prior_info["prior_mode"],
+            "status": STATUS_SKIPPED,
+            "fallback_used": bool(prior_info["fallback_used"]),
+            "fallback_reason": "insufficient_genes_or_empty_prior",
         }
 
     # Prepare non-negative off-diagonal score matrix
@@ -354,12 +512,30 @@ def evaluate_regulatory_prior_enrichment(
     fold_enrichment = float((obs_prec + 1e-6) / (null_mean + 1e-6))
     p_val = float((1.0 + np.sum(null_hits >= obs_hits)) / (1.0 + n_permutations))
 
+    n_prior_edges = int(prior_adj.sum())
+    enr_status = STATUS_DEGRADED if prior_info["fallback_used"] else STATUS_NORMAL
+    report_status(
+        "perturbation.evaluate_regulatory_prior_enrichment",
+        enr_status,
+        (
+            f"Evaluated regulatory prior enrichment: M={M}, K={K}, "
+            f"n_prior_edges={n_prior_edges}, fold={fold_enrichment:.3f}, p={p_val:.4g}"
+        ),
+        fallback_used=bool(prior_info["fallback_used"]),
+        fallback_reason=prior_info["fallback_reason"],
+        logger_obj=logger,
+    )
     return {
         "prior_precision_at_k": float(obs_prec),
         "prior_expected_precision_null": float(null_mean),
         "prior_fold_enrichment": float(fold_enrichment),
         "prior_permutation_pvalue": float(p_val),
         "tf_source_fraction_top_k": float(tf_source_fraction_top_k),
+        "n_prior_edges": n_prior_edges,
+        "prior_mode": prior_info["prior_mode"],
+        "status": enr_status,
+        "fallback_used": bool(prior_info["fallback_used"]),
+        "fallback_reason": prior_info["fallback_reason"],
     }
 
 
@@ -414,6 +590,14 @@ def _encode_cells(
     )
 
     if is_cond and cond is None:
+        report_status(
+            "perturbation.condition_fallback",
+            STATUS_DEGRADED,
+            "Conditioned model invoked with condition=None; using zero condition tensor",
+            fallback_used=True,
+            fallback_reason="missing_condition_zero_tensor",
+            logger_obj=logger,
+        )
         c_dim = getattr(ae, "condition_dim", 1)
         cond = torch.zeros(x.shape[0], c_dim, device=device, dtype=x.dtype)
 
@@ -461,6 +645,14 @@ def _decode_latent(
     )
     if is_cond:
         if cond is None:
+            report_status(
+                "perturbation.condition_fallback",
+                STATUS_DEGRADED,
+                "Conditioned model invoked with condition=None; using zero condition tensor",
+                fallback_used=True,
+                fallback_reason="missing_condition_zero_tensor",
+                logger_obj=logger,
+            )
             c_dim = getattr(ae, "condition_dim", 1)
             cond = torch.zeros(z.shape[-2], c_dim, device=device, dtype=z.dtype)
         if z.ndim == 3 and cond.ndim == 2:
@@ -509,6 +701,14 @@ def _integrate_node(
             runner = lambda t, z: node.drift_net(t, z)
     elif isinstance(node, ConditionedVectorFieldNet):
         if c_dev is None:
+            report_status(
+                "perturbation.condition_fallback",
+                STATUS_DEGRADED,
+                "Conditioned model invoked with condition=None; using zero condition tensor",
+                fallback_used=True,
+                fallback_reason="missing_condition_zero_tensor",
+                logger_obj=logger,
+            )
             c_dev = torch.zeros(z0.shape[0], node.condition_dim, device=device, dtype=z0.dtype)
         runner = lambda t, z: node(t, z, c_dev)
     elif isinstance(node, PHOENIX_ODEFunc):
@@ -546,6 +746,7 @@ def run_insilico_tf_perturbation(
     is_log_time: bool = False,
     log_offset: float = 1.0,
     t_min_ref: float = -0.5,
+    allow_non_tf_fallback: bool = False,
 ) -> dict[str, Any]:
     """Perform in-silico TF clamp perturbation and quantify rejuvenation trajectory sensitivity.
 
@@ -587,15 +788,34 @@ def run_insilico_tf_perturbation(
     G = len(gene_names)
     t_obs_flat = t_obs.view(-1).cpu()
     x_obs_cpu = x_obs.cpu().float()
+    cohort_fallbacks: list[str] = []
 
     # 1. Select young reference cohort
     young_mask = (t_obs_flat >= young_age_window[0]) & (t_obs_flat <= young_age_window[1])
     if young_mask.sum() == 0:
         cutoff = torch.quantile(t_obs_flat.float(), 0.25)
         young_mask = t_obs_flat <= cutoff
+        cohort_fallbacks.append("young_window_quantile_0.25")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            f"0 cells in young_age_window={young_age_window}; falling back to lowest 25% quantile (cutoff={float(cutoff):.2f}).",
+            fallback_used=True,
+            fallback_reason="young_window_quantile_0.25",
+            logger_obj=logger,
+        )
     if young_mask.sum() == 0:
         young_mask = torch.zeros_like(t_obs_flat, dtype=torch.bool)
         young_mask[torch.argmin(t_obs_flat)] = True
+        cohort_fallbacks.append("young_window_argmin")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            "Young quantile mask empty; falling back to single youngest sample (argmin).",
+            fallback_used=True,
+            fallback_reason="young_window_argmin",
+            logger_obj=logger,
+        )
 
     x_young_mean = x_obs_cpu[young_mask].mean(dim=0)  # (G,)
 
@@ -605,6 +825,15 @@ def run_insilico_tf_perturbation(
     if len(mid_indices) == 0:
         dists = torch.abs(t_obs_flat.float() - perturbation_age)
         mid_indices = torch.argsort(dists)[: min(16, len(t_obs_flat))]
+        cohort_fallbacks.append("midlife_window_nearest")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            f"0 cells within +/-8y of perturbation_age={perturbation_age}; falling back to {len(mid_indices)} nearest cells.",
+            fallback_used=True,
+            fallback_reason="midlife_window_nearest",
+            logger_obj=logger,
+        )
     elif len(mid_indices) > 64:
         dists = torch.abs(t_obs_flat[mid_indices].float() - perturbation_age)
         sub = torch.argsort(dists)[:64]
@@ -618,9 +847,27 @@ def run_insilico_tf_perturbation(
     late_mask = t_obs_flat >= perturbation_age
     if late_mask.sum() == 0:
         late_mask = t_obs_flat >= torch.quantile(t_obs_flat.float(), 0.75)
+        cohort_fallbacks.append("late_window_quantile_0.75")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            f"0 cells >= perturbation_age={perturbation_age}; falling back to top 25% age quantile.",
+            fallback_used=True,
+            fallback_reason="late_window_quantile_0.75",
+            logger_obj=logger,
+        )
     if late_mask.sum() == 0:
         late_mask = torch.zeros_like(t_obs_flat, dtype=torch.bool)
         late_mask[torch.argmax(t_obs_flat)] = True
+        cohort_fallbacks.append("late_window_argmax")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            "Late quantile mask empty; falling back to single oldest sample (argmax).",
+            fallback_used=True,
+            fallback_reason="late_window_argmax",
+            logger_obj=logger,
+        )
 
     x_late_mean = x_obs_cpu[late_mask].mean(dim=0)  # (G,)
     aging_shift = torch.abs(x_late_mean - x_young_mean)  # (G,)
@@ -632,9 +879,31 @@ def run_insilico_tf_perturbation(
     matched_tf_indices = np.where(is_tf_mask)[0].tolist()
 
     if len(matched_tf_indices) == 0:
-        # Fallback to top genes ranked by absolute aging shift
+        if not allow_non_tf_fallback:
+            report_status(
+                "perturbation.run_insilico_tf_perturbation",
+                STATUS_FAILED,
+                "No known TFs matched gene_names; refusing silent non-TF substitution.",
+                fallback_used=False,
+                fallback_reason="no_known_tfs_matched",
+                logger_obj=logger,
+            )
+            raise ValueError(
+                "No known TFs matched gene_names; refusing silent non-TF substitution. "
+                "Pass allow_non_tf_fallback=True to explicitly test non-TF genes."
+            )
+        candidate_selection_mode = "fallback_top_aging_genes"
         cand_indices = torch.argsort(-aging_shift)[: min(top_n_tfs, G)].tolist()
+        report_status(
+            "perturbation.candidate_selection",
+            STATUS_DEGRADED,
+            f"0 known TFs matched gene_names; falling back to top {len(cand_indices)} aging-shift non-TF genes (explicit opt-in).",
+            fallback_used=True,
+            fallback_reason="non_tf_top_aging_genes_fallback",
+            logger_obj=logger,
+        )
     else:
+        candidate_selection_mode = "known_tfs"
         # Rank known TFs by absolute aging shift
         cand_indices = sorted(
             matched_tf_indices,
@@ -647,6 +916,15 @@ def run_insilico_tf_perturbation(
     if len(t_post_phys) < 2:
         t_max_val = max(float(t_obs_flat.max().item()), perturbation_age + 1.0)
         t_post_phys = torch.linspace(perturbation_age, t_max_val, 15, dtype=torch.float32)
+        cohort_fallbacks.append("t_post_phys_linspace")
+        report_status(
+            "perturbation.cohort_window",
+            STATUS_DEGRADED,
+            f"t_continuous had <2 points >= perturbation_age={perturbation_age}; synthesized 15-point linspace to {t_max_val:.2f}.",
+            fallback_used=True,
+            fallback_reason="t_post_phys_linspace",
+            logger_obj=logger,
+        )
     t_post_phys = t_post_phys.to(device)
 
     if is_log_time:
@@ -693,6 +971,19 @@ def run_insilico_tf_perturbation(
         for i, g in enumerate(gene_names)
         if (g in pw_genes_set or g.upper() in pw_genes_set)
     ]
+
+    if len(matching_pw_indices) > 0:
+        rejuvenation_metric_mode = "pathway_mean"
+    else:
+        rejuvenation_metric_mode = "fallback_neg_l2_global"
+        report_status(
+            "perturbation.rejuvenation_metric",
+            STATUS_DEGRADED,
+            "0 pathway genes matched; switching objective to global -L2 distance to young profile",
+            fallback_used=True,
+            fallback_reason="empty_pathway_match_neg_l2_fallback",
+            logger_obj=logger,
+        )
 
     def _calc_rejuvenation_score(x_traj: torch.Tensor) -> float:
         """Compute late-life pathway score or negative L2 distance to young profile."""
@@ -757,6 +1048,7 @@ def run_insilico_tf_perturbation(
                 {
                     "tf": tf_name,
                     "gene_index": int(tf_idx),
+                    "is_tf": bool(is_tf_mask[tf_idx]),
                     "rescue_score": float(rescue_delta),
                     "score_pert": float(score_pert),
                     "score_baseline": float(score_baseline),
@@ -822,9 +1114,56 @@ def run_insilico_tf_perturbation(
         "insilico_n_tested_tfs": int(len(single_tf_rankings)),
     }
 
+    missing_cond_fallback = (
+        c_mid is None
+        and (
+            isinstance(
+                ae_model,
+                (
+                    ConditionedAutoencoder,
+                    ConditionedTimeAwareAutoencoder,
+                    ConditionedTimeAwareTransformer,
+                    ConditionedTimeAwareMLPAutoencoder,
+                ),
+            )
+            or isinstance(node_model, ConditionedVectorFieldNet)
+        )
+    )
+    fallback_reasons: list[str] = []
+    if candidate_selection_mode != "known_tfs":
+        fallback_reasons.append(candidate_selection_mode)
+    if rejuvenation_metric_mode != "pathway_mean":
+        fallback_reasons.append(rejuvenation_metric_mode)
+    if cohort_fallbacks:
+        fallback_reasons.extend(cohort_fallbacks)
+    if missing_cond_fallback:
+        fallback_reasons.append("missing_condition_zero_tensor")
+
+    any_fallback = len(fallback_reasons) > 0
+    pert_status = STATUS_DEGRADED if any_fallback else STATUS_NORMAL
+    pert_reason = ",".join(fallback_reasons) if fallback_reasons else None
+    report_status(
+        "perturbation.run_insilico_tf_perturbation",
+        pert_status,
+        (
+            f"Completed in-silico TF perturbation: tested={len(single_tf_rankings)}, "
+            f"selection={candidate_selection_mode}, metric={rejuvenation_metric_mode}, "
+            f"top_rescue={top_tf_rescue:.4f}"
+        ),
+        fallback_used=any_fallback,
+        fallback_reason=pert_reason,
+        logger_obj=logger,
+    )
+
     return {
         "summary_metrics": summary_metrics,
         "ranking": ranking,
         "cocktail_result": cocktail_entry,
         "score_baseline": float(score_baseline),
+        "status": pert_status,
+        "fallback_used": any_fallback,
+        "fallback_reason": pert_reason,
+        "candidate_selection_mode": candidate_selection_mode,
+        "rejuvenation_metric_mode": rejuvenation_metric_mode,
+        "cohort_fallbacks": cohort_fallbacks,
     }

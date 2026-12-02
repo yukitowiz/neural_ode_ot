@@ -7,7 +7,7 @@ from typing import Any
 
 try:
     import yaml  # type: ignore
-except ImportError as exc:
+except ImportError as exc:  # NO-SILENT-FALLBACK-EXEMPT: optional PyYAML deferred ImportError raised in from_yaml
     yaml = None
     _YAML_IMPORT_ERROR = exc
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import csv
 import glob
 from pathlib import Path
@@ -54,8 +55,8 @@ class ReportGenerator:
             try:
                 with open(json_path, 'r') as f:
                     return json.load(f)
-            except:
-                pass
+            except Exception as exc:
+                print(f"[STATUS: DEGRADED] Failed to load {json_path}: {exc}", file=sys.stderr)
         return {}
 
     def _load_novel_candidates(self) -> List:
@@ -68,8 +69,8 @@ class ReportGenerator:
                 with open(json_path, 'r') as f:
                     data = json.load(f)
                     return data.get("candidates", [])
-            except:
-                pass
+            except Exception as exc:
+                print(f"[STATUS: DEGRADED] Failed to load {json_path}: {exc}", file=sys.stderr)
         return []
 
     def _load_experiment_info(self) -> Dict:
@@ -90,8 +91,8 @@ class ReportGenerator:
                 try:
                     with open(metrics_path, 'r') as f:
                         exp_info["metrics"] = json.load(f)
-                except:
-                    pass
+                except Exception as exc:
+                    print(f"[STATUS: DEGRADED] Failed to load {metrics_path}: {exc}", file=sys.stderr)
 
             info[exp_name] = exp_info
 

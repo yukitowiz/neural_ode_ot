@@ -13,6 +13,12 @@ from pipeline.analysis.pathway_plasticity import (
     compute_pathway_activity_trajectories,
     compute_pathway_kinematics,
 )
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    report_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +60,7 @@ def estimate_celltype_proportions(
     gene_names: list[str],
     markers: dict[str, list[str]] | None = None,
     temperature: float = 1.0,
+    allow_uniform_fallback: bool = False,
 ) -> tuple[np.ndarray, list[str]]:
     """Estimate bulk cell-type proportions from gene expression using canonical or custom markers.
 
@@ -84,6 +91,7 @@ def estimate_celltype_proportions(
 
     matched_indices: dict[str, list[int]] = {}
     total_matches = 0
+    zero_match_types: list[str] = []
     for ct in cell_type_names:
         ct_markers = marker_dict[ct]
         idxs = [
@@ -93,11 +101,51 @@ def estimate_celltype_proportions(
         ]
         matched_indices[ct] = idxs
         total_matches += len(idxs)
+        if len(idxs) == 0:
+            zero_match_types.append(ct)
 
-    # Fallback if no markers match across the panel (e.g. synthetic GENE_0..GENE_9)
     if total_matches == 0:
+        if not allow_uniform_fallback:
+            report_status(
+                "deconvolution.estimate_celltype_proportions",
+                STATUS_FAILED,
+                f"0 cell-type markers matched across {len(gene_names)} genes for {K} cell types.",
+                fallback_used=False,
+                fallback_reason="no_markers_matched",
+                logger_obj=logger,
+            )
+            raise ValueError(
+                "0 cell-type marker genes matched gene_names; refusing silent uniform 1/K fallback. "
+                "Pass allow_uniform_fallback=True to explicitly enable uniform fallback."
+            )
+        report_status(
+            "deconvolution.estimate_celltype_proportions",
+            STATUS_DEGRADED,
+            f"0 cell-type markers matched across {len(gene_names)} genes; using explicit uniform 1/{max(K, 1)} fallback.",
+            fallback_used=True,
+            fallback_reason="uniform_proportions_fallback",
+            logger_obj=logger,
+        )
         uniform_props = np.full((N, K), 1.0 / max(K, 1), dtype=np.float32)
         return uniform_props, cell_type_names
+
+    match_counts = {ct: len(idxs) for ct, idxs in matched_indices.items()}
+    if zero_match_types:
+        report_status(
+            "deconvolution.estimate_celltype_proportions",
+            STATUS_DEGRADED,
+            f"Cell types with 0 matched markers ({zero_match_types}) assigned minimal prior weight 1e-4; matched_counts={match_counts}",
+            fallback_used=True,
+            fallback_reason="partial_marker_match",
+            logger_obj=logger,
+        )
+    else:
+        report_status(
+            "deconvolution.estimate_celltype_proportions",
+            STATUS_NORMAL,
+            f"Estimated proportions for {N} samples across {K} cell types; matched_counts={match_counts}",
+            logger_obj=logger,
+        )
 
     # Gene-standardize expr across samples if N > 1, else center per sample
     if N > 1:
@@ -190,18 +238,42 @@ def residualize_celltype_within_age_bins(
         B_within = np.linalg.solve(lhs, rhs)
     else:
         if N >= 2:
+            report_status(
+                "deconvolution.residualize_celltype",
+                STATUS_DEGRADED,
+                "No age bin contained >=2 samples; falling back to global mean-centered Ridge regression.",
+                fallback_used=True,
+                fallback_reason="no_multi_sample_age_bins",
+                logger_obj=logger,
+            )
             W_c = W - W.mean(axis=0, keepdims=True)
             X_c = X - X.mean(axis=0, keepdims=True)
             lhs = W_c.T @ W_c + float(ridge_alpha) * np.eye(K, dtype=np.float64)
             rhs = W_c.T @ X_c
             B_within = np.linalg.solve(lhs, rhs)
         else:
+            report_status(
+                "deconvolution.residualize_celltype",
+                STATUS_DEGRADED,
+                f"Only N={N} sample(s); cannot residualize composition, setting B_within=0.",
+                fallback_used=True,
+                fallback_reason="single_sample_zero_residualization",
+                logger_obj=logger,
+            )
             B_within = np.zeros((K, G), dtype=np.float64)
 
     ref_mask = (ages_arr >= ref_age_window[0]) & (ages_arr <= ref_age_window[1])
     if np.any(ref_mask):
         w_ref = W[ref_mask].mean(axis=0, keepdims=True)
     else:
+        report_status(
+            "deconvolution.residualize_celltype",
+            STATUS_DEGRADED,
+            f"0 samples in ref_age_window={ref_age_window}; falling back to cohort-wide mean composition.",
+            fallback_used=True,
+            fallback_reason="empty_ref_age_window",
+            logger_obj=logger,
+        )
         w_ref = W.mean(axis=0, keepdims=True)
 
     comp_shift = (W - w_ref) @ B_within
@@ -251,6 +323,14 @@ def compute_counterfactual_clamped_conditions(
     if np.any(ref_mask):
         w_ref = W[ref_mask].mean(axis=0, keepdims=True)
     else:
+        report_status(
+            "deconvolution.counterfactual_clamp",
+            STATUS_DEGRADED,
+            f"0 samples in ref_age_window={ref_age_window}; clamping to cohort-wide mean composition.",
+            fallback_used=True,
+            fallback_reason="empty_ref_age_window",
+            logger_obj=logger,
+        )
         w_ref = W.mean(axis=0, keepdims=True)
 
     w_ref_tiled = np.tile(w_ref, (N, 1))
@@ -328,11 +408,22 @@ def evaluate_intrinsic_plasticity_retention(
 
     pw_dict = pathways.get("pathways", pathways) if isinstance(pathways, dict) else pathways
 
+    retention_eval_mode = "pathway_level"
+    fallback_reasons: list[str] = []
     try:
         raw_act = compute_pathway_activity_trajectories(r_traj, gene_names, pw_dict)
         intr_act = compute_pathway_activity_trajectories(i_traj, gene_names, pw_dict)
     except Exception as e:
-        logger.warning(f"Failed to compute pathway activity trajectories: {e}")
+        retention_eval_mode = "fallback_gene_level"
+        fallback_reasons.append("pathway_activity_exception")
+        report_status(
+            "deconvolution.evaluate_intrinsic_plasticity_retention",
+            STATUS_DEGRADED,
+            f"Failed to compute pathway activity trajectories ({e}); falling back to gene-level evaluation.",
+            fallback_used=True,
+            fallback_reason="pathway_activity_exception",
+            logger_obj=logger,
+        )
         raw_act, intr_act = {}, {}
 
     retention_ratios: list[float] = []
@@ -368,6 +459,17 @@ def evaluate_intrinsic_plasticity_retention(
 
     # Fallback to gene-level trajectories if no pathways matched
     if len(matched_raw_trajs) == 0:
+        retention_eval_mode = "fallback_gene_level"
+        if "pathway_activity_exception" not in fallback_reasons:
+            fallback_reasons.append("no_pathways_matched")
+            report_status(
+                "deconvolution.evaluate_intrinsic_plasticity_retention",
+                STATUS_DEGRADED,
+                "0 pathways matched expression genes; falling back to gene-level retention evaluation.",
+                fallback_used=True,
+                fallback_reason="no_pathways_matched",
+                logger_obj=logger,
+            )
         for g_idx in range(G):
             y_raw = r_traj[:, g_idx]
             y_intr = i_traj[:, g_idx]
@@ -391,7 +493,16 @@ def evaluate_intrinsic_plasticity_retention(
     if len(retention_ratios) > 0:
         slope_retention = float(np.mean(retention_ratios))
     else:
-        slope_retention = 1.0
+        slope_retention = float("nan")
+        fallback_reasons.append("degenerate_signal_or_zero_slope")
+        report_status(
+            "deconvolution.evaluate_intrinsic_plasticity_retention",
+            STATUS_DEGRADED,
+            "All evaluated trajectories had near-zero adult slope (|s_raw| <= 1e-4); returning NaN for slope_retention.",
+            fallback_used=True,
+            fallback_reason="degenerate_signal_or_zero_slope",
+            logger_obj=logger,
+        )
 
     if len(matched_raw_trajs) > 0:
         flat_raw = np.concatenate([np.asarray(arr).ravel() for arr in matched_raw_trajs])
@@ -400,15 +511,52 @@ def evaluate_intrinsic_plasticity_retention(
             corr_mat = np.corrcoef(flat_raw, flat_intr)
             concordance = float(corr_mat[0, 1])
             if np.isnan(concordance):
-                concordance = 1.0
+                concordance = float("nan")
+                fallback_reasons.append("nan_concordance")
+                report_status(
+                    "deconvolution.evaluate_intrinsic_plasticity_retention",
+                    STATUS_DEGRADED,
+                    "Trajectory concordance correlation evaluated to NaN; preserving NaN instead of fabricating 1.0.",
+                    fallback_used=True,
+                    fallback_reason="degenerate_signal_or_zero_slope",
+                    logger_obj=logger,
+                )
         else:
-            concordance = 1.0
+            concordance = float("nan")
+            fallback_reasons.append("constant_signal_concordance")
+            report_status(
+                "deconvolution.evaluate_intrinsic_plasticity_retention",
+                STATUS_DEGRADED,
+                "Constant/zero-variance trajectory signal; returning NaN for trajectory concordance instead of fabricating 1.0.",
+                fallback_used=True,
+                fallback_reason="degenerate_signal_or_zero_slope",
+                logger_obj=logger,
+            )
     else:
-        concordance = 1.0
+        concordance = float("nan")
+        fallback_reasons.append("empty_matched_trajectories")
+        report_status(
+            "deconvolution.evaluate_intrinsic_plasticity_retention",
+            STATUS_DEGRADED,
+            "No trajectories available to evaluate concordance; returning NaN.",
+            fallback_used=True,
+            fallback_reason="degenerate_signal_or_zero_slope",
+            logger_obj=logger,
+        )
 
-    results: dict[str, float] = {
+    if not fallback_reasons:
+        report_status(
+            "deconvolution.evaluate_intrinsic_plasticity_retention",
+            STATUS_NORMAL,
+            f"Evaluated intrinsic plasticity retention ({retention_eval_mode}): slope_retention={slope_retention:.4f}, concordance={concordance:.4f}",
+            logger_obj=logger,
+        )
+
+    results: dict[str, Any] = {
         "intrinsic_plasticity_slope_retention": float(slope_retention),
         "intrinsic_trajectory_concordance": float(concordance),
+        "retention_eval_mode": retention_eval_mode,
+        "status": STATUS_DEGRADED if fallback_reasons else STATUS_NORMAL,
     }
 
     if raw_b1_traj is not None and intrinsic_b1_traj is not None:

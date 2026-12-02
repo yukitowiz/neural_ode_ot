@@ -37,13 +37,13 @@ from typing import Dict, List, Optional, Set, Tuple, Any
 try:
     # Prefer built-in dataclasses (Python 3.7+)
     from dataclasses import dataclass, asdict  # type: ignore
-except Exception:
+except Exception:  # NO-SILENT-FALLBACK-EXEMPT: deferred stdlib/backport dataclasses import fallback
     try:
         # Try the dataclasses backport (if installed)
         import dataclasses as _dataclasses_backport  # type: ignore
         dataclass = _dataclasses_backport.dataclass
         asdict = _dataclasses_backport.asdict
-    except Exception:
+    except Exception:  # NO-SILENT-FALLBACK-EXEMPT: deferred minimal dataclass fallback when backport unavailable
         # Minimal fallback implementations to keep code runnable.
         def dataclass(cls=None, **kwargs):
             if cls is None:
@@ -234,7 +234,7 @@ def build_ppi_network(interactions: List[Dict],
     if interactions:
         try:
             logger.debug("Sample STRING interactions (first 5): %s", interactions[:5])
-        except Exception:
+        except Exception:  # NO-SILENT-FALLBACK-EXEMPT: benign debug-preview formatting guard for non-serializable interaction objects
             # In rare cases interactions may contain non-serializable objects
             pass
 
@@ -279,7 +279,8 @@ def build_ppi_network(interactions: List[Dict],
             )
             try:
                 score = float(score_val)
-            except Exception:
+            except Exception as exc:
+                logger.warning("Invalid STRING interaction score %r (%s); defaulting to 0.0", score_val, exc)
                 score = 0.0
 
             if not (protein_a and protein_b):
@@ -299,7 +300,7 @@ def build_ppi_network(interactions: List[Dict],
             G.add_edge(protein_a, protein_b, weight=score)
 
         except Exception as e:
-            logger.debug(f"Error processing interaction: {e}")
+            logger.warning(f"Error processing interaction: {e}")
             continue
 
     logger.info(f"✓ Built network: {len(G.nodes())} nodes, {len(G.edges())} edges")
@@ -395,7 +396,7 @@ def compute_network_metrics(G: nx.Graph) -> NetworkMetrics:
                 diameter = nx.diameter(G_sub)
                 avg_shortest_path = nx.average_shortest_path_length(G_sub)
     except Exception as e:
-        logger.debug(f"Could not compute diameter/path: {e}")
+        logger.warning(f"Could not compute diameter/path: {e}")
 
     # Modularity (requires community detection)
     modularity = None
@@ -404,7 +405,7 @@ def compute_network_metrics(G: nx.Graph) -> NetworkMetrics:
         if communities:
             modularity = nx.algorithms.community.modularity(G, communities)
     except Exception as e:
-        logger.debug(f"Could not compute modularity: {e}")
+        logger.warning(f"Could not compute modularity: {e}")
 
     metrics = NetworkMetrics(
         num_nodes=num_nodes,
@@ -448,8 +449,8 @@ def compute_centrality_scores(G: nx.Graph) -> Dict[str, NodeMetrics]:
     # Eigenvector centrality with fallback
     try:
         eigenvector_cent = dict(nx.eigenvector_centrality(G, max_iter=1000))
-    except:
-        logger.debug("Eigenvector centrality failed, using fallback")
+    except Exception as exc:
+        logger.warning("Eigenvector centrality failed (%s); using 0.0 fallback", exc)
         eigenvector_cent = {node: 0.0 for node in G.nodes()}
 
     # Degree

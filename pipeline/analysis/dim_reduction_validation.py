@@ -11,6 +11,7 @@ expression space (Genes x Samples). UMAP is used strictly for visual rendering.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 import numpy as np
@@ -25,6 +26,10 @@ import matplotlib.pyplot as plt
 # cuml for fast GPU dimension reduction
 from cuml.decomposition import PCA as cuPCA
 from cuml.manifold import UMAP as cuUMAP
+
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
+
+_MODULE_LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Step 1: PCA — Global Structure Preservation
@@ -628,11 +633,35 @@ def evaluate_dimension_reduction(
             "evaluate_dimension_reduction requires either `adata`, `trajectory_matrix`, or `dynamic_features`."
         )
 
-    features = np.nan_to_num(np.asarray(features, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+    log_obj = logger if logger is not None else _MODULE_LOGGER
+    had_degraded = False
+
+    features_arr = np.asarray(features, dtype=np.float64)
+    if not np.all(np.isfinite(features_arr)):
+        had_degraded = True
+        n_nonfinite = int(np.sum(~np.isfinite(features_arr)))
+        report_status(
+            "dim_reduction_validation.evaluate",
+            STATUS_DEGRADED,
+            f"Feature matrix contained {n_nonfinite} non-finite values; sanitized to 0.0.",
+            fallback_used=True,
+            fallback_reason="nonfinite_features_zeroed",
+            logger_obj=log_obj,
+        )
+    features = np.nan_to_num(features_arr, nan=0.0, posinf=0.0, neginf=0.0)
     # Add tiny jitter to any zero-variance rows so cosine pdist never produces NaN
     row_norms = np.linalg.norm(features - features.mean(axis=1, keepdims=True), axis=1)
     zero_mask = row_norms < 1e-12
     if np.any(zero_mask):
+        had_degraded = True
+        report_status(
+            "dim_reduction_validation.evaluate",
+            STATUS_DEGRADED,
+            f"{int(zero_mask.sum())} zero-variance feature row(s) detected; adding 1e-6 jitter for cosine pdist.",
+            fallback_used=True,
+            fallback_reason="zero_variance_row_jitter",
+            logger_obj=log_obj,
+        )
         rng = np.random.RandomState(42)
         features = features.copy()
         features[zero_mask] += rng.normal(0.0, 1e-6, size=(int(zero_mask.sum()), features.shape[1]))
@@ -642,6 +671,15 @@ def evaluate_dimension_reduction(
     else:
         ages = np.asarray(ages, dtype=np.float64)
         if len(ages) != features.shape[1]:
+            had_degraded = True
+            report_status(
+                "dim_reduction_validation.evaluate",
+                STATUS_DEGRADED,
+                f"ages length ({len(ages)}) != feature columns ({features.shape[1]}); overriding with linspace({float(ages.min()):.2f}, {float(ages.max()):.2f}, {features.shape[1]}).",
+                fallback_used=True,
+                fallback_reason="ages_length_override",
+                logger_obj=log_obj,
+            )
             ages = np.linspace(float(ages.min()), float(ages.max()), features.shape[1])
 
     peak_indices = np.argmax(features, axis=1)
@@ -685,8 +723,15 @@ def evaluate_dimension_reduction(
             c_dtw, _ = cophenet(Z_dtw, condensed_dtw)
             cophenetic_dtw = float(c_dtw)
         except Exception as e:
-            if logger:
-                logger.warning(f"DTW cophenetic correlation computation failed: {e}")
+            had_degraded = True
+            report_status(
+                "dim_reduction_validation.evaluate",
+                STATUS_DEGRADED,
+                f"DTW cophenetic correlation computation failed: {e}",
+                fallback_used=True,
+                fallback_reason="dtw_cophenetic_failed",
+                logger_obj=log_obj,
+            )
 
     # ---- Generate Plots ----
     if logger:
@@ -740,8 +785,15 @@ def evaluate_dimension_reduction(
             umap_min_dist=umap_min_dist,
         )
     except Exception as e:
-        if logger:
-            logger.warning(f"Validation Step 3 UMAP plot failed: {e}")
+        had_degraded = True
+        report_status(
+            "dim_reduction_validation.evaluate",
+            STATUS_DEGRADED,
+            f"Validation Step 3 UMAP plot failed: {e}",
+            fallback_used=True,
+            fallback_reason="umap_plot_failed",
+            logger_obj=log_obj,
+        )
 
     # ---- Markdown Report ----
     if logger:
@@ -765,6 +817,14 @@ def evaluate_dimension_reduction(
     }
     if cophenetic_dtw is not None:
         results["cophenetic_corr_dtw"] = cophenetic_dtw
+
+    if not had_degraded:
+        report_status(
+            "dim_reduction_validation.evaluate",
+            STATUS_NORMAL,
+            f"Dimension reduction validation completed cleanly: PCA_cum={pca_stats['cumulative_variance']:.4f}, cophenetic_cosine={cophenetic_cosine:.4f}.",
+            logger_obj=log_obj,
+        )
 
     return results
 

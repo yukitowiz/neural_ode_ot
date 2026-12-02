@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+import logging
 import warnings
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -7,6 +9,15 @@ import numpy as np
 import torch
 import torch.nn as nn
 from scipy.interpolate import BSpline
+
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    report_status,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def build_b_spline_basis(
@@ -27,6 +38,15 @@ def build_b_spline_basis(
         if derivative > 0:
             spl = spl.derivative(derivative)
         vals = spl(t_arr)
+        if not np.all(np.isfinite(vals)):
+            report_status(
+                "gam.build_b_spline_basis",
+                STATUS_DEGRADED,
+                f"B-spline basis evaluation produced non-finite values for basis {i}; replacing with 0.0.",
+                fallback_used=True,
+                fallback_reason="nonfinite_bspline_basis",
+                logger_obj=logger,
+            )
         vals = np.nan_to_num(vals, nan=0.0, posinf=0.0, neginf=0.0)
         B[:, i] = vals.astype(np.float32)
 
@@ -75,6 +95,15 @@ def predict_b_spline_ridge(
         t_arr = np.clip(t_arr, low, high)
     B_eval = build_b_spline_basis(t_arr, t_knots, degree=k)
     pred_eval = B_eval @ W
+    if np.isnan(pred_eval).any():
+        report_status(
+            "gam.predict_b_spline_ridge",
+            STATUS_DEGRADED,
+            "B-spline ridge prediction contained NaNs; replacing NaNs with 0.0.",
+            fallback_used=True,
+            fallback_reason="nan_prediction",
+            logger_obj=logger,
+        )
     pred_eval = np.nan_to_num(pred_eval, nan=0.0)
     return pred_eval.astype(np.float32)
 
@@ -126,7 +155,15 @@ def fit_b_spline_ridge(
 
     try:
         W = np.linalg.solve(reg_mat, BtX)
-    except np.linalg.LinAlgError:
+    except np.linalg.LinAlgError as err:
+        report_status(
+            "gam.fit_b_spline_ridge",
+            STATUS_DEGRADED,
+            f"Linear solve failed ({err}); falling back to pseudoinverse (np.linalg.pinv).",
+            fallback_used=True,
+            fallback_reason="lin_alg_pinv_fallback",
+            logger_obj=logger,
+        )
         W = np.linalg.pinv(reg_mat) @ BtX
 
     pred_grid = B_grid @ W
@@ -134,10 +171,27 @@ def fit_b_spline_ridge(
 
     residuals = X_mat - pred_eval
     res_std = np.std(residuals, axis=0, keepdims=True)
+    if np.isnan(res_std).any():
+        report_status(
+            "gam.fit_b_spline_ridge",
+            STATUS_DEGRADED,
+            "Residual std contained NaNs; replacing NaNs with 0.0.",
+            fallback_used=True,
+            fallback_reason="nan_residual_std",
+            logger_obj=logger,
+        )
     res_std = np.nan_to_num(res_std, nan=0.0)
     std_pred = np.tile(res_std, (len(t_grid_arr), 1))
 
     if np.isnan(pred_grid).any() or np.isnan(pred_eval).any():
+        report_status(
+            "gam.fit_b_spline_ridge",
+            STATUS_DEGRADED,
+            "B-spline predictions contained NaNs; replacing NaNs with feature column means.",
+            fallback_used=True,
+            fallback_reason="nan_prediction_col_mean_fallback",
+            logger_obj=logger,
+        )
         col_means = np.nanmean(X_mat, axis=0, keepdims=True)
         pred_grid = np.where(np.isnan(pred_grid), np.tile(col_means, (len(t_grid_arr), 1)), pred_grid)
         pred_eval = np.where(np.isnan(pred_eval), np.tile(col_means, (len(t_eval_arr), 1)), pred_eval)
@@ -196,6 +250,22 @@ class GAMModel(nn.Module):
 
         self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
 
+    @staticmethod
+    def _encode_ae(ae_model: nn.Module, x_tensor: torch.Tensor, t_tensor: torch.Tensor) -> torch.Tensor:
+        sig = inspect.signature(ae_model.encode)
+        positional_params = [
+            p for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+        if has_varargs or len(positional_params) >= 2:
+            z_encoded = ae_model.encode(x_tensor, t_tensor)
+        else:
+            z_encoded = ae_model.encode(x_tensor)
+        if isinstance(z_encoded, tuple):
+            z_encoded = z_encoded[0]
+        return z_encoded
+
     def get_extra_state(self) -> Dict[str, Any]:
         """Persists fitted spline matrices inside PyTorch state_dict."""
         return {
@@ -238,7 +308,7 @@ class GAMModel(nn.Module):
         """Fits splines across all features in vectorized matrix form, or predicts zero-shot if refit=False."""
         self.ae_model = ae_model
         self.device = str(device)
-        if gene_names is not None:
+        if refit and gene_names is not None:
             self.gene_names = list(gene_names)
             self.gene_to_idx = {g: i for i, g in enumerate(self.gene_names)}
 
@@ -258,15 +328,32 @@ class GAMModel(nn.Module):
                     z_eval_tensor = torch.tensor(pred_eval_z, dtype=torch.float32).to(device)
                     pred_x_at_train = ae_model.decode(z_eval_tensor).cpu().numpy()
 
+                had_fallback = False
                 if x_np is not None and x_np.shape == pred_x_at_train.shape:
                     residuals_x = x_np - pred_x_at_train
                     res_std = np.nan_to_num(np.std(residuals_x, axis=0, keepdims=True), nan=0.0)
                 elif self.resid_std is not None:
                     res_std = self.resid_std
                 else:
+                    had_fallback = True
+                    report_status(
+                        "gam.fit_and_predict",
+                        STATUS_DEGRADED,
+                        "Zero-shot latent GAM missing resid_std and matching x_train; using zero std fallback.",
+                        fallback_used=True,
+                        fallback_reason="missing_resid_std_zero_fallback",
+                        logger_obj=logger,
+                    )
                     res_std = np.zeros((1, mean_pred_x.shape[1]), dtype=np.float32)
                 std_pred_x = np.tile(res_std, (len(t_grid_np), 1))
                 pred_z_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).unsqueeze(0).unsqueeze(2)
+                if not had_fallback:
+                    report_status(
+                        "gam.fit_and_predict",
+                        STATUS_NORMAL,
+                        f"Zero-shot latent GAM prediction completed across {len(t_grid_np)} grid points.",
+                        logger_obj=logger,
+                    )
                 return (
                     mean_pred_x.astype(np.float32),
                     std_pred_x.astype(np.float32),
@@ -277,22 +364,43 @@ class GAMModel(nn.Module):
                 mean_pred_x = predict_b_spline_ridge(t_grid_np, self.W, self.t_knots, degree=self.spline_degree)
                 pred_x_at_train = predict_b_spline_ridge(t_np, self.W, self.t_knots, degree=self.spline_degree)
 
+                idx_map: Optional[List[int]] = None
                 if gene_names is not None and self.gene_names is not None and list(gene_names) != self.gene_names:
-                    idx_map = [self.gene_to_idx[g] for g in gene_names if g in self.gene_to_idx]
-                    if len(idx_map) == len(gene_names):
-                        mean_pred_x = mean_pred_x[:, idx_map]
-                        pred_x_at_train = pred_x_at_train[:, idx_map]
+                    missing_genes = [g for g in gene_names if self.gene_to_idx is None or g not in self.gene_to_idx]
+                    if missing_genes:
+                        report_status(
+                            "gam.fit_and_predict",
+                            STATUS_FAILED,
+                            f"Zero-shot GAM prediction requested {len(missing_genes)} unknown gene(s): {missing_genes[:10]}",
+                            fallback_used=False,
+                            fallback_reason="missing_gene_names_zeroshot",
+                            logger_obj=logger,
+                        )
+                        raise KeyError(
+                            f"Requested gene_names contain gene(s) absent from fitted GAM model: {missing_genes[:10]}"
+                        )
+                    idx_map = [self.gene_to_idx[g] for g in gene_names]
+                    mean_pred_x = mean_pred_x[:, idx_map]
+                    pred_x_at_train = pred_x_at_train[:, idx_map]
 
+                had_fallback = False
                 if x_np is not None and x_np.shape == pred_x_at_train.shape:
                     residuals_x = x_np - pred_x_at_train
                     res_std = np.nan_to_num(np.std(residuals_x, axis=0, keepdims=True), nan=0.0)
                 elif self.resid_std is not None:
                     res_std = self.resid_std
-                    if gene_names is not None and self.gene_names is not None and list(gene_names) != self.gene_names:
-                        idx_map = [self.gene_to_idx[g] for g in gene_names if g in self.gene_to_idx]
-                        if len(idx_map) == len(gene_names):
-                            res_std = res_std[:, idx_map]
+                    if idx_map is not None:
+                        res_std = res_std[:, idx_map]
                 else:
+                    had_fallback = True
+                    report_status(
+                        "gam.fit_and_predict",
+                        STATUS_DEGRADED,
+                        "Zero-shot GAM missing resid_std and matching x_train; using zero std fallback.",
+                        fallback_used=True,
+                        fallback_reason="missing_resid_std_zero_fallback",
+                        logger_obj=logger,
+                    )
                     res_std = np.zeros((1, mean_pred_x.shape[1]), dtype=np.float32)
                 std_pred_x = np.tile(res_std, (len(t_grid_np), 1))
 
@@ -302,23 +410,36 @@ class GAMModel(nn.Module):
                         with torch.no_grad():
                             x_grid_tensor = torch.tensor(mean_pred_x, dtype=torch.float32).to(device)
                             t_grid_tensor = torch.as_tensor(t_grid_np, dtype=torch.float32, device=device).unsqueeze(-1)
-                            try:
-                                mean_pred_z = ae_model.encode(x_grid_tensor, t_grid_tensor)
-                            except TypeError:
-                                mean_pred_z = ae_model.encode(x_grid_tensor)
-                            if isinstance(mean_pred_z, tuple):
-                                mean_pred_z = mean_pred_z[0]
-                            mean_pred_z = mean_pred_z.cpu()
+                            mean_pred_z = self._encode_ae(ae_model, x_grid_tensor, t_grid_tensor).cpu()
                             pred_z_samples = mean_pred_z.unsqueeze(0).unsqueeze(2)
                     except Exception as e:
-                        warnings.warn(f"Failed to encode GAM trajectory into latent space: {e}")
+                        had_fallback = True
+                        report_status(
+                            "gam.encode_latent",
+                            STATUS_DEGRADED,
+                            f"Failed to encode GAM trajectory into latent space: {e}",
+                            fallback_used=True,
+                            fallback_reason="ae_latent_encode_failed",
+                            logger_obj=logger,
+                        )
 
+                if not had_fallback:
+                    report_status(
+                        "gam.fit_and_predict",
+                        STATUS_NORMAL,
+                        f"Zero-shot GAM prediction completed across {mean_pred_x.shape[1]} genes.",
+                        logger_obj=logger,
+                    )
                 return (
                     mean_pred_x.astype(np.float32),
                     std_pred_x.astype(np.float32),
                     pred_x_at_train.astype(np.float32),
                     pred_z_samples,
                 )
+
+        if gene_names is not None:
+            self.gene_names = list(gene_names)
+            self.gene_to_idx = {g: i for i, g in enumerate(self.gene_names)}
 
         n_knots = max(3, self.spline_df)
         alpha = max(0.01, self.smoothing_alpha * 20.0)
@@ -327,13 +448,7 @@ class GAMModel(nn.Module):
             with torch.no_grad():
                 x_tensor = torch.tensor(x_np, dtype=torch.float32).to(device)
                 t_tensor_dev = torch.as_tensor(t_np, dtype=torch.float32, device=device).unsqueeze(-1)
-                try:
-                    z_encoded = ae_model.encode(x_tensor, t_tensor_dev)
-                except TypeError:
-                    z_encoded = ae_model.encode(x_tensor)
-                if isinstance(z_encoded, tuple):
-                    z_encoded = z_encoded[0]
-                z_train = z_encoded.cpu().numpy()
+                z_train = self._encode_ae(ae_model, x_tensor, t_tensor_dev).cpu().numpy()
 
             pred_grid_z, pred_eval_z, _, self.W, self.t_knots, _ = fit_b_spline_ridge(
                 X=z_train,
@@ -357,12 +472,27 @@ class GAMModel(nn.Module):
 
             residuals_x = x_np - pred_x_at_train
             res_std = np.std(residuals_x, axis=0, keepdims=True)
+            if np.isnan(res_std).any():
+                report_status(
+                    "gam.fit_and_predict",
+                    STATUS_DEGRADED,
+                    "Latent GAM residual std contained NaNs; replacing NaNs with 0.0.",
+                    fallback_used=True,
+                    fallback_reason="nan_residual_std",
+                    logger_obj=logger,
+                )
             res_std = np.nan_to_num(res_std, nan=0.0)
             self.resid_std = res_std.astype(np.float32)
             std_pred_x = np.tile(res_std, (len(t_grid_np), 1))
 
             pred_z_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).unsqueeze(0).unsqueeze(2)
             self.fitted = True
+            report_status(
+                "gam.fit_and_predict",
+                STATUS_NORMAL,
+                f"Fitted latent GAM model (n_knots={n_knots}, alpha={alpha:.3f}).",
+                logger_obj=logger,
+            )
             return (
                 mean_pred_x.astype(np.float32),
                 std_pred_x.astype(np.float32),
@@ -385,23 +515,33 @@ class GAMModel(nn.Module):
             )
 
             pred_z_samples = None
+            had_encode_fallback = False
             if ae_model is not None and getattr(ae_model, "encode", None) is not None:
                 try:
                     with torch.no_grad():
                         x_grid_tensor = torch.tensor(mean_pred_x, dtype=torch.float32).to(device)
                         t_grid_tensor = torch.as_tensor(t_grid_np, dtype=torch.float32, device=device).unsqueeze(-1)
-                        try:
-                            mean_pred_z = ae_model.encode(x_grid_tensor, t_grid_tensor)
-                        except TypeError:
-                            mean_pred_z = ae_model.encode(x_grid_tensor)
-                        if isinstance(mean_pred_z, tuple):
-                            mean_pred_z = mean_pred_z[0]
-                        mean_pred_z = mean_pred_z.cpu()
+                        mean_pred_z = self._encode_ae(ae_model, x_grid_tensor, t_grid_tensor).cpu()
                         pred_z_samples = mean_pred_z.unsqueeze(0).unsqueeze(2)
                 except Exception as e:
-                    warnings.warn(f"Failed to encode GAM trajectory into latent space: {e}")
+                    had_encode_fallback = True
+                    report_status(
+                        "gam.encode_latent",
+                        STATUS_DEGRADED,
+                        f"Failed to encode GAM trajectory into latent space: {e}",
+                        fallback_used=True,
+                        fallback_reason="ae_latent_encode_failed",
+                        logger_obj=logger,
+                    )
 
             self.fitted = True
+            if not had_encode_fallback:
+                report_status(
+                    "gam.fit_and_predict",
+                    STATUS_NORMAL,
+                    f"Fitted gene-space GAM model across {mean_pred_x.shape[1]} genes (n_knots={n_knots}, alpha={alpha:.3f}).",
+                    logger_obj=logger,
+                )
             return (
                 mean_pred_x.astype(np.float32),
                 std_pred_x.astype(np.float32),

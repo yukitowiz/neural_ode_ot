@@ -33,7 +33,7 @@ import sys
 # optional imports
 try:
     import yaml
-except Exception:
+except Exception:  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (PyYAML); load_config falls back to JSON/raw text
     yaml = None
 
 RUNS_ROOT_DEFAULT = os.path.join("experiments", "runs")
@@ -57,7 +57,8 @@ def load_config(path):
     with open(path, "r") as fh:
         try:
             return json.load(fh)
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to parse config {path} as JSON ({exc}); returning raw text", file=sys.stderr)
             # as last resort, return raw text
             return fh.read()
 
@@ -72,13 +73,14 @@ def prepare_run_dir(runs_root, name=None, config_path=None):
     if config_path is not None:
         try:
             shutil.copy(config_path, os.path.join(run_dir, os.path.basename(config_path)))
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to copy config {config_path} ({exc}); writing config_copy.txt", file=sys.stderr)
             # fallback: write raw content into config.txt
             try:
                 with open(config_path, "r") as src, open(os.path.join(run_dir, "config_copy.txt"), "w") as dst:
                     dst.write(src.read())
-            except Exception:
-                pass
+            except Exception as exc2:
+                print(f"[STATUS: DEGRADED] Failed to write config_copy.txt from {config_path}: {exc2}", file=sys.stderr)
     return run_dir
 
 
@@ -88,8 +90,8 @@ def snapshot_entry_script(entry_script, out_dir):
         if os.path.exists(entry_script):
             shutil.copy(entry_script, os.path.join(out_dir, os.path.basename(entry_script)))
             return True
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Failed to snapshot entry script {entry_script}: {exc}", file=sys.stderr)
     return False
 
 
@@ -101,14 +103,15 @@ def capture_git_info(out_dir):
         # list of modified/uncommitted files
         diff_files = subprocess.check_output(["git", "status", "--porcelain"], stderr=subprocess.DEVNULL).decode().splitlines()
         info["git_status_porcelain"] = diff_files
-    except Exception:
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Git metadata unavailable: {exc}", file=sys.stderr)
         info["git_head"] = None
         info["git_status_porcelain"] = None
     try:
         with open(os.path.join(out_dir, "git_info.json"), "w") as fh:
             json.dump(info, fh, indent=2)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Failed to write git_info.json: {exc}", file=sys.stderr)
     return info
 
 
@@ -139,9 +142,11 @@ def run_entry_script(entry_script, config_path, out_dir, extra_args=None, timeou
         except subprocess.TimeoutExpired as te:
             # write timeout message
             msg = f"Process timed out after {timeout} seconds\n"
+            print(f"[STATUS: FAILED] {msg.strip()}", file=sys.stderr)
             err_f.write(msg.encode())
             return subprocess.CompletedProcess(cmd, returncode=124)
         except Exception as e:
+            print(f"[STATUS: FAILED] Subprocess execution error: {e}", file=sys.stderr)
             err_f.write(str(e).encode())
             return subprocess.CompletedProcess(cmd, returncode=1)
 
@@ -219,8 +224,8 @@ def main():
                 for L in tail:
                     print(L.rstrip())
                 print("==== end log tail ====\n")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to read {err_log}: {exc}", file=sys.stderr)
         sys.exit(proc.returncode or 1)
 
 

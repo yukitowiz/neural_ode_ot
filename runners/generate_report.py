@@ -1,4 +1,5 @@
 import os
+import sys
 import glob
 import json
 import yaml
@@ -104,7 +105,8 @@ def fetch_gene_summary(gene_symbol):
                 if summary:
                     return summary
         return "No summary available in external database."
-    except Exception:
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] fetch_gene_summary failed for {gene_symbol}: {exc}", file=sys.stderr)
         return ""
 
 
@@ -311,7 +313,7 @@ def generate_report(directories, output_file="model_comparison_report.md"):
                 markers_str = row["Plasticity_Markers"]
                 try:
                     markers = ast.literal_eval(markers_str)
-                except (SyntaxError, ValueError):
+                except (SyntaxError, ValueError):  # NO-SILENT-FALLBACK-EXEMPT: benign literal_eval fallback treating plain string as single marker
                     markers = [markers_str]
 
                 term = row["Top_GO_Term"]

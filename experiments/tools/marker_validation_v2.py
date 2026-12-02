@@ -157,6 +157,7 @@ class DataValidator:
         try:
             ranks = self._parse_summary(summary_path)
         except Exception as e:
+            print(f"[STATUS: DEGRADED] Failed to parse {summary_path}: {e}", file=sys.stderr)
             report.issues.append(f"Failed to parse summary.txt: {str(e)[:100]}")
             self.quality_reports[exp_name] = report
             return report, None
@@ -244,7 +245,7 @@ class DataValidator:
                     rank = int(match.group(2))
                     if 1 <= rank <= TOTAL_GENES_GENOME + 10000:
                         ranks[gene] = rank
-                except ValueError:
+                except ValueError:  # NO-SILENT-FALLBACK-EXEMPT: benign integer-parse guard skipping malformed rank lines
                     continue
 
         return ranks

@@ -11,6 +11,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -52,8 +53,8 @@ def find_latest_metrics(exp_prefix: str, min_mtime: float) -> tuple[Path | None,
                 try:
                     with open(mf, "r") as f:
                         return mf, json.load(f)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[STATUS: DEGRADED] Failed to read metrics {mf}: {exc}", file=sys.stderr)
     return None, {}
 
 
@@ -64,7 +65,8 @@ def update_state(gpu_id: int, exp_name: str, entry: dict) -> None:
     if gpu_state_file.exists():
         try:
             state = json.loads(gpu_state_file.read_text())
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to parse GPU state {gpu_state_file}: {exc}; resetting state", file=sys.stderr)
             state = {}
     state[exp_name] = entry
     gpu_state_file.write_text(json.dumps(state, indent=2))

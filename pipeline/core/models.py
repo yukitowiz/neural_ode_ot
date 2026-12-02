@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 import numpy as np
@@ -16,6 +17,7 @@ from tqdm.auto import tqdm
 
 from pipeline.config import AutoencoderConfig, NodeConfig
 from pipeline.core.ot import inverse_log_age, transform_to_log_age
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_FAILED, report_status
 from .losses import (
     correlation_preservation_loss,
     combined_distribution_matching_loss,
@@ -24,6 +26,8 @@ from .losses import (
     sliced_wasserstein_loss,
     trapping_sindy_penalty,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class RobustCellAutoencoder(nn.Module):
@@ -1120,10 +1124,30 @@ def train_node(
         try:
             mask_df = pd.read_csv(actual_cfg.prior_network_mask_path, index_col=0)
             prior_mask = torch.tensor(mask_df.values, dtype=torch.float32).to(device)
-        except Exception as e:
-            warnings.warn(
-                f"Failed to load prior network mask from {actual_cfg.prior_network_mask_path}: {e}"
+        except FileNotFoundError as e:
+            report_status(
+                "models.train_node",
+                STATUS_FAILED,
+                f"Configured prior_network_mask_path not found: {actual_cfg.prior_network_mask_path}",
+                fallback_used=False,
+                fallback_reason="missing_prior_network_mask",
+                logger_obj=logger,
             )
+            raise FileNotFoundError(
+                f"Configured prior_network_mask_path not found: {actual_cfg.prior_network_mask_path}"
+            ) from e
+        except Exception as e:
+            report_status(
+                "models.train_node",
+                STATUS_FAILED,
+                f"Failed to load prior network mask from {actual_cfg.prior_network_mask_path}: {e}",
+                fallback_used=False,
+                fallback_reason="invalid_prior_network_mask",
+                logger_obj=logger,
+            )
+            raise RuntimeError(
+                f"Failed to load prior network mask from {actual_cfg.prior_network_mask_path}: {e}"
+            ) from e
 
     opt = optim.Adam(params, lr=float(actual_cfg.lr))
     scheduler, warmup_epochs = _build_lr_scheduler(opt, actual_cfg)
@@ -1394,6 +1418,14 @@ def _sample_coupling_indices(
     p_flat = np.asarray(P, dtype=np.float64).ravel()
     p_sum = float(p_flat.sum())
     if p_sum <= 0.0 or not np.isfinite(p_sum):
+        report_status(
+            "models._sample_coupling_indices",
+            STATUS_DEGRADED,
+            f"OT coupling matrix had invalid total mass (p_sum={p_sum}); falling back to uniform sampling.",
+            fallback_used=True,
+            fallback_reason="nonpositive_or_nonfinite_coupling_mass",
+            logger_obj=logger,
+        )
         p_flat = np.full(P.size, 1.0 / max(P.size, 1), dtype=np.float64)
     else:
         p_flat = p_flat / p_sum
@@ -1571,9 +1603,15 @@ def train_flow_matching(
         ).to(device)
 
     if len(couplings) == 0:
-        if return_history:
-            return model, history
-        return model
+        report_status(
+            "models.train_flow_matching",
+            STATUS_FAILED,
+            "train_flow_matching received 0 OT couplings; refusing silent untrained model return.",
+            fallback_used=False,
+            fallback_reason="empty_couplings",
+            logger_obj=logger,
+        )
+        raise ValueError("train_flow_matching received 0 OT couplings; cannot train Flow Matching model.")
 
     batch_size = getattr(cfg, "fm_batch_size", 256)
     sigma_sb = getattr(cfg, "sb_diffusion_scale", 0.05) if is_sb else 0.0

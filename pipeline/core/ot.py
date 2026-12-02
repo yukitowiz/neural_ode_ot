@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import logging
 import warnings
 import numpy as np
 import torch
 from scipy.spatial.distance import cdist
 from scipy.signal import savgol_filter
 import ot
+
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
+
+logger = logging.getLogger(__name__)
 
 
 def transform_to_log_age(
@@ -119,16 +124,37 @@ def _solve_ot_block(
                     a, b, m, sinkhorn_eps, reg_m
                 )
             if not np.all(np.isfinite(p)) or p.sum() <= 1e-12:
+                report_status(
+                    "ot._solve_ot_block",
+                    STATUS_DEGRADED,
+                    "Unbalanced Sinkhorn returned non-finite or zero-sum plan; falling back to balanced Sinkhorn.",
+                    fallback_used=True,
+                    fallback_reason="unbalanced_to_balanced_sinkhorn",
+                    logger_obj=logger,
+                )
                 p = ot.sinkhorn(a, b, m, sinkhorn_eps)
         except Exception as exc:
-            warnings.warn(
-                f"Unbalanced Sinkhorn failed; falling back to balanced Sinkhorn: {exc}"
+            report_status(
+                "ot._solve_ot_block",
+                STATUS_DEGRADED,
+                f"Unbalanced Sinkhorn failed ({exc}); falling back to balanced Sinkhorn.",
+                fallback_used=True,
+                fallback_reason="unbalanced_to_balanced_sinkhorn",
+                logger_obj=logger,
             )
             p = ot.sinkhorn(a, b, m, sinkhorn_eps)
     else:
         p = ot.sinkhorn(a, b, m, sinkhorn_eps)
 
     if not np.all(np.isfinite(p)) or p.sum() <= 1e-12:
+        report_status(
+            "ot._solve_ot_block",
+            STATUS_DEGRADED,
+            "Sinkhorn returned non-finite or zero-sum plan; falling back to uniform outer product np.outer(a, b).",
+            fallback_used=True,
+            fallback_reason="sinkhorn_uniform_outer_product_fallback",
+            logger_obj=logger,
+        )
         p = np.outer(a, b)
     return p.astype(np.float32)
 
@@ -272,6 +298,12 @@ def build_ot_trajectory_highres(
             c_out_np = c_out_np[:max_cells]
         c_out = torch.tensor(c_out_np, dtype=torch.float32)
 
+    report_status(
+        "ot.build_ot_trajectory_highres",
+        STATUS_NORMAL,
+        f"Built high-res OT trajectory: shape={ot_np.shape}, bins={n_bins}, multi_cond={has_multi_cond}, time_space={time_space}.",
+        logger_obj=logger,
+    )
     return (
         torch.tensor(ot_np, dtype=torch.float32),
         torch.tensor(np.asarray(t_binned, dtype=np.float32)),
@@ -348,6 +380,7 @@ def compute_binned_ot_couplings(
         all_labels = np.concatenate([cb.argmax(axis=-1) for cb in c_binned])
         has_multi_cond = len(np.unique(all_labels)) > 1
 
+    had_cross_region_fallback = False
     for i in range(n_bins - 1):
         z1, z2 = z_binned[i], z_binned[i + 1]
         t1, t2 = t_binned[i], t_binned[i + 1]
@@ -369,6 +402,15 @@ def compute_binned_ot_couplings(
                 weight_r = float(len(idx1)) / max(len(z1), 1)
                 p[np.ix_(idx1, idx2)] = p_r * weight_r
             if p.sum() <= 1e-12:
+                had_cross_region_fallback = True
+                report_status(
+                    "ot.compute_binned_ot_couplings",
+                    STATUS_DEGRADED,
+                    f"Bin transition {i}->{i + 1} had 0 shared-region OT mass; falling back to unconditioned cross-region OT coupling.",
+                    fallback_used=True,
+                    fallback_reason="cross_region_block_ot_fallback",
+                    logger_obj=logger,
+                )
                 p = _solve_ot_block(z1, z2, sinkhorn_eps, unbalanced, reg_m)
         else:
             p = _solve_ot_block(z1, z2, sinkhorn_eps, unbalanced, reg_m)
@@ -404,6 +446,13 @@ def compute_binned_ot_couplings(
                         (z1_r, z2_r, t_r1, t_r2, p_r, c1_r, c2_r)
                     )
 
+    if not had_cross_region_fallback:
+        report_status(
+            "ot.compute_binned_ot_couplings",
+            STATUS_NORMAL,
+            f"Computed {len(couplings)} OT couplings across {n_bins} bins (multi_cond={has_multi_cond}, time_space={time_space}).",
+            logger_obj=logger,
+        )
     return couplings, t_binned
 
 

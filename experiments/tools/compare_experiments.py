@@ -142,12 +142,14 @@ def diff_text_files(a_path: str, b_path: str, n_lines: int = 400) -> str:
     try:
         with open(a_path, "r", errors="ignore") as fa:
             a_lines = fa.readlines()
-    except Exception:
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Failed to read {a_path}: {exc}", file=sys.stderr)
         a_lines = [f"(failed to read {a_path})\n"]
     try:
         with open(b_path, "r", errors="ignore") as fb:
             b_lines = fb.readlines()
-    except Exception:
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Failed to read {b_path}: {exc}", file=sys.stderr)
         b_lines = [f"(failed to read {b_path})\n"]
     diff = difflib.unified_diff(a_lines, b_lines, fromfile=a_path, tofile=b_path, n=n_lines)
     return "".join(diff)

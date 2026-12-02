@@ -11,28 +11,36 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import pickle
 
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    STATUS_SKIPPED,
+    report_status,
+)
+
 logger = logging.getLogger(__name__)
 
 try:
     import scanpy as sc
-except Exception:
+except ImportError:  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (scanpy); checked at use sites
     sc = None
 
 try:
     import gseapy as gp
-except Exception:
+except ImportError:  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (gseapy); run_go_enrichment reports STATUS_SKIPPED if None
     gp = None
 
 try:
     import decoupler as dc
-except Exception:
+except ImportError:  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (decoupler); run_decoupler_ulm reports STATUS_SKIPPED if None
     dc = None
 
 try:
     from dask.distributed import Client, LocalCluster
     from arboreto.algo import grnboost2
     from arboreto.utils import load_tf_names as arboreto_load_tf_names
-except Exception:
+except ImportError:  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (dask/arboreto); checked in load_tf_names and run_full_grn_inference
     Client = None
     LocalCluster = None
     grnboost2 = None
@@ -47,9 +55,23 @@ def load_tf_names(path: str) -> List[str]:
     """Load TF list from plain text file (one TF symbol per line)."""
     if arboreto_load_tf_names is not None:
         try:
-            return arboreto_load_tf_names(path)
+            names = arboreto_load_tf_names(path)
+            report_status(
+                "grn.load_tf_names",
+                STATUS_NORMAL,
+                f"Loaded {len(names)} TF names from '{path}' via arboreto.",
+                logger_obj=logger,
+            )
+            return names
         except Exception as e:
-            logger.debug(f"arboreto_load_tf_names failed: {e}")
+            report_status(
+                "grn.load_tf_names",
+                STATUS_DEGRADED,
+                f"arboreto_load_tf_names failed ({e}); falling back to plain-text line parser.",
+                fallback_used=True,
+                fallback_reason="arboreto_load_tf_names_failed",
+                logger_obj=logger,
+            )
     # Fallback
     names = []
     with open(path, "r", encoding="utf-8") as fh:
@@ -58,6 +80,12 @@ def load_tf_names(path: str) -> List[str]:
             if not s:
                 continue
             names.append(s.split()[0])
+    report_status(
+        "grn.load_tf_names",
+        STATUS_NORMAL,
+        f"Loaded {len(names)} TF names from '{path}' via plain-text parser.",
+        logger_obj=logger,
+    )
     return names
 
 
@@ -70,7 +98,14 @@ def run_go_enrichment(
     """
     _ensure_dir(out_dir)
     if gp is None:
-        logger.warning("gseapy not available; skipping GO enrichment")
+        report_status(
+            "grn.run_go_enrichment",
+            STATUS_SKIPPED,
+            "gseapy not available; skipping GO enrichment.",
+            fallback_used=False,
+            fallback_reason="gseapy_unavailable",
+            logger_obj=logger,
+        )
         return None
     if gene_sets is None:
         gene_sets = "GO_Biological_Process_2021"
@@ -103,10 +138,31 @@ def run_go_enrichment(
                 cutoff=0.3,
                 top_terms=30,
             )
-        except Exception:
-            logger.error(f"gseapy plotting failed:\n{traceback.format_exc()}")
+        except Exception as plot_err:
+            report_status(
+                "grn.run_go_enrichment",
+                STATUS_DEGRADED,
+                f"gseapy plotting failed: {plot_err}",
+                fallback_used=True,
+                fallback_reason="gseapy_plot_failed",
+                logger_obj=logger,
+            )
+        report_status(
+            "grn.run_go_enrichment",
+            STATUS_NORMAL,
+            f"Completed GO enrichment for {len(gene_list)} genes ({len(res)} terms).",
+            logger_obj=logger,
+        )
         return res
-    except Exception:
+    except Exception as err:
+        report_status(
+            "grn.run_go_enrichment",
+            STATUS_DEGRADED,
+            f"gseapy enrichr failed: {err}",
+            fallback_used=True,
+            fallback_reason="gseapy_enrichr_failed",
+            logger_obj=logger,
+        )
         logger.error(f"gseapy enrichr failed:\n{traceback.format_exc()}")
         return None
 
@@ -126,7 +182,14 @@ def run_decoupler_ulm(
     """
     _ensure_dir(out_dir)
     if dc is None:
-        logger.warning("decoupler not available; skipping decoupler analysis")
+        report_status(
+            "grn.run_decoupler_ulm",
+            STATUS_SKIPPED,
+            "decoupler not available; skipping decoupler analysis.",
+            fallback_used=False,
+            fallback_reason="decoupler_unavailable",
+            logger_obj=logger,
+        )
         return None
     try:
         # Fetch network
@@ -139,16 +202,11 @@ def run_decoupler_ulm(
 
         # Run ULM. Force return of activities matrix.
         if hasattr(adata, "X"):
-            # It's an AnnData. Decoupler expects 'mat' to be AnnData and returns a tuple (acts, pvals) if return_format is not specified in older versions, or updates inplace.
-            # We explicitly pass the DataFrame to avoid inplace updates and ensure we get a DF back.
-            try:
-                expr_df = pd.DataFrame(
-                    adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X,
-                    index=adata.obs_names,
-                    columns=adata.var_names,
-                )
-            except Exception:
-                expr_df = adata  # Fallback
+            expr_df = pd.DataFrame(
+                adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X,
+                index=adata.obs_names,
+                columns=adata.var_names,
+            )
         else:
             expr_df = adata
 
@@ -166,14 +224,28 @@ def run_decoupler_ulm(
             tf_acts.to_csv(
                 os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv")
             )
-            return tf_acts
+            out_df = tf_acts
         else:
-            acts_df = pd.DataFrame(tf_acts)
-            acts_df.to_csv(
+            out_df = pd.DataFrame(tf_acts)
+            out_df.to_csv(
                 os.path.join(out_dir, f"decoupler_ulm_{net_source}_activities.csv")
             )
-            return acts_df
-    except Exception:
+        report_status(
+            "grn.run_decoupler_ulm",
+            STATUS_NORMAL,
+            f"Completed decoupler ULM ({net_source}) activity inference shape={out_df.shape}.",
+            logger_obj=logger,
+        )
+        return out_df
+    except Exception as err:
+        report_status(
+            "grn.run_decoupler_ulm",
+            STATUS_DEGRADED,
+            f"decoupler analysis ({net_source}) failed: {err}",
+            fallback_used=True,
+            fallback_reason="decoupler_ulm_failed",
+            logger_obj=logger,
+        )
         logger.error(
             f"decoupler analysis ({net_source}) failed:\n{traceback.format_exc()}"
         )
@@ -198,7 +270,14 @@ def run_full_grn_inference(
     """
     _ensure_dir(out_dir)
     if Client is None or grnboost2 is None:
-        warnings.warn("Dask/Arboreto not available; skipping GRN inference")
+        report_status(
+            "grn.run_full_grn_inference",
+            STATUS_SKIPPED,
+            "Dask/Arboreto not available; skipping GRN inference.",
+            fallback_used=False,
+            fallback_reason="dask_arboreto_unavailable",
+            logger_obj=logger,
+        )
         return None
 
     # Prepare expression DataFrame (cells x genes)
@@ -207,7 +286,15 @@ def run_full_grn_inference(
         if hasattr(expr, "toarray"):
             expr = expr.toarray()
         expr_df = pd.DataFrame(expr, index=adata.obs_names, columns=adata.var_names)
-    except Exception:
+    except Exception as err:
+        report_status(
+            "grn.run_full_grn_inference",
+            STATUS_FAILED,
+            f"Failed to construct expression DataFrame: {err}",
+            fallback_used=False,
+            fallback_reason="invalid_expression_matrix",
+            logger_obj=logger,
+        )
         logger.error(
             f"Failed to construct expression DataFrame:\n{traceback.format_exc()}"
         )
@@ -218,8 +305,13 @@ def run_full_grn_inference(
     valid_tfs = [tf for tf in tfs if tf in expr_df.columns]
 
     if not valid_tfs:
-        logger.warning(
-            "No TFs from provided list found in expression matrix; skipping GRN inference"
+        report_status(
+            "grn.run_full_grn_inference",
+            STATUS_SKIPPED,
+            "No TFs from provided list found in expression matrix; skipping GRN inference.",
+            fallback_used=False,
+            fallback_reason="no_valid_tfs_in_expression",
+            logger_obj=logger,
         )
         return None
 
@@ -229,7 +321,15 @@ def run_full_grn_inference(
     try:
         cluster = LocalCluster(**(client_kwargs or {}))
         client = Client(cluster)
-    except Exception:
+    except Exception as err:
+        report_status(
+            "grn.run_full_grn_inference",
+            STATUS_FAILED,
+            f"Failed to start Dask LocalCluster: {err}",
+            fallback_used=False,
+            fallback_reason="dask_cluster_failed",
+            logger_obj=logger,
+        )
         logger.error(f"Failed to start Dask LocalCluster:\n{traceback.format_exc()}")
         return None
 
@@ -245,11 +345,19 @@ def run_full_grn_inference(
         network_df.to_csv(network_csv, index=False)
 
         # Filter high-confidence edges by importance quantile
-        try:
-            threshold = network_df["importance"].quantile(importance_quantile)
-            high_conf = network_df[network_df["importance"] > threshold]
-        except Exception:
-            high_conf = network_df
+        if "importance" not in network_df.columns:
+            msg = f"GRNBoost2 output missing 'importance' column (columns={list(network_df.columns)})."
+            report_status(
+                "grn.run_full_grn_inference",
+                STATUS_FAILED,
+                msg,
+                fallback_used=False,
+                fallback_reason="missing_importance_column",
+                logger_obj=logger,
+            )
+            raise KeyError(msg)
+        threshold = network_df["importance"].quantile(importance_quantile)
+        high_conf = network_df[network_df["importance"] > threshold]
 
         high_conf_csv = os.path.join(out_dir, "grn_network_high_conf.csv")
         high_conf.to_csv(high_conf_csv, index=False)
@@ -301,8 +409,14 @@ def run_full_grn_inference(
             plt.savefig(os.path.join(out_dir, "grn_top_hub_subnetwork.png"), dpi=300)
             plt.close()
         except Exception as e:
-            logger.debug(f"Plotting GRN top hub subnetwork failed: {e}")
+            logger.warning(f"Plotting GRN top hub subnetwork failed: {e}")
 
+        report_status(
+            "grn.run_full_grn_inference",
+            STATUS_NORMAL,
+            f"Completed GRNBoost2 inference: {len(network_df)} total edges, {len(high_conf)} high-confidence edges.",
+            logger_obj=logger,
+        )
         return {
             "network_df": network_df,
             "high_conf_network": high_conf,
@@ -316,4 +430,4 @@ def run_full_grn_inference(
             if cluster is not None:
                 cluster.close()
         except Exception as e:
-            logger.debug(f"Failed to close dask client/cluster: {e}")
+            logger.warning(f"Failed to close dask client/cluster: {e}")

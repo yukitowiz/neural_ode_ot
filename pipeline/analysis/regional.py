@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import inspect
 import itertools
+import logging
 from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
@@ -8,6 +10,26 @@ import pandas as pd
 import seaborn as sns
 import torch
 from torchdiffeq import odeint
+
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
+
+logger = logging.getLogger(__name__)
+
+
+def _accepts_parameter(fn, name: str, min_positional: int | None = None) -> bool:
+    sig = inspect.signature(fn)
+    if name in sig.parameters:
+        return True
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        return True
+    if min_positional is not None:
+        pos = [
+            p for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+        return has_varargs or len(pos) >= min_positional
+    return False
 
 
 def _evaluate_vf(
@@ -18,17 +40,17 @@ def _evaluate_vf(
 ) -> torch.Tensor:
     """Evaluate vector field handling branched, conditioned, and unconditioned models."""
     if hasattr(vf_model, "branch_vfs"):
-        try:
+        if _accepts_parameter(vf_model.forward, "condition"):
             return vf_model(t, z, condition=condition, branch_idx=0)
-        except TypeError:
-            return vf_model(t, z, branch_idx=0)
+        return vf_model(t, z, branch_idx=0)
     elif getattr(vf_model, "condition_dim", None) is not None:
+        if condition is None:
+            raise ValueError(f"{type(vf_model).__name__} requires non-None condition tensor.")
         return vf_model(t, z, condition)
     else:
-        try:
-            return vf_model(t, z)
-        except TypeError:
+        if condition is not None and _accepts_parameter(vf_model.forward, "condition", min_positional=3):
             return vf_model(t, z, condition)
+        return vf_model(t, z)
 
 
 def _decode_ae(
@@ -41,28 +63,27 @@ def _decode_ae(
         getattr(ae_model, "condition_dim", None) is not None
         or "Conditioned" in type(ae_model).__name__
     )
-    if is_cond and condition is not None:
+    accepts_cond = _accepts_parameter(ae_model.decode, "condition", min_positional=2)
+    if is_cond:
+        if condition is None:
+            raise ValueError(f"Conditioned AE {type(ae_model).__name__} requires non-None condition tensor.")
+        if not accepts_cond:
+            raise TypeError(f"Conditioned AE {type(ae_model).__name__}.decode does not accept a condition argument.")
         c_exp = (
             condition.expand(z.shape[0], -1)
             if (condition.dim() == 2 and condition.shape[0] != z.shape[0])
             else condition
         )
-        try:
-            return ae_model.decode(z, c_exp)
-        except TypeError:
-            pass
+        return ae_model.decode(z, c_exp)
 
-    try:
-        return ae_model.decode(z)
-    except TypeError:
-        if condition is not None:
-            c_exp = (
-                condition.expand(z.shape[0], -1)
-                if (condition.dim() == 2 and condition.shape[0] != z.shape[0])
-                else condition
-            )
-            return ae_model.decode(z, c_exp)
-        return ae_model.decode(z)
+    if condition is not None and accepts_cond:
+        c_exp = (
+            condition.expand(z.shape[0], -1)
+            if (condition.dim() == 2 and condition.shape[0] != z.shape[0])
+            else condition
+        )
+        return ae_model.decode(z, c_exp)
+    return ae_model.decode(z)
 
 
 def generate_regional_trajectories(
@@ -117,6 +138,12 @@ def generate_regional_trajectories(
             x_np = x_hat.detach().cpu().numpy()
             regional_trajectories[cat] = x_np
 
+    report_status(
+        "regional.generate_regional_trajectories",
+        STATUS_NORMAL,
+        f"Generated regional trajectories for {len(regional_trajectories)} categories: {list(regional_trajectories.keys())}.",
+        logger_obj=logger,
+    )
     return regional_trajectories
 
 

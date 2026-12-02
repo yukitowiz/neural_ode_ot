@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
+
 logger = logging.getLogger(__name__)
 
 
@@ -67,6 +69,7 @@ def compute_pathway_activity_trajectories(
     gene_to_idx = {g: i for i, g in enumerate(gene_names)}
 
     results = {}
+    unmatched_pathways: list[str] = []
     for p_name, p_info in pathways.items():
         p_genes = p_info.get("genes", [])
         matched_indices = [
@@ -75,12 +78,19 @@ def compute_pathway_activity_trajectories(
         coverage_ratio = len(matched_indices) / max(len(p_genes), 1)
 
         if len(matched_indices) == 0:
-            logger.warning(
-                f"No matching genes found for pathway {p_name} in expression space."
+            unmatched_pathways.append(p_name)
+            report_status(
+                "pathway_plasticity.activity",
+                STATUS_DEGRADED,
+                f"0 matching genes found for pathway '{p_name}' in expression space.",
+                fallback_used=True,
+                fallback_reason="no_pathway_genes_matched",
+                logger_obj=logger,
             )
             mean_traj = np.zeros(T)
             std_traj = np.zeros(T)
             norm_activity = np.zeros(T)
+            p_status = "NO_GENES_MATCHED"
         else:
             sub_traj = traj_2d[:, matched_indices]
             mean_traj = np.mean(sub_traj, axis=1)
@@ -90,6 +100,7 @@ def compute_pathway_activity_trajectories(
                 norm_activity = (mean_traj - t_min) / (t_max - t_min)
             else:
                 norm_activity = np.zeros(T)
+            p_status = STATUS_NORMAL
 
         results[p_name] = {
             "title": p_info.get("title", p_name),
@@ -101,7 +112,16 @@ def compute_pathway_activity_trajectories(
             "mean_trajectory": mean_traj,
             "std_trajectory": std_traj,
             "norm_activity": norm_activity,
+            "status": p_status,
         }
+
+    if not unmatched_pathways:
+        report_status(
+            "pathway_plasticity.activity",
+            STATUS_NORMAL,
+            f"Computed pathway activity trajectories cleanly across {len(results)} pathways.",
+            logger_obj=logger,
+        )
 
     return results
 
@@ -127,6 +147,7 @@ def compute_pathway_kinematics(
     gene_to_idx = {g: i for i, g in enumerate(gene_names)}
 
     results = {}
+    unmatched_pathways: list[str] = []
     for p_name, p_info in pathways.items():
         p_genes = p_info.get("genes", [])
         matched_indices = [
@@ -134,13 +155,24 @@ def compute_pathway_kinematics(
         ]
 
         if len(matched_indices) == 0:
+            unmatched_pathways.append(p_name)
+            report_status(
+                "pathway_plasticity.kinematics",
+                STATUS_DEGRADED,
+                f"0 genes matched for pathway '{p_name}'; setting peak ages and slope to NaN.",
+                fallback_used=True,
+                fallback_reason="no_pathway_genes_matched",
+                logger_obj=logger,
+            )
             results[p_name] = {
                 "mean_velocity": np.zeros(len(t_grid)),
                 "mean_acceleration": np.zeros(len(t_grid)),
-                "peak_velocity_age": float(t_grid[0]),
-                "peak_acceleration_age": float(t_grid[0]),
+                "peak_velocity_age": float("nan"),
+                "peak_acceleration_age": float("nan"),
                 "turning_points": [],
-                "aging_slope_adult": 0.0,
+                "aging_slope_adult": float("nan"),
+                "matched_genes_count": 0,
+                "status": "NO_GENES_MATCHED",
             }
             continue
 
@@ -176,7 +208,17 @@ def compute_pathway_kinematics(
             "peak_acceleration_age": peak_a_age,
             "turning_points": turning_points,
             "aging_slope_adult": aging_slope,
+            "matched_genes_count": len(matched_indices),
+            "status": STATUS_NORMAL,
         }
+
+    if not unmatched_pathways:
+        report_status(
+            "pathway_plasticity.kinematics",
+            STATUS_NORMAL,
+            f"Computed pathway kinematics cleanly across {len(results)} pathways.",
+            logger_obj=logger,
+        )
 
     return results
 
@@ -602,11 +644,20 @@ def evaluate_neuroplasticity_consistency_and_novelty(
     )
 
     # 3. SINDy Concordance
-    if sindy_matrix is not None:
+    sindy_evaluated = sindy_matrix is not None
+    if sindy_evaluated:
         sindy_eval = evaluate_sindy_kegg_sign_concordance(
             sindy_matrix, gene_names, expected_interactions
         )
     else:
+        report_status(
+            "pathway_plasticity.eval",
+            STATUS_DEGRADED,
+            "sindy_matrix=None; SINDy KEGG sign concordance skipped (not evaluated).",
+            fallback_used=False,
+            fallback_reason="sindy_matrix_not_provided",
+            logger_obj=logger,
+        )
         sindy_eval = {
             "concordance_rate": np.nan,
             "concordant_count": 0,
@@ -617,30 +668,57 @@ def evaluate_neuroplasticity_consistency_and_novelty(
         }
 
     # 4. Regional Profile
-    if regional_trajectories:
+    regional_evaluated = bool(regional_trajectories)
+    if regional_evaluated:
         regional_eval = evaluate_regional_plasticity_profile(
             regional_trajectories, gene_names, pathways
         )
     else:
+        report_status(
+            "pathway_plasticity.eval",
+            STATUS_DEGRADED,
+            "regional_trajectories not provided; regional plasticity profile skipped (not evaluated).",
+            fallback_used=False,
+            fallback_reason="regional_trajectories_not_provided",
+            logger_obj=logger,
+        )
         regional_eval = {"regional_pathway_scores": {}, "hypotheses_validation": {}}
 
     # 5. Bifurcation Drivers
-    if branch_0_traj is not None and branch_1_traj is not None:
+    bifurcation_evaluated = branch_0_traj is not None and branch_1_traj is not None
+    if bifurcation_evaluated:
         df_bif_genes, bif_pathways = identify_plasticity_bifurcation_drivers(
             branch_0_traj, branch_1_traj, gene_names, pathways, t_grid
         )
     else:
+        report_status(
+            "pathway_plasticity.eval",
+            STATUS_DEGRADED,
+            "branch_0_traj/branch_1_traj not provided; bifurcation driver evaluation skipped.",
+            fallback_used=False,
+            fallback_reason="bifurcation_trajectories_not_provided",
+            logger_obj=logger,
+        )
         df_bif_genes = pd.DataFrame()
         bif_pathways = {}
 
     # 6. Novel Discovery Partners
-    if discovery_df is not None and not discovery_df.empty:
+    discovery_evaluated = discovery_df is not None and not discovery_df.empty
+    if discovery_evaluated:
         df_novel = discover_novel_plasticity_partners(discovery_df, pathways)
     else:
+        report_status(
+            "pathway_plasticity.eval",
+            STATUS_DEGRADED,
+            "discovery_df missing or empty; novel plasticity partner discovery skipped.",
+            fallback_used=False,
+            fallback_reason="discovery_df_not_provided",
+            logger_obj=logger,
+        )
         df_novel = pd.DataFrame()
 
     # Aggregate metrics
-    metrics_dict = {
+    metrics_dict: dict[str, Any] = {
         "cascade_ordering_score": float(
             cascade_eval.get('temporal_precedence_rate', np.nan)
         ),
@@ -650,6 +728,10 @@ def evaluate_neuroplasticity_consistency_and_novelty(
         ),
         "sindy_concordant_count": int(sindy_eval.get('concordant_count', 0)),
         "novel_plasticity_pairs_found": int(len(df_novel)),
+        "sindy_evaluated": sindy_evaluated,
+        "regional_evaluated": regional_evaluated,
+        "bifurcation_evaluated": bifurcation_evaluated,
+        "discovery_evaluated": discovery_evaluated,
     }
 
     for p_name, p_res in act_results.items():

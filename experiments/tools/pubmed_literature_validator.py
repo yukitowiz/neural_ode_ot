@@ -40,14 +40,14 @@ from typing import Dict, List, Optional, Tuple, Any
 try:
     # Prefer built-in dataclasses (Python 3.7+)
     from dataclasses import dataclass, asdict  # type: ignore
-except Exception:
+except Exception:  # NO-SILENT-FALLBACK-EXEMPT: deferred stdlib/backport dataclasses import fallback
     # Fallbacks for older Python or missing backport:
     # 1) Try the dataclasses backport package if installed
     try:
         import dataclasses as _dataclasses_backport  # type: ignore
         dataclass = _dataclasses_backport.dataclass
         asdict = _dataclasses_backport.asdict
-    except Exception:
+    except Exception:  # NO-SILENT-FALLBACK-EXEMPT: deferred minimal dataclass fallback when backport unavailable
         # 2) Minimal graceful fallback: no-op dataclass decorator and simple asdict
         # This keeps the script runnable in constrained environments but provides
         # only basic functionality (attributes will be converted via __dict__).
@@ -454,7 +454,7 @@ def calculate_relevance(papers: List[Dict], search_type: str) -> float:
                 score += 0.2
             elif year >= 2010:
                 score += 0.1
-        except:
+        except (TypeError, ValueError):  # NO-SILENT-FALLBACK-EXEMPT: benign integer year-parse guard for optional recency score bonus
             pass
 
         # Journal scoring (heuristic: neuroscience journals)

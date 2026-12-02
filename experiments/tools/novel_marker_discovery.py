@@ -229,7 +229,7 @@ def extract_sindy_genes(run_dir: str) -> Set[str]:
             matches = re.findall(r'\(([A-Za-z0-9._-]+)\)', content)
             genes.update(matches)
         except Exception as e:
-            pass
+            print(f"[STATUS: DEGRADED] Failed to read SINDy file {sindy_file}: {e}", file=sys.stderr)
 
     return genes
 

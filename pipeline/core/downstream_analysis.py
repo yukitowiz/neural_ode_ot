@@ -12,12 +12,19 @@ from experiments.tools.go_enrichment_analyzer import (
     generate_enrichment_csv,
     plot_enrichment_barplot,
 )
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    report_status,
+)
 
 
 def run_downstream_analysis(
     results_dir: str,
     adata_path: str | None = "./data/brain_aging_integrated_filtered.h5ad",
     var_names: list[str] | None = None,
+    allow_dummy_gene_names: bool = False,
 ):
     logger = logging.getLogger("DownstreamAnalysis")
     logger.setLevel(logging.INFO)
@@ -29,8 +36,15 @@ def run_downstream_analysis(
     kinematics_dir = os.path.join(results_dir, "plots", "kinematics")
     pkl_files = glob.glob(os.path.join(kinematics_dir, "cluster_labels_dyn_*.pkl"))
     if not pkl_files:
-        logger.error(f"No cluster labels found in {kinematics_dir}.")
-        return
+        report_status(
+            "downstream_analysis.run_downstream_analysis",
+            STATUS_FAILED,
+            f"No cluster labels found in {kinematics_dir}.",
+            fallback_used=False,
+            fallback_reason="missing_cluster_labels",
+            logger_obj=logger,
+        )
+        raise FileNotFoundError(f"No cluster labels found in {kinematics_dir}.")
 
     with open(pkl_files[0], "rb") as f:
         cluster_labels = pickle.load(f)
@@ -38,6 +52,7 @@ def run_downstream_analysis(
     n_genes = len(cluster_labels)
 
     # Resolve gene_names
+    used_dummy_names = False
     if var_names is not None:
         gene_names = np.asarray(var_names).tolist()
     elif adata_path is not None and os.path.exists(adata_path):
@@ -46,18 +61,83 @@ def run_downstream_analysis(
             adata = sc.read_h5ad(adata_path)
             gene_names = np.asarray(adata.var_names.values).tolist()
         except Exception as e:
-            logger.warning(f"Failed to read {adata_path}: {e}, falling back to dummy gene names.")
+            if not allow_dummy_gene_names:
+                report_status(
+                    "downstream_analysis.run_downstream_analysis",
+                    STATUS_FAILED,
+                    f"Failed to read {adata_path}: {e}",
+                    fallback_used=False,
+                    fallback_reason="adata_read_failed",
+                    logger_obj=logger,
+                )
+                raise RuntimeError(f"Failed to read gene names from {adata_path}: {e}") from e
+            used_dummy_names = True
+            report_status(
+                "downstream_analysis.run_downstream_analysis",
+                STATUS_DEGRADED,
+                f"Failed to read {adata_path} ({e}); falling back to dummy Gene_0..Gene_{n_genes - 1} names (explicit opt-in).",
+                fallback_used=True,
+                fallback_reason="dummy_gene_names_fallback",
+                logger_obj=logger,
+            )
             gene_names = [f"Gene_{i}" for i in range(n_genes)]
     else:
-        logger.warning(
-            f"No var_names provided and adata_path '{adata_path}' does not exist, falling back to dummy gene names."
+        if not allow_dummy_gene_names:
+            report_status(
+                "downstream_analysis.run_downstream_analysis",
+                STATUS_FAILED,
+                f"No var_names provided and adata_path '{adata_path}' does not exist; refusing dummy Gene_i fallback.",
+                fallback_used=False,
+                fallback_reason="missing_gene_names",
+                logger_obj=logger,
+            )
+            raise FileNotFoundError(
+                f"No var_names provided and adata_path '{adata_path}' does not exist. "
+                "Pass allow_dummy_gene_names=True to explicitly use dummy Gene_0..Gene_N names."
+            )
+        used_dummy_names = True
+        report_status(
+            "downstream_analysis.run_downstream_analysis",
+            STATUS_DEGRADED,
+            f"No var_names provided and adata_path '{adata_path}' does not exist; falling back to dummy Gene_0..Gene_{n_genes - 1} names (explicit opt-in).",
+            fallback_used=True,
+            fallback_reason="dummy_gene_names_fallback",
+            logger_obj=logger,
         )
         gene_names = [f"Gene_{i}" for i in range(n_genes)]
 
     if len(gene_names) > n_genes:
         gene_names = gene_names[:n_genes]
     elif len(gene_names) < n_genes:
+        if not allow_dummy_gene_names:
+            msg = f"gene_names length ({len(gene_names)}) < n_genes ({n_genes}); refusing dummy Gene_i padding."
+            report_status(
+                "downstream_analysis.run_downstream_analysis",
+                STATUS_FAILED,
+                msg,
+                fallback_used=False,
+                fallback_reason="insufficient_gene_names",
+                logger_obj=logger,
+            )
+            raise ValueError(msg)
+        used_dummy_names = True
+        report_status(
+            "downstream_analysis.run_downstream_analysis",
+            STATUS_DEGRADED,
+            f"gene_names length ({len(gene_names)}) < n_genes ({n_genes}); padding with dummy Gene_i names.",
+            fallback_used=True,
+            fallback_reason="dummy_gene_names_padding",
+            logger_obj=logger,
+        )
         gene_names = gene_names + [f"Gene_{i}" for i in range(len(gene_names), n_genes)]
+
+    if not used_dummy_names:
+        report_status(
+            "downstream_analysis.run_downstream_analysis",
+            STATUS_NORMAL,
+            f"Resolved {len(gene_names)} real gene names for {n_genes} clustered genes.",
+            logger_obj=logger,
+        )
 
     # 2. Load plasticity markers
     markers_file = "./data/known_plasticity_markers.json"

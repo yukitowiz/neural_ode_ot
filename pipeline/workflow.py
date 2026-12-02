@@ -105,6 +105,13 @@ from pipeline.models.gam import GAMModel
 from pipeline.models.nature2026 import Nature2026Model, DreamletModel
 from pipeline.utils import Logger
 from pipeline.utils.mlflow_logger import MLflowTracker
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    STATUS_SKIPPED,
+    report_status,
+)
 from scipy.interpolate import interp1d
 from sklearn.metrics.pairwise import pairwise_distances
 from pipeline.visualization import plot_umap_kinematic_clusters, plot_causal_network
@@ -755,12 +762,32 @@ class NeuralODEPipeline:
         # Condition encoding (if configured)
         conditions_train = None
         conditions_test = None
-        if (
+        deconv_cfg_pre = getattr(self.cfg, "deconv", None)
+        deconv_mode_pre = (
+            str(getattr(deconv_cfg_pre, "mode", "none") or "none").lower().strip()
+            if (deconv_cfg_pre is not None and getattr(deconv_cfg_pre, "enabled", False))
+            else "none"
+        )
+        cond_requested = bool(
             getattr(self.cfg.ae, "use_condition", False)
             or getattr(self.cfg.node, "use_condition", False)
-        ) and getattr(self.cfg.node, "condition_columns", None):
+        )
+        if cond_requested and getattr(self.cfg.node, "condition_columns", None):
             cond_cols = list(self.cfg.node.condition_columns)
-            if all(col in adata_train.obs.columns for col in cond_cols):
+            missing_cols = [col for col in cond_cols if col not in adata_train.obs.columns]
+            if missing_cols:
+                report_status(
+                    "workflow.condition_encoding",
+                    STATUS_FAILED,
+                    f"Configured condition_columns missing from adata_train.obs: {missing_cols}",
+                    fallback_used=False,
+                    fallback_reason="missing_condition_columns",
+                    logger_obj=self.logger,
+                )
+                raise KeyError(
+                    f"Configured condition_columns missing from adata_train.obs: {missing_cols}"
+                )
+            if True:
                 enc = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
 
                 # If we are doing regional zero-shot inference, we MUST fit the encoder on the FULL dataset
@@ -817,8 +844,27 @@ class NeuralODEPipeline:
                 conditions_test = torch.tensor(
                     enc.transform(test_cond_df), dtype=torch.float32
                 )
+        elif cond_requested and deconv_mode_pre != "condition_proportions":
+            report_status(
+                "workflow.condition_encoding",
+                STATUS_FAILED,
+                "use_condition=True but node.condition_columns is empty or unset.",
+                fallback_used=False,
+                fallback_reason="missing_condition_columns_config",
+                logger_obj=self.logger,
+            )
+            raise ValueError(
+                "use_condition=True requires node.condition_columns (or deconv.mode='condition_proportions')."
+            )
 
         # Initialize pipeline state variables explicitly to prevent variable scope bugs and silent skips
+        stage_statuses: Dict[str, Any] = {}
+        fallbacks_used: List[Dict[str, Any]] = []
+        prep_status_info = getattr(adata_train, "uns", {}).get("preprocessing_status", None)
+        if isinstance(prep_status_info, dict):
+            stage_statuses["data_loading"] = prep_status_info
+            if prep_status_info.get("status") == STATUS_DEGRADED:
+                fallbacks_used.append({"stage": "data_loading", **prep_status_info})
         ae_model: Optional[Any] = None
         node_model: Optional[Any] = None
         metrics: Dict[str, Any] = {}
@@ -863,40 +909,73 @@ class NeuralODEPipeline:
         if self.cfg.tca.enabled:
             self.logger.info("Running TCA (Tensor Composition Analysis)")
             if not self.cfg.tca.w_prop_path:
-                self.logger.warning(
-                    "TCA enabled but w_prop_path not provided. Skipping TCA."
+                rec = report_status(
+                    "workflow.tca",
+                    STATUS_FAILED,
+                    "tca.enabled=True but tca.w_prop_path not provided.",
+                    fallback_used=False,
+                    fallback_reason="missing_tca_w_prop_path",
+                    logger_obj=self.logger,
                 )
-            else:
-                try:
-                    # TCA expects Genes x Samples
-                    X_data = adata_train.X
-                    if hasattr(X_data, "toarray"):
-                        X_data = X_data.toarray()
-                    X_bulk = pd.DataFrame(
-                        X_data.T,
-                        index=adata_train.var_names,
-                        columns=adata_train.obs_names,
-                    )
-                    W_prop = pd.read_csv(self.cfg.tca.w_prop_path, index_col=0)
+                stage_statuses["tca"] = rec
+                raise ValueError("tca.enabled=True requires tca.w_prop_path.")
+            try:
+                # TCA expects Genes x Samples
+                X_data = adata_train.X
+                if hasattr(X_data, "toarray"):
+                    X_data = X_data.toarray()
+                X_bulk = pd.DataFrame(
+                    X_data.T,
+                    index=adata_train.var_names,
+                    columns=adata_train.obs_names,
+                )
+                W_prop = pd.read_csv(self.cfg.tca.w_prop_path, index_col=0)
 
-                    z_ct_df = run_tca_analysis(
-                        X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type
-                    )
+                z_ct_df = run_tca_analysis(
+                    X_bulk, W_prop, target_cell_type=self.cfg.tca.target_cell_type
+                )
 
-                    if isinstance(z_ct_df, pd.DataFrame):
-                        # Update training data with cell-type specific profile
-                        # Need to transpose back to Samples x Genes
-                        new_x = torch.tensor(z_ct_df.values.T, dtype=torch.float32)
-                        x_train = new_x
-                        # Also update adata for var_names consistency
-                        adata_train = ad.AnnData(
-                            X=new_x.numpy(), obs=adata_train.obs, var=adata_train.var
-                        )
-                        self.logger.info(
-                            f"Updated training data with TCA results (Target: {self.cfg.tca.target_cell_type})"
-                        )
-                except Exception as e:
-                    self.logger.warning(f"TCA integration failed: {e}")
+                tca_status = (
+                    z_ct_df.attrs.get("tca_status", STATUS_NORMAL)
+                    if hasattr(z_ct_df, "attrs")
+                    else STATUS_NORMAL
+                )
+                if tca_status != STATUS_NORMAL:
+                    rec = report_status(
+                        "workflow.tca",
+                        tca_status,
+                        f"TCA completed in non-normal state ({tca_status}).",
+                        fallback_used=(tca_status == STATUS_DEGRADED),
+                        fallback_reason=z_ct_df.attrs.get("fallback_reason") if hasattr(z_ct_df, "attrs") else None,
+                        logger_obj=self.logger,
+                    )
+                    stage_statuses["tca"] = rec
+                    if rec["fallback_used"]:
+                        fallbacks_used.append(rec)
+                elif isinstance(z_ct_df, pd.DataFrame):
+                    new_x = torch.tensor(z_ct_df.values.T, dtype=torch.float32)
+                    x_train = new_x
+                    adata_train = ad.AnnData(
+                        X=new_x.numpy(), obs=adata_train.obs, var=adata_train.var
+                    )
+                    rec = report_status(
+                        "workflow.tca",
+                        STATUS_NORMAL,
+                        f"Updated training data with TCA results (Target: {self.cfg.tca.target_cell_type})",
+                        logger_obj=self.logger,
+                    )
+                    stage_statuses["tca"] = rec
+            except Exception as e:
+                rec = report_status(
+                    "workflow.tca",
+                    STATUS_FAILED,
+                    f"TCA integration failed: {e}",
+                    fallback_used=False,
+                    fallback_reason="tca_integration_failed",
+                    logger_obj=self.logger,
+                )
+                stage_statuses["tca"] = rec
+                raise
 
         # --- Pillar B: Native Cell-Type Proportion Residualization / Conditioning ---
         deconv_cfg = getattr(self.cfg, "deconv", None)
@@ -926,7 +1005,20 @@ class NeuralODEPipeline:
             )
             custom_markers = None
             marker_json_p = getattr(deconv_cfg, "marker_json_path", None)
-            if marker_json_p and os.path.exists(marker_json_p):
+            if marker_json_p:
+                if not os.path.exists(marker_json_p):
+                    rec = report_status(
+                        "workflow.deconvolution",
+                        STATUS_FAILED,
+                        f"Configured deconv.marker_json_path not found: {marker_json_p}",
+                        fallback_used=False,
+                        fallback_reason="missing_marker_json_path",
+                        logger_obj=self.logger,
+                    )
+                    stage_statuses["deconvolution"] = rec
+                    raise FileNotFoundError(
+                        f"Configured deconv.marker_json_path not found: {marker_json_p}"
+                    )
                 with open(marker_json_p, "r", encoding="utf-8") as mf:
                     custom_markers = json.load(mf)
 
@@ -1005,6 +1097,12 @@ class NeuralODEPipeline:
                 self.logger.info(
                     f"Conditioned model augmented with {len(ct_names)} cell-type proportions (total cond_dim={conditions_train.shape[1]})"
                 )
+            stage_statuses["deconvolution"] = report_status(
+                "workflow.deconvolution",
+                STATUS_NORMAL,
+                f"Completed cell-type deconvolution (mode={deconv_mode}, cell_types={len(ct_names)}).",
+                logger_obj=self.logger,
+            )
 
         checkpoint_dir = os.path.join(out_dir, "checkpoints")
         Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
@@ -1250,7 +1348,28 @@ class NeuralODEPipeline:
                         torch.load(ae_pt, map_location=self.cfg.device, weights_only=False)
                     )
                 else:
-                    self.logger.warning(f"Could not find {ae_pt}")
+                    if getattr(self.cfg.stages, "run_inference", True):
+                        rec = report_status(
+                            "workflow.load_checkpoint",
+                            STATUS_FAILED,
+                            f"Required AE checkpoint not found for run_inference=True: {ae_pt}",
+                            fallback_used=False,
+                            fallback_reason="missing_ae_checkpoint",
+                            logger_obj=self.logger,
+                        )
+                        stage_statuses["checkpoint_ae"] = rec
+                        raise FileNotFoundError(
+                            f"Could not find AE checkpoint '{ae_pt}' with train_models=False and run_inference=True."
+                        )
+                    rec = report_status(
+                        "workflow.load_checkpoint",
+                        STATUS_DEGRADED,
+                        f"AE checkpoint not found at {ae_pt} (run_inference=False).",
+                        fallback_used=False,
+                        fallback_reason="missing_ae_checkpoint",
+                        logger_obj=self.logger,
+                    )
+                    stage_statuses["checkpoint_ae"] = rec
                 ae_model.to(self.cfg.device)
                 ae_model.eval()
 
@@ -1303,8 +1422,17 @@ class NeuralODEPipeline:
                             sd_peek = torch.load(node_pt, map_location=self.cfg.device, weights_only=False)
                             if isinstance(sd_peek, dict) and "_t_min_ref" in sd_peek:
                                 saved_t_min = float(sd_peek["_t_min_ref"].item())
-                        except Exception:
-                            pass
+                        except Exception as peek_err:
+                            rec = report_status(
+                                "workflow.load_checkpoint",
+                                STATUS_DEGRADED,
+                                f"Failed to inspect _t_min_ref from {node_pt} ({peek_err}); using t_train.min()={saved_t_min:.3f}.",
+                                fallback_used=True,
+                                fallback_reason="node_ckpt_peek_failed",
+                                logger_obj=self.logger,
+                            )
+                            stage_statuses["node_ckpt_peek"] = rec
+                            fallbacks_used.append(rec)
                     log_off = float(getattr(self.cfg.node, "log_time_offset", 1.0))
                     b_init_arr, _ = transform_to_log_age(
                         np.array([float(self.cfg.node.branch_age)]),
@@ -1380,7 +1508,28 @@ class NeuralODEPipeline:
                             sd[k] = v
                 node_model.load_state_dict(sd)
             else:
-                self.logger.warning(f"Could not find {node_pt}")
+                if getattr(self.cfg.stages, "run_inference", True):
+                    rec = report_status(
+                        "workflow.load_checkpoint",
+                        STATUS_FAILED,
+                        f"Required NODE checkpoint not found for run_inference=True: {node_pt}",
+                        fallback_used=False,
+                        fallback_reason="missing_node_checkpoint",
+                        logger_obj=self.logger,
+                    )
+                    stage_statuses["checkpoint_node"] = rec
+                    raise FileNotFoundError(
+                        f"Could not find NODE checkpoint '{node_pt}' with train_models=False and run_inference=True."
+                    )
+                rec = report_status(
+                    "workflow.load_checkpoint",
+                    STATUS_DEGRADED,
+                    f"NODE checkpoint not found at {node_pt} (run_inference=False).",
+                    fallback_used=False,
+                    fallback_reason="missing_node_checkpoint",
+                    logger_obj=self.logger,
+                )
+                stage_statuses["checkpoint_node"] = rec
             node_model.to(self.cfg.device)
             node_model.eval()
 
@@ -1899,7 +2048,16 @@ class NeuralODEPipeline:
                     t_obs=t_train_np,
                     num_bins=num_eval_bins,
                 )
-                metrics.update(binned_metrics)
+                binned_status = binned_metrics.get("status", STATUS_NORMAL)
+                stage_statuses["binned_metrics"] = {"status": binned_status}
+                if binned_status != STATUS_NORMAL:
+                    fallbacks_used.append({"stage": "binned_metrics", "status": binned_status})
+                binned_numeric = {
+                    k: float(v)
+                    for k, v in binned_metrics.items()
+                    if isinstance(v, (int, float, np.number)) and not isinstance(v, bool)
+                }
+                metrics.update(binned_numeric)
                 f_interp_eval = f_interp
 
                 # Compute branch-specific and 2-branch mixture metrics if branched
@@ -1907,7 +2065,7 @@ class NeuralODEPipeline:
                     # Preserve individual Branch 0 metrics before updating population mixture metrics
                     metrics["branch0_emd"] = float(metrics["emd"])
                     metrics.update({f"branch0_{k}": v for k, v in traj_metrics.items()})
-                    metrics.update({f"branch0_{k}": v for k, v in binned_metrics.items()})
+                    metrics.update({f"branch0_{k}": v for k, v in binned_numeric.items()})
 
                     branch_div = np.linalg.norm(mean_pred_x - mean_b1_np, axis=1)
                     metrics["branch_divergence_mean"] = float(np.mean(branch_div))
@@ -1953,8 +2111,13 @@ class NeuralODEPipeline:
                         t_obs=t_train_np,
                         num_bins=num_eval_bins,
                     )
+                    binned_b1_numeric = {
+                        k: float(v)
+                        for k, v in binned_b1_metrics.items()
+                        if isinstance(v, (int, float, np.number)) and not isinstance(v, bool)
+                    }
                     metrics.update({f"branch1_{k}": v for k, v in traj_b1_metrics.items()})
-                    metrics.update({f"branch1_{k}": v for k, v in binned_b1_metrics.items()})
+                    metrics.update({f"branch1_{k}": v for k, v in binned_b1_numeric.items()})
 
                     # 2-branch mixture population trajectory (50/50 bifurcation ensemble)
                     mean_pred_x_mix = 0.5 * (mean_pred_x + mean_b1_np)
@@ -1972,11 +2135,16 @@ class NeuralODEPipeline:
                         t_obs=t_train_np,
                         num_bins=num_eval_bins,
                     )
+                    mix_binned_numeric = {
+                        k: float(v)
+                        for k, v in mix_binned_metrics.items()
+                        if isinstance(v, (int, float, np.number)) and not isinstance(v, bool)
+                    }
                     metrics.update({f"mixture_{k}": v for k, v in mix_traj_metrics.items()})
-                    metrics.update({f"mixture_{k}": v for k, v in mix_binned_metrics.items()})
+                    metrics.update({f"mixture_{k}": v for k, v in mix_binned_numeric.items()})
                     # Set primary population summary metrics to the 2-branch mixture for fair comparison
                     metrics.update(mix_traj_metrics)
-                    metrics.update(mix_binned_metrics)
+                    metrics.update(mix_binned_numeric)
                     f_interp_eval = f_interp_mix
 
                     if pred_x_node_b1_np is not None and pred_x_node is not None:
@@ -2312,7 +2480,16 @@ class NeuralODEPipeline:
                         json.dump(metrics, fh, indent=2, default=str)
                     self.logger.info("Saved metrics.json")
             except Exception as e:
-                self.logger.debug(f"Saving metrics.json failed: {e}")
+                report_status(
+                    "workflow.save_metrics",
+                    STATUS_FAILED,
+                    f"Saving metrics.json failed: {e}",
+                    fallback_used=False,
+                    fallback_reason="metrics_json_write_failed",
+                    logger_obj=self.logger,
+                )
+                self.logger.error(f"Saving metrics.json failed: {e}")
+                raise
 
             # Plot trajectory dynamics quality dashboard
             try:
@@ -2910,9 +3087,17 @@ class NeuralODEPipeline:
                             f"UMAP plot saved to {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_{distance}.png and {kinematics_dir}/kinematic_supervised_umap_{target_name}_{method_name}_overlay_{distance}.png"
                         )
             if cluster_labels_dyn is None:
-                self.logger.warning(
-                    f"No clustering match found for target_name='{self.cfg.target_name}', using default single cluster"
+                valid_targets = sorted(target_trajectories.keys())
+                rec = report_status(
+                    "workflow.clustering",
+                    STATUS_DEGRADED,
+                    f"No clustering match found for target_name='{self.cfg.target_name}' (available={valid_targets}); falling back to default single cluster.",
+                    fallback_used=True,
+                    fallback_reason="unmatched_target_name_single_cluster",
+                    logger_obj=self.logger,
                 )
+                stage_statuses["clustering_target_name"] = rec
+                fallbacks_used.append(rec)
                 cluster_labels_dyn = np.zeros(x_traj.shape[0], dtype=int)
                 plot_trajectory = x_traj
 
@@ -2988,7 +3173,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_with_violin failed for cluster {i}: {e}"
                         )
                     try:
@@ -3003,7 +3188,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_with_boxplot failed for cluster {i}: {e}"
                         )
                     try:
@@ -3018,7 +3203,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_scatter_overlay failed for cluster {i}: {e}"
                         )
 
@@ -3035,7 +3220,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_with_violin_unified_yaxis failed for cluster {i}: {e}"
                         )
                     try:
@@ -3050,7 +3235,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_with_boxplot_unified_yaxis failed for cluster {i}: {e}"
                         )
                     try:
@@ -3065,7 +3250,7 @@ class NeuralODEPipeline:
                             n_top=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_top_trajectories_scatter_unified_yaxis failed for cluster {i}: {e}"
                         )
 
@@ -3082,7 +3267,7 @@ class NeuralODEPipeline:
                             n_genes_per_image=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_markers_multi_gene_violin failed for cluster {i}: {e}"
                         )
                     try:
@@ -3097,7 +3282,7 @@ class NeuralODEPipeline:
                             n_genes_per_image=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_markers_multi_gene_boxplot failed for cluster {i}: {e}"
                         )
                     try:
@@ -3112,7 +3297,7 @@ class NeuralODEPipeline:
                             n_genes_per_image=self.cfg.plots.top_n_markers,
                         )
                     except Exception as e:
-                        self.logger.debug(
+                        self.logger.warning(
                             f"plot_cluster_markers_multi_gene_scatter failed for cluster {i}: {e}"
                         )
                 except Exception as e:
@@ -3676,7 +3861,7 @@ class NeuralODEPipeline:
                                         if os.path.exists(go_sum_path):
                                             tracker.log_artifact(go_sum_path)
                                     except Exception as e:
-                                        self.logger.debug(
+                                        self.logger.warning(
                                             f"GO summary barplot failed: {e}"
                                         )
                                     try:
@@ -4466,7 +4651,18 @@ class NeuralODEPipeline:
                             gene_names=list(plast_genes),
                             pathways=kegg_data["pathways"],
                         )
-                    metrics.update({k_r: float(v_r) for k_r, v_r in ret.items()})
+                    ret_numeric = {
+                        k_r: float(v_r)
+                        for k_r, v_r in ret.items()
+                        if isinstance(v_r, (int, float, np.number)) and not isinstance(v_r, bool)
+                    }
+                    metrics.update(ret_numeric)
+                    stage_statuses["intrinsic_plasticity_retention"] = {
+                        "status": ret.get("status", STATUS_NORMAL),
+                        "retention_eval_mode": ret.get("retention_eval_mode"),
+                    }
+                    if ret.get("status") != STATUS_NORMAL:
+                        fallbacks_used.append({"stage": "intrinsic_plasticity_retention", **stage_statuses["intrinsic_plasticity_retention"]})
                     self.logger.info(f"Pillar B intrinsic retention metrics: {ret}")
 
                 # ---------------- Pillar C: regulatory prior enrichment audit ----------------
@@ -4497,7 +4693,47 @@ class NeuralODEPipeline:
                             )
                             res_s["n_active_genes"] = float(len(active))
                             audit_out["sindy"] = res_s
-                            metrics.update({f"sindy_{k_a}": float(v_a) for k_a, v_a in res_s.items()})
+                            metrics.update({
+                                f"sindy_{k_a}": float(v_a)
+                                for k_a, v_a in res_s.items()
+                                if isinstance(v_a, (int, float, np.number)) and not isinstance(v_a, bool)
+                            })
+                            stage_statuses["prior_enrichment_sindy"] = {
+                                "status": res_s.get("status"),
+                                "fallback_used": res_s.get("fallback_used"),
+                                "prior_mode": res_s.get("prior_mode"),
+                            }
+                            if res_s.get("fallback_used"):
+                                fallbacks_used.append({"stage": "prior_enrichment_sindy", **stage_statuses["prior_enrichment_sindy"]})
+                        else:
+                            rec_s_skip = report_status(
+                                "workflow.prior_enrichment_sindy",
+                                STATUS_SKIPPED,
+                                f"SINDy matrix had only {len(active)} active genes (<3 required); skipping enrichment.",
+                                fallback_used=False,
+                                fallback_reason="too_few_active_genes",
+                                logger_obj=self.logger,
+                            )
+                            audit_out["sindy"] = {
+                                "status": "SKIPPED_TOO_FEW_ACTIVE_GENES",
+                                "n_active_genes": int(len(active)),
+                                "detail": rec_s_skip["detail"],
+                            }
+                            stage_statuses["prior_enrichment_sindy"] = audit_out["sindy"]
+                    else:
+                        rec_s_none = report_status(
+                            "workflow.prior_enrichment_sindy",
+                            STATUS_SKIPPED,
+                            "plast_sindy_mat is None; SINDy prior enrichment skipped.",
+                            fallback_used=False,
+                            fallback_reason="missing_sindy_matrix",
+                            logger_obj=self.logger,
+                        )
+                        audit_out["sindy"] = {
+                            "status": "SKIPPED_NO_SINDY_MATRIX",
+                            "detail": rec_s_none["detail"],
+                        }
+                        stage_statuses["prior_enrichment_sindy"] = audit_out["sindy"]
                     if g_mat is not None and granger_selected_names is not None:
                         # Granger convention: [i, j] = p-value that gene j Granger-causes gene i
                         # -> transpose to driver(row) -> target(col).
@@ -4512,13 +4748,24 @@ class NeuralODEPipeline:
                             n_permutations=int(self.cfg.grn.prior_permutations),
                         )
                         audit_out["granger"] = res_g
-                        metrics.update({f"granger_{k_a}": float(v_a) for k_a, v_a in res_g.items()})
+                        metrics.update({
+                            f"granger_{k_a}": float(v_a)
+                            for k_a, v_a in res_g.items()
+                            if isinstance(v_a, (int, float, np.number)) and not isinstance(v_a, bool)
+                        })
+                        stage_statuses["prior_enrichment_granger"] = {
+                            "status": res_g.get("status"),
+                            "fallback_used": res_g.get("fallback_used"),
+                            "prior_mode": res_g.get("prior_mode"),
+                        }
+                        if res_g.get("fallback_used"):
+                            fallbacks_used.append({"stage": "prior_enrichment_granger", **stage_statuses["prior_enrichment_granger"]})
                     with open(
                         os.path.join(out_dir, "regulatory_prior_enrichment_audit.json"),
                         "w",
                         encoding="utf-8",
                     ) as fa:
-                        json.dump(audit_out, fa, indent=2, default=float)
+                        json.dump(audit_out, fa, indent=2, default=str)
                     self.logger.info(f"Pillar C prior enrichment audit: {audit_out}")
 
                 # ---------------- Pillar C: in-silico TF clamp perturbation ----------------
@@ -4565,9 +4812,21 @@ class NeuralODEPipeline:
                     pd.DataFrame(pert_res["ranking"]).to_csv(
                         os.path.join(out_dir, "insilico_tf_perturbation_ranking.csv"), index=False
                     )
-                    metrics.update(
-                        {k_q: float(v_q) for k_q, v_q in pert_res["summary_metrics"].items()}
-                    )
+                    metrics.update({
+                        k_q: float(v_q)
+                        for k_q, v_q in pert_res["summary_metrics"].items()
+                        if isinstance(v_q, (int, float, np.number)) and not isinstance(v_q, bool)
+                    })
+                    stage_statuses["insilico_perturbation"] = {
+                        "status": pert_res.get("status", STATUS_NORMAL),
+                        "fallback_used": bool(pert_res.get("fallback_used", False)),
+                        "fallback_reason": pert_res.get("fallback_reason"),
+                        "candidate_selection_mode": pert_res.get("candidate_selection_mode"),
+                        "rejuvenation_metric_mode": pert_res.get("rejuvenation_metric_mode"),
+                        "cohort_fallbacks": pert_res.get("cohort_fallbacks", []),
+                    }
+                    if pert_res.get("fallback_used"):
+                        fallbacks_used.append({"stage": "insilico_perturbation", **stage_statuses["insilico_perturbation"]})
                     self.logger.info(f"Pillar C in-silico perturbation: {pert_res['summary_metrics']}")
 
                 # Persist downstream metrics so metrics.json is complete on disk
@@ -4640,6 +4899,27 @@ class NeuralODEPipeline:
         except Exception as e:
             self.logger.error(f"Downstream Analysis script failed: {e}", exc_info=True)
 
+        overall_status = STATUS_DEGRADED if fallbacks_used else STATUS_NORMAL
+        status_summary = {
+            "overall_status": overall_status,
+            "n_fallbacks_used": len(fallbacks_used),
+            "fallbacks_used": fallbacks_used,
+            "stage_statuses": stage_statuses,
+        }
+        try:
+            with open(os.path.join(out_dir, "stage_status_summary.json"), "w", encoding="utf-8") as fs:
+                json.dump(status_summary, fs, indent=2, default=str)
+        except Exception as status_err:
+            self.logger.error(f"Failed to save stage_status_summary.json: {status_err}")
+        report_status(
+            "workflow.run",
+            overall_status,
+            f"Pipeline finished (fallbacks_used={len(fallbacks_used)}).",
+            fallback_used=bool(fallbacks_used),
+            fallback_reason=("pipeline_fallbacks_triggered" if fallbacks_used else None),
+            logger_obj=self.logger,
+        )
+
         tracker.end_run()
         plt.close("all")
         return {
@@ -4653,4 +4933,6 @@ class NeuralODEPipeline:
             "pred_x_node": pred_x_node,
             "cluster_labels": cluster_labels_dyn,
             "binn_results": binn_results,
+            "stage_statuses": stage_statuses,
+            "fallbacks_used": fallbacks_used,
         }

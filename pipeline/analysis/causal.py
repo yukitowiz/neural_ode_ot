@@ -4,7 +4,7 @@ import numpy as np
 
 try:
     from statsmodels.tsa.stattools import grangercausalitytests
-except ImportError as exc:
+except ImportError as exc:  # NO-SILENT-FALLBACK-EXEMPT: optional dependency deferred ImportError raised in granger_causality_matrix
     grangercausalitytests = None
     _GRANGER_IMPORT_ERROR = exc
 

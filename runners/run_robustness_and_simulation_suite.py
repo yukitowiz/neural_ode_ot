@@ -36,7 +36,8 @@ def load_state() -> dict:
         try:
             with open(STATE_FILE, "r") as f:
                 return json.load(f)
-        except Exception:
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to load state file {STATE_FILE}: {exc}", file=sys.stderr)
             return {}
     return {}
 
@@ -130,8 +131,8 @@ def find_latest_metrics(exp_prefix: str, min_mtime: float) -> tuple[Path | None,
                 try:
                     with open(mf, "r") as f:
                         return mf, json.load(f)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[STATUS: DEGRADED] Failed to read metrics {mf}: {exc}", file=sys.stderr)
     return None, {}
 
 

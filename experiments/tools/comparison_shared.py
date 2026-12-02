@@ -38,7 +38,7 @@ from sklearn.preprocessing import StandardScaler
 
 try:
     import yaml
-except Exception:  # pragma: no cover
+except Exception:  # pragma: no cover  # NO-SILENT-FALLBACK-EXEMPT: deferred optional import (PyYAML); falls back to _simple_yaml_load
     yaml = None
 
 
@@ -86,8 +86,8 @@ def snapshot_code_and_git(out_dir: str, entry_script_path: Optional[str] = None)
     if entry_script_path is not None and os.path.exists(entry_script_path):
         try:
             shutil.copy(entry_script_path, os.path.join(out_dir, os.path.basename(entry_script_path)))
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to snapshot entry script {entry_script_path}: {exc}", file=sys.stderr)
 
     try:
         git_head = subprocess.check_output(
@@ -100,7 +100,8 @@ def snapshot_code_and_git(out_dir: str, entry_script_path: Optional[str] = None)
         ).decode().splitlines()
         info["git_head"] = git_head
         info["git_status_porcelain"] = git_status
-    except Exception:
+    except Exception as exc:
+        print(f"[STATUS: DEGRADED] Git metadata unavailable: {exc}", file=sys.stderr)
         info["git_head"] = None
         info["git_status_porcelain"] = None
 
@@ -125,7 +126,7 @@ def _parse_scalar(value: str) -> Any:
         if "." in value or "e" in value.lower():
             return float(value)
         return int(value)
-    except Exception:
+    except Exception:  # NO-SILENT-FALLBACK-EXEMPT: benign scalar parser probing numeric types before string fallback
         pass
     if (value.startswith("'") and value.endswith("'")) or (value.startswith('"') and value.endswith('"')):
         return value[1:-1]
@@ -657,8 +658,8 @@ def prepare_run_dir(runs_root: str, name: Optional[str] = None, config_path: Opt
     if config_path is not None:
         try:
             shutil.copy(config_path, os.path.join(run_dir, os.path.basename(config_path)))
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[STATUS: DEGRADED] Failed to copy config {config_path} into {run_dir}: {exc}", file=sys.stderr)
 
     return run_dir
 

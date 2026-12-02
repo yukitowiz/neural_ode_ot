@@ -14,6 +14,12 @@ import torch
 import matplotlib.pyplot as plt
 
 from pipeline.config import DataConfig
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    report_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +53,24 @@ def load_brainspan(data_dir):
                 return float(age_str.replace(" mos", "")) / 12
             if "yrs" in age_str:
                 return float(age_str.replace(" yrs", ""))
-            print(f"[WARNING] parse_age: Unrecognized age format '{age_str}', default to 0.0")
-        except ValueError as ve:
-            print(f"[WARNING] parse_age: Error parsing '{age_str}': {ve}")
-        return 0.0
+            report_status(
+                "data.load_brainspan.parse_age",
+                STATUS_DEGRADED,
+                f"Unrecognized BrainSpan age format '{age_str}'; returning NaN.",
+                fallback_used=True,
+                fallback_reason="unrecognized_age_format",
+                logger_obj=logger,
+            )
+        except (ValueError, TypeError) as ve:
+            report_status(
+                "data.load_brainspan.parse_age",
+                STATUS_DEGRADED,
+                f"Error parsing BrainSpan age '{age_str}': {ve}; returning NaN.",
+                fallback_used=True,
+                fallback_reason="age_parse_error",
+                logger_obj=logger,
+            )
+        return np.nan
 
     obs["age_numerical"] = obs["age"].apply(parse_age)
     obs.index = (
@@ -95,7 +115,15 @@ def load_gtex(gtex_expr_path, sample_meta_path, subject_meta_path):
         try:
             start, end = map(int, str(age_str).split("-"))
             return (start + end) / 2.0
-        except ValueError:
+        except (ValueError, TypeError) as ve:
+            report_status(
+                "data.load_gtex.parse_age",
+                STATUS_DEGRADED,
+                f"Error parsing GTEx age range '{age_str}': {ve}; returning NaN.",
+                fallback_used=True,
+                fallback_reason="age_parse_error",
+                logger_obj=logger,
+            )
             return np.nan
 
     obs["age_numerical"] = obs["age_range"].apply(parse_age)
@@ -257,18 +285,40 @@ def filter_low_variance_genes(x: torch.Tensor | np.ndarray, percentile: float = 
 def filter_protein_coding_genes(
     adata, hgnc_protein_coding_file="data/protein-coding_gene.txt"
 ):
+    if not hgnc_protein_coding_file or not os.path.exists(hgnc_protein_coding_file):
+        report_status(
+            "data.filter_protein_coding_genes",
+            STATUS_FAILED,
+            f"Protein-coding gene filter file not found: '{hgnc_protein_coding_file}'.",
+            fallback_used=False,
+            fallback_reason="missing_protein_coding_file",
+            logger_obj=logger,
+        )
+        raise FileNotFoundError(
+            f"Protein-coding gene filter file not found: '{hgnc_protein_coding_file}'."
+        )
     try:
         hgnc_df = pd.read_csv(hgnc_protein_coding_file, sep="\t", dtype=str)
         protein_coding_genes = set(hgnc_df["symbol"].dropna())
         valid_genes = [g for g in adata.var_names if g in protein_coding_genes]
         adata_filtered = adata[:, valid_genes].copy()
-        print(f"Filtered to protein-coding genes. New shape: {adata_filtered.shape}")
+        report_status(
+            "data.filter_protein_coding_genes",
+            STATUS_NORMAL,
+            f"Filtered to protein-coding genes ({adata.n_vars} -> {adata_filtered.n_vars}).",
+            logger_obj=logger,
+        )
         return adata_filtered
     except Exception as e:
-        print(
-            f"Warning: Failed to filter protein coding genes. Proceeding without filtering. Error: {e}"
+        report_status(
+            "data.filter_protein_coding_genes",
+            STATUS_FAILED,
+            f"Failed to filter protein coding genes from '{hgnc_protein_coding_file}': {e}",
+            fallback_used=False,
+            fallback_reason="protein_coding_filter_error",
+            logger_obj=logger,
         )
-        return adata
+        raise
 
 
 def evaluate_combat_artifacts(adata_pre, adata_post, suffix, cfg):
@@ -320,6 +370,8 @@ def load_data(cfg: DataConfig):
     all_path = Path(cfg.gtex_all_h5ad)
 
     filtered_brain_path = Path(cfg.h5ad_path)
+    preprocessing_warnings: list[str] = []
+    preprocessing_cached = False
 
     # データが存在しない場合は新規作成
     if not all_path.exists() or not brain_path.exists():
@@ -328,6 +380,7 @@ def load_data(cfg: DataConfig):
 
     # すでにフィルタリング済み（ComBat+低分散除外等）のファイルが存在する場合はそれを読み込む
     if filtered_brain_path.exists():
+        preprocessing_cached = True
         print(f"Loading previously filtered dataset from {filtered_brain_path}")
         adata_brain = ad.read_h5ad(str(filtered_brain_path))
         
@@ -561,7 +614,16 @@ def load_data(cfg: DataConfig):
 
             except Exception as e:
                 traceback.print_exc()
-                print(f"Failed exact post-correction eval: {e}")
+                msg = f"Failed exact post-correction eval: {e}"
+                preprocessing_warnings.append(msg)
+                report_status(
+                    "data.load_data.combat_eval",
+                    STATUS_DEGRADED,
+                    msg,
+                    fallback_used=True,
+                    fallback_reason="combat_eval_failed",
+                    logger_obj=logger,
+                )
 
         # 2. Z-score スケーリング (外れ値クリップ込み)
         sc.pp.scale(adata_brain, max_value=cfg.scale_max_value)
@@ -676,6 +738,23 @@ def load_data(cfg: DataConfig):
         else:
             x_tr_sc = x_full[train_mask]
             x_te_sc = x_full[test_mask]
+
+    prep_status = STATUS_DEGRADED if preprocessing_warnings else STATUS_NORMAL
+    prep_record = {
+        "status": prep_status,
+        "cached": preprocessing_cached,
+        "warnings": preprocessing_warnings,
+    }
+    adata_train.uns["preprocessing_status"] = prep_record
+    adata_test.uns["preprocessing_status"] = prep_record
+    report_status(
+        "data.load_data",
+        prep_status,
+        f"Loaded data (cached={preprocessing_cached}): train={x_tr_sc.shape}, test={x_te_sc.shape}",
+        fallback_used=bool(preprocessing_warnings),
+        fallback_reason=("combat_eval_failed" if preprocessing_warnings else None),
+        logger_obj=logger,
+    )
 
     # --- Tensor 変換 ---
     age_col = getattr(cfg, "age_column", "age_numerical")

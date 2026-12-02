@@ -10,6 +10,7 @@ from scipy.stats import spearmanr, wasserstein_distance
 
 from pipeline.core.evaluation import compute_binned_trajectory_metrics
 from pipeline.core.ot import _compute_smart_age_bins
+from pipeline.utils.status import STATUS_DEGRADED, STATUS_NORMAL, report_status
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,24 @@ def _safe_interp1d(
     t_t = np.asarray(t_target, dtype=np.float64).ravel()
 
     if len(t_g) == 0:
+        report_status(
+            "ablation_splits._safe_interp1d",
+            STATUS_DEGRADED,
+            "Empty t_grid (len=0); returning zero-filled interpolation fallback.",
+            fallback_used=True,
+            fallback_reason="empty_t_grid",
+            logger_obj=logger,
+        )
         return np.zeros((len(t_t), y_g.shape[-1]), dtype=np.float64)
     if len(t_g) == 1:
+        report_status(
+            "ablation_splits._safe_interp1d",
+            STATUS_DEGRADED,
+            "Single-point t_grid (len=1); repeating constant prediction across t_target.",
+            fallback_used=True,
+            fallback_reason="singleton_t_grid",
+            logger_obj=logger,
+        )
         return np.repeat(y_g[:1], len(t_t), axis=0)
 
     order = np.argsort(t_g)
@@ -156,6 +173,14 @@ def compute_ablation_test_mask(
     """
     n_samples = len(obs)
     if n_samples == 0:
+        report_status(
+            "ablation_splits.compute_ablation_test_mask",
+            STATUS_DEGRADED,
+            "Empty obs DataFrame (n_samples=0); returning empty test mask.",
+            fallback_used=True,
+            fallback_reason="empty_obs",
+            logger_obj=logger,
+        )
         return np.zeros(0, dtype=bool), {
             "split_strategy": (split_strategy or "none").lower().strip(),
             "n_train_samples": 0,
@@ -163,6 +188,7 @@ def compute_ablation_test_mask(
             "n_train_donors": 0,
             "n_test_donors": 0,
             "donor_overlap_count": 0,
+            "status": STATUS_DEGRADED,
         }
 
     # Resolve numerical ages
@@ -175,6 +201,7 @@ def compute_ablation_test_mask(
 
     strategy = (split_strategy or "none").lower().strip()
     test_mask = np.zeros(n_samples, dtype=bool)
+    split_degraded_reason: str | None = None
 
     if strategy == "none":
         if are_all_data_used_for_train:
@@ -239,6 +266,15 @@ def compute_ablation_test_mask(
 
             test_mask = np.isin(donor_ids, list(heldout_donors))
         else:
+            split_degraded_reason = f"donor_holdout_insufficient_donors:{n_unique_donors}"
+            report_status(
+                "ablation_splits.compute_ablation_test_mask",
+                STATUS_DEGRADED,
+                f"donor_holdout requires >=2 unique donors (got {n_unique_donors}); returning empty test mask.",
+                fallback_used=True,
+                fallback_reason="insufficient_unique_donors",
+                logger_obj=logger,
+            )
             test_mask = np.zeros(n_samples, dtype=bool)
 
     elif strategy == "donor_kfold":
@@ -272,6 +308,15 @@ def compute_ablation_test_mask(
             ]
             test_mask = np.isin(donor_ids, list(heldout_donors))
         else:
+            split_degraded_reason = f"donor_kfold_insufficient_donors_or_folds:{n_unique_donors}:{n_folds}"
+            report_status(
+                "ablation_splits.compute_ablation_test_mask",
+                STATUS_DEGRADED,
+                f"donor_kfold requires >=2 unique donors and >1 folds (got donors={n_unique_donors}, folds={n_folds}); returning empty test mask.",
+                fallback_used=True,
+                fallback_reason="insufficient_unique_donors",
+                logger_obj=logger,
+            )
             test_mask = np.zeros(n_samples, dtype=bool)
 
     elif strategy in ("donor_subsample", "random_subsample", "random_holdout"):
@@ -288,6 +333,15 @@ def compute_ablation_test_mask(
             )
             test_mask = np.isin(donor_ids, heldout_donors)
         else:
+            split_degraded_reason = f"{strategy}_insufficient_donors:{n_unique_donors}"
+            report_status(
+                "ablation_splits.compute_ablation_test_mask",
+                STATUS_DEGRADED,
+                f"{strategy} requires >=2 unique donors (got {n_unique_donors}); returning empty test mask.",
+                fallback_used=True,
+                fallback_reason="insufficient_unique_donors",
+                logger_obj=logger,
+            )
             test_mask = np.zeros(n_samples, dtype=bool)
 
     else:
@@ -307,6 +361,18 @@ def compute_ablation_test_mask(
     test_donors = set(unified_donors[test_mask])
     donor_overlap_count = len(train_donors.intersection(test_donors))
 
+    split_status = STATUS_DEGRADED if split_degraded_reason else STATUS_NORMAL
+    if not split_degraded_reason:
+        report_status(
+            "ablation_splits.compute_ablation_test_mask",
+            STATUS_NORMAL,
+            (
+                f"Split strategy='{strategy}': train={n_train_samples} ({len(train_donors)} donors), "
+                f"test={n_test_samples} ({len(test_donors)} donors), overlap={donor_overlap_count}"
+            ),
+            logger_obj=logger,
+        )
+
     split_info: dict[str, Any] = {
         "split_strategy": strategy,
         "n_train_samples": n_train_samples,
@@ -314,6 +380,7 @@ def compute_ablation_test_mask(
         "n_train_donors": len(train_donors),
         "n_test_donors": len(test_donors),
         "donor_overlap_count": int(donor_overlap_count),
+        "status": split_status,
     }
 
     return test_mask, split_info
@@ -403,6 +470,7 @@ def evaluate_holdout_and_uncertainty_calibration(
     if mean_pred_arr.ndim == 1:
         mean_pred_arr = mean_pred_arr[:, None]
     metrics: dict[str, float] = {}
+    degraded_reasons: list[str] = []
 
     # 1. Sampling-density uncertainty calibration on t_continuous
     if len(t_tr) > 0 and len(t_c) > 0:
@@ -423,14 +491,33 @@ def evaluate_holdout_and_uncertainty_calibration(
         u_t_const = len(u_t) < 2 or np.all(u_t == u_t[0]) or np.std(u_t) < 1e-12
 
         if d_t_const or u_t_const:
-            metrics["uncertainty_design_dist_spearman"] = 0.0
-            metrics["uncertainty_design_dist_pvalue"] = 1.0
+            metrics["uncertainty_design_dist_spearman"] = float("nan")
+            metrics["uncertainty_design_dist_pvalue"] = float("nan")
+            degraded_reasons.append("constant_design_dist_or_uncertainty")
+            report_status(
+                "ablation_splits.evaluate_holdout",
+                STATUS_DEGRADED,
+                f"Constant design distance or uncertainty (d_t_const={d_t_const}, u_t_const={u_t_const}); returning NaN for Spearman calibration.",
+                fallback_used=True,
+                fallback_reason="constant_uncertainty_or_design_dist",
+                logger_obj=logger,
+            )
         else:
             res = spearmanr(d_t, u_t)
             corr = float(res.statistic if hasattr(res, "statistic") else res.correlation)
             pval = float(res.pvalue)
-            metrics["uncertainty_design_dist_spearman"] = 0.0 if np.isnan(corr) else corr
-            metrics["uncertainty_design_dist_pvalue"] = 1.0 if np.isnan(pval) else pval
+            if np.isnan(corr) or np.isnan(pval):
+                degraded_reasons.append("nan_spearman_calibration")
+                report_status(
+                    "ablation_splits.evaluate_holdout",
+                    STATUS_DEGRADED,
+                    "Spearman uncertainty calibration produced NaN; preserving NaN.",
+                    fallback_used=True,
+                    fallback_reason="nan_spearman_calibration",
+                    logger_obj=logger,
+                )
+            metrics["uncertainty_design_dist_spearman"] = corr
+            metrics["uncertainty_design_dist_pvalue"] = pval
 
     # 2. Holdout test evaluation
     if x_test is not None and t_test is not None and len(x_test) > 0:
@@ -456,6 +543,8 @@ def evaluate_holdout_and_uncertainty_calibration(
             num_bins=effective_bins,
         )
         for k, v in binned_res.items():
+            if k == "status" or isinstance(v, (bool, str)):
+                continue
             metrics[f"test_{k}"] = float(v)
 
         # B. Point prediction accuracy, residual train dispersion, and 95% PI coverage
@@ -551,64 +640,158 @@ def evaluate_holdout_and_uncertainty_calibration(
             gene_vars = np.zeros(n_genes, dtype=np.float64)
         top_idx = np.argsort(-gene_vars, kind="mergesort")[:k_top]
 
-        x_te_top = np.nan_to_num(x_te[:, top_idx], nan=0.0, posinf=0.0, neginf=0.0)
-        pred_top = np.nan_to_num(pred_dist[:, top_idx], nan=0.0, posinf=0.0, neginf=0.0)
+        x_te_raw = x_te[:, top_idx]
+        pred_raw = pred_dist[:, top_idx]
+        has_nonfinite_cov_inputs = (
+            not np.all(np.isfinite(x_te_raw))
+            or not np.all(np.isfinite(pred_raw))
+        )
 
-        if x_te_top.shape[0] >= 3 and k_top >= 1:
-            c_test = np.atleast_2d(np.cov(x_te_top, rowvar=False))
-            c_test = np.nan_to_num(c_test, nan=0.0, posinf=0.0, neginf=0.0)
-            if pred_top.shape[0] >= 3:
+        if has_nonfinite_cov_inputs:
+            degraded_reasons.append("nonfinite_cov_swd_inputs")
+            report_status(
+                "ablation_splits.evaluate_holdout",
+                STATUS_DEGRADED,
+                "Non-finite values in holdout/predicted expression; returning NaN for covariance and SWD metrics.",
+                fallback_used=True,
+                fallback_reason="nonfinite_inputs",
+                logger_obj=logger,
+            )
+            metrics["test_cov_corr"] = float("nan")
+            metrics["test_cov_frobenius_rel"] = float("nan")
+            metrics["test_swd_top_genes"] = float("nan")
+        else:
+            x_te_top = x_te_raw
+            pred_top = pred_raw
+
+            if x_te_top.shape[0] >= 3 and pred_top.shape[0] >= 3 and k_top >= 1:
+                c_test = np.atleast_2d(np.cov(x_te_top, rowvar=False))
                 c_pred = np.atleast_2d(np.cov(pred_top, rowvar=False))
-                c_pred = np.nan_to_num(c_pred, nan=0.0, posinf=0.0, neginf=0.0)
-            else:
-                c_pred = np.zeros((k_top, k_top), dtype=np.float64)
-
-            frob_diff = float(np.linalg.norm(c_pred - c_test, ord="fro"))
-            frob_test = float(np.linalg.norm(c_test, ord="fro"))
-            metrics["test_cov_frobenius_rel"] = frob_diff / (frob_test + 1e-8)
-
-            if k_top >= 2 and pred_top.shape[0] >= 3:
-                triu_i, triu_j = np.triu_indices(k_top, k=1)
-                off_test = c_test[triu_i, triu_j]
-                off_pred = c_pred[triu_i, triu_j]
-                if (
-                    len(off_test) >= 2
-                    and np.std(off_test) >= 1e-12
-                    and np.std(off_pred) >= 1e-12
-                ):
-                    ct_c = off_test - np.mean(off_test)
-                    cp_c = off_pred - np.mean(off_pred)
-                    denom = float(np.sqrt(np.sum(ct_c**2) * np.sum(cp_c**2)))
-                    cov_corr = (
-                        float(np.sum(ct_c * cp_c) / denom) if denom >= 1e-12 else 0.0
+                if not np.all(np.isfinite(c_test)) or not np.all(np.isfinite(c_pred)):
+                    degraded_reasons.append("nonfinite_covariance")
+                    report_status(
+                        "ablation_splits.evaluate_holdout",
+                        STATUS_DEGRADED,
+                        "Non-finite covariance matrix; returning NaN for covariance metrics.",
+                        fallback_used=True,
+                        fallback_reason="nonfinite_covariance",
+                        logger_obj=logger,
                     )
+                    metrics["test_cov_frobenius_rel"] = float("nan")
+                    metrics["test_cov_corr"] = float("nan")
                 else:
-                    cov_corr = 0.0
+                    frob_diff = float(np.linalg.norm(c_pred - c_test, ord="fro"))
+                    frob_test = float(np.linalg.norm(c_test, ord="fro"))
+                    if frob_test < 1e-12:
+                        metrics["test_cov_frobenius_rel"] = float("nan")
+                        degraded_reasons.append("degenerate_test_covariance")
+                        report_status(
+                            "ablation_splits.evaluate_holdout",
+                            STATUS_DEGRADED,
+                            "Test covariance Frobenius norm is ~0; returning NaN for test_cov_frobenius_rel.",
+                            fallback_used=True,
+                            fallback_reason="degenerate_covariance",
+                            logger_obj=logger,
+                        )
+                    else:
+                        metrics["test_cov_frobenius_rel"] = frob_diff / frob_test
+
+                    if k_top >= 2:
+                        triu_i, triu_j = np.triu_indices(k_top, k=1)
+                        off_test = c_test[triu_i, triu_j]
+                        off_pred = c_pred[triu_i, triu_j]
+                        if (
+                            len(off_test) >= 2
+                            and np.std(off_test) >= 1e-12
+                            and np.std(off_pred) >= 1e-12
+                        ):
+                            ct_c = off_test - np.mean(off_test)
+                            cp_c = off_pred - np.mean(off_pred)
+                            denom = float(np.sqrt(np.sum(ct_c**2) * np.sum(cp_c**2)))
+                            if denom >= 1e-12:
+                                cov_corr = float(np.sum(ct_c * cp_c) / denom)
+                            else:
+                                cov_corr = float("nan")
+                                degraded_reasons.append("degenerate_offdiag_cov")
+                        else:
+                            cov_corr = float("nan")
+                            degraded_reasons.append("degenerate_offdiag_cov")
+                            report_status(
+                                "ablation_splits.evaluate_holdout",
+                                STATUS_DEGRADED,
+                                "Degenerate off-diagonal covariance variance; returning NaN for test_cov_corr.",
+                                fallback_used=True,
+                                fallback_reason="degenerate_covariance",
+                                logger_obj=logger,
+                            )
+                    else:
+                        cov_corr = float("nan")
+                        degraded_reasons.append("k_top_lt_2")
+                        report_status(
+                            "ablation_splits.evaluate_holdout",
+                            STATUS_DEGRADED,
+                            f"Need k_top >= 2 for off-diagonal covariance correlation (got k_top={k_top}); returning NaN for test_cov_corr.",
+                            fallback_used=True,
+                            fallback_reason="insufficient_genes_for_cov_corr",
+                            logger_obj=logger,
+                        )
+                    metrics["test_cov_corr"] = cov_corr
             else:
-                cov_corr = 0.0
-            metrics["test_cov_corr"] = cov_corr
-        else:
-            metrics["test_cov_corr"] = 0.0
-            metrics["test_cov_frobenius_rel"] = 0.0
+                degraded_reasons.append("insufficient_samples_for_cov")
+                report_status(
+                    "ablation_splits.evaluate_holdout",
+                    STATUS_DEGRADED,
+                    f"Insufficient samples for covariance evaluation (x_te_top={x_te_top.shape[0]}, pred_top={pred_top.shape[0]}, k_top={k_top}); returning NaN.",
+                    fallback_used=True,
+                    fallback_reason="insufficient_samples_for_cov",
+                    logger_obj=logger,
+                )
+                metrics["test_cov_corr"] = float("nan")
+                metrics["test_cov_frobenius_rel"] = float("nan")
 
-        if k_top >= 1 and pred_top.shape[0] >= 1 and x_te_top.shape[0] >= 1:
-            rng_swd = np.random.RandomState(42)
-            directions = rng_swd.normal(0.0, 1.0, size=(k_top, 50))
-            dir_norms = np.linalg.norm(directions, axis=0, keepdims=True)
-            dir_norms = np.where(dir_norms < 1e-12, 1.0, dir_norms)
-            directions = directions / dir_norms
+            if k_top >= 1 and pred_top.shape[0] >= 1 and x_te_top.shape[0] >= 1:
+                rng_swd = np.random.RandomState(42)
+                directions = rng_swd.normal(0.0, 1.0, size=(k_top, 50))
+                dir_norms = np.linalg.norm(directions, axis=0, keepdims=True)
+                dir_norms = np.where(dir_norms < 1e-12, 1.0, dir_norms)
+                directions = directions / dir_norms
 
-            proj_pred = pred_top @ directions
-            proj_test = x_te_top @ directions
-            swd_vals = [
-                float(wasserstein_distance(proj_pred[:, j], proj_test[:, j]))
-                for j in range(50)
-            ]
-            metrics["test_swd_top_genes"] = float(np.mean(swd_vals))
-        else:
-            metrics["test_swd_top_genes"] = 0.0
+                proj_pred = pred_top @ directions
+                proj_test = x_te_top @ directions
+                swd_vals = [
+                    float(wasserstein_distance(proj_pred[:, j], proj_test[:, j]))
+                    for j in range(50)
+                ]
+                metrics["test_swd_top_genes"] = float(np.mean(swd_vals))
+            else:
+                degraded_reasons.append("empty_swd")
+                report_status(
+                    "ablation_splits.evaluate_holdout",
+                    STATUS_DEGRADED,
+                    "Empty projection array for SWD; returning NaN for test_swd_top_genes.",
+                    fallback_used=True,
+                    fallback_reason="empty_swd",
+                    logger_obj=logger,
+                )
+                metrics["test_swd_top_genes"] = float("nan")
 
-    return {
-        k: (float(v) if np.isfinite(float(v)) else 0.0)
-        for k, v in metrics.items()
-    }
+    out_metrics = {k: float(v) for k, v in metrics.items()}
+    nonfinite = [k for k, v in out_metrics.items() if not np.isfinite(v)]
+    if nonfinite:
+        report_status(
+            "ablation_splits.evaluate_holdout",
+            STATUS_DEGRADED,
+            f"Non-finite metrics preserved as NaN: {nonfinite}",
+            fallback_used=True,
+            fallback_reason="nonfinite_metrics",
+            logger_obj=logger,
+        )
+    elif not degraded_reasons:
+        report_status(
+            "ablation_splits.evaluate_holdout",
+            STATUS_NORMAL,
+            f"Completed holdout/uncertainty evaluation cleanly across {len(out_metrics)} finite metrics.",
+            logger_obj=logger,
+        )
+
+    return out_metrics

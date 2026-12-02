@@ -66,11 +66,12 @@ def extract_timestamp(path_str: str) -> int:
         try:
             dt = datetime.strptime(f"{match.group(1)}_{match.group(2)}", "%Y%m%d_%H%M%S")
             return int(dt.timestamp() * 1000)
-        except ValueError:
+        except ValueError:  # NO-SILENT-FALLBACK-EXEMPT: benign datetime parse probe; falls back to file mtime
             pass  # Regex matched digits that are not a valid datetime (e.g. invalid month)
     try:
         return int(os.path.getmtime(path_str) * 1000)
-    except (OSError, FileNotFoundError):
+    except (OSError, FileNotFoundError) as exc:
+        print(f"[STATUS: DEGRADED] getmtime failed for {path_str}: {exc}; using current time", file=sys.stderr)
         return int(datetime.now().timestamp() * 1000)
 
 def find_candidate_experiments(search_roots, filter_kw=None):
@@ -154,7 +155,8 @@ def main():
                 run_id = existing_run_names[c]
                 try:
                     existing_artifacts = {a.path for a in client.list_artifacts(run_id)}
-                except Exception:
+                except Exception as exc:
+                    print(f"[STATUS: DEGRADED] list_artifacts failed for run {run_id}: {exc}", file=sys.stderr)
                     existing_artifacts = set()
                 new_logged = 0
                 for root, _, files in os.walk(c):
@@ -164,8 +166,8 @@ def main():
                             try:
                                 client.log_artifact(run_id, full_f)
                                 new_logged += 1
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                print(f"[STATUS: DEGRADED] log_artifact failed for {full_f}: {exc}", file=sys.stderr)
                 if new_logged > 0:
                     updated_artifacts_count += 1
                     print(f"[{idx}/{len(candidates)}] Updated {new_logged} artifacts for: {clean_run_name(c)}")
@@ -230,8 +232,8 @@ def main():
                         full_f = os.path.join(root, f)
                         try:
                             mlflow.log_artifact(full_f)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            print(f"[STATUS: DEGRADED] log_artifact failed for {full_f}: {exc}", file=sys.stderr)
 
         synced_count += 1
         print(f"[{idx}/{len(candidates)}] Synced: {run_name} (EMD: {metrics_data.get('emd', 'N/A')}, Smoothness: {metrics_data.get('smoothness', 'N/A')})")

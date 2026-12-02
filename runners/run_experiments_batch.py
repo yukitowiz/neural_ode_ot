@@ -226,8 +226,8 @@ def main():
                             reg_metrics_dict[r] = rm
                             if "emd" in rm:
                                 regional_metrics_list.append(rm)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            print(f"[STATUS: DEGRADED] Failed to load regional metrics from {rf}: {exc}", file=sys.stderr)
                 if "ocx" in reg_metrics_dict:
                     ocx_metrics = reg_metrics_dict["ocx"]
                     print(f"[INFO] Loaded OCX regional metrics from: {latest_exp_dir / 'ocx' / 'metrics.json'}")

@@ -368,7 +368,9 @@ def test_holdout_calibrated_w1_and_multivariate_covariance_metrics():
     assert res_corr["test_swd_top_genes"] < res_det["test_swd_top_genes"]
     assert res_corr["test_swd_top_genes"] < res_indep["test_swd_top_genes"]
 
-    # Tiny synthetic edge-case fixtures (2 samples, single age bin, 1 gene) -> ZERO NaNs/Infs
+    # Tiny synthetic edge-case fixtures (2 samples, single age bin, 1 gene) ->
+    # computable point-error metrics remain finite while uncomputable <3-sample / <2-bin /
+    # constant-uncertainty metrics are honestly NaN rather than silent 0.0.
     res_tiny = evaluate_holdout_and_uncertainty_calibration(
         mean_pred_x=np.array([[1.0], [1.0]]),
         std_pred_x=np.array([[0.1], [0.1]]),
@@ -381,7 +383,10 @@ def test_holdout_calibrated_w1_and_multivariate_covariance_metrics():
         pred_x_node=np.array([[[1.0]], [[1.0]]]),
     )
     assert res_tiny["test_n_effective_bins"] == 1.0
-    assert all(np.isfinite(v) for v in res_tiny.values())
+    for finite_key in ("test_rmse", "holdout_mean_abs_error", "test_gene_w1", "test_gene_w1_calibrated", "test_swd_top_genes"):
+        assert np.isfinite(res_tiny[finite_key]), f"{finite_key} should be finite: {res_tiny[finite_key]}"
+    for nan_key in ("test_cov_frobenius_rel", "test_cov_corr", "test_r_binned_median", "test_mse_binned", "uncertainty_design_dist_spearman"):
+        assert np.isnan(res_tiny[nan_key]), f"{nan_key} should be NaN on <3 samples / <2 bins / constant std: {res_tiny[nan_key]}"
 
 
 def test_pillar_b_within_age_bin_deconvolution_preserves_intrinsic_aging_and_bifurcation():

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 import shutil
@@ -13,6 +14,13 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+
+from pipeline.utils.status import (
+    STATUS_DEGRADED,
+    STATUS_FAILED,
+    STATUS_NORMAL,
+    report_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +136,15 @@ def fit_vectorized_log_poly(
 
     try:
         W = np.linalg.solve(reg_mat, PtX)
-    except np.linalg.LinAlgError:
+    except np.linalg.LinAlgError as err:
+        report_status(
+            "nature2026.fit_vectorized_log_poly",
+            STATUS_DEGRADED,
+            f"Linear solve failed ({err}); falling back to pseudoinverse (np.linalg.pinv).",
+            fallback_used=True,
+            fallback_reason="lin_alg_pinv_fallback",
+            logger_obj=logger,
+        )
         W = np.linalg.pinv(reg_mat) @ PtX
 
     pred_grid = Phi_grid @ W
@@ -136,11 +152,28 @@ def fit_vectorized_log_poly(
 
     residuals = X_mat - pred_eval
     res_std = np.std(residuals, axis=0, keepdims=True)
+    if np.isnan(res_std).any():
+        report_status(
+            "nature2026.fit_vectorized_log_poly",
+            STATUS_DEGRADED,
+            "Residual std contained NaNs; replacing NaNs with 0.0.",
+            fallback_used=True,
+            fallback_reason="nan_residual_std",
+            logger_obj=logger,
+        )
     res_std = np.nan_to_num(res_std, nan=0.0)
     std_pred = np.tile(res_std, (len(t_grid_arr), 1))
 
     # Nan safe fallback
     if np.isnan(pred_grid).any() or np.isnan(pred_eval).any():
+        report_status(
+            "nature2026.fit_vectorized_log_poly",
+            STATUS_DEGRADED,
+            "Log-poly predictions contained NaNs; replacing NaNs with feature column means.",
+            fallback_used=True,
+            fallback_reason="nan_prediction_col_mean_fallback",
+            logger_obj=logger,
+        )
         col_means = np.nanmean(X_mat, axis=0, keepdims=True)
         pred_grid = np.where(np.isnan(pred_grid), np.tile(col_means, (len(t_grid_arr), 1)), pred_grid)
         pred_eval = np.where(np.isnan(pred_eval), np.tile(col_means, (len(t_eval_arr), 1)), pred_eval)
@@ -213,6 +246,7 @@ class Nature2026Model(nn.Module):
         covariates: Optional[List[str]] = None,
         rscript_path: str = "scripts/fit_dreamlet_model.R",
         n_jobs: int = -1,
+        allow_python_fallback: bool = False,
     ):
         super().__init__()
         self.backend = backend.lower()
@@ -224,7 +258,13 @@ class Nature2026Model(nn.Module):
         self.covariates = covariates or ["sex"]
         self.rscript_path = rscript_path
         self.n_jobs = n_jobs
+        self.allow_python_fallback = allow_python_fallback
         self.fitted = False
+
+        self.actual_backend: str = self.backend
+        self.fallback_used: bool = False
+        self.fallback_reason: Optional[str] = None
+        self.fit_warnings: List[str] = []
 
         self.W: Optional[np.ndarray] = None
         self.R: Optional[np.ndarray] = None
@@ -234,6 +274,22 @@ class Nature2026Model(nn.Module):
         self.device: str = "cpu"
 
         self._dummy = nn.Parameter(torch.zeros(1), requires_grad=False)
+
+    @staticmethod
+    def _encode_ae(ae_model: nn.Module, x_tensor: torch.Tensor, t_tensor: torch.Tensor) -> torch.Tensor:
+        sig = inspect.signature(ae_model.encode)
+        positional_params = [
+            p for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ]
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+        if has_varargs or len(positional_params) >= 2:
+            z_encoded = ae_model.encode(x_tensor, t_tensor)
+        else:
+            z_encoded = ae_model.encode(x_tensor)
+        if isinstance(z_encoded, tuple):
+            z_encoded = z_encoded[0]
+        return z_encoded
 
     def get_extra_state(self) -> Dict[str, Any]:
         """Persists fitted polynomial matrices inside PyTorch state_dict."""
@@ -268,6 +324,10 @@ class Nature2026Model(nn.Module):
         """Fits lifespan trajectories and extrapolates over continuous time grid."""
         self.ae_model = ae_model
         self.device = str(device)
+        self.actual_backend = self.backend
+        self.fallback_used = False
+        self.fallback_reason = None
+        self.fit_warnings = []
         if gene_names is not None:
             self.gene_names = list(gene_names)
             self.gene_to_idx = {g: i for i, g in enumerate(self.gene_names)}
@@ -281,15 +341,10 @@ class Nature2026Model(nn.Module):
             with torch.no_grad():
                 x_tensor = torch.tensor(x_np, dtype=torch.float32).to(device)
                 t_tensor_dev = torch.as_tensor(t_np, dtype=torch.float32, device=device).unsqueeze(-1)
-                try:
-                    z_encoded = ae_model.encode(x_tensor, t_tensor_dev)
-                except TypeError:
-                    z_encoded = ae_model.encode(x_tensor)
-                if isinstance(z_encoded, tuple):
-                    z_encoded = z_encoded[0]
-                z_train = z_encoded.cpu().numpy()
+                z_train = self._encode_ae(ae_model, x_tensor, t_tensor_dev).cpu().numpy()
 
             if not refit and self.fitted and self.W is not None:
+                self.actual_backend = f"{self.backend}_latent_zeroshot"
                 pred_grid_z, pred_eval_z, _ = predict_vectorized_log_poly(
                     X_eval=z_train,
                     t_eval=t_np,
@@ -300,6 +355,7 @@ class Nature2026Model(nn.Module):
                     log_transform=self.log_transform,
                 )
             else:
+                self.actual_backend = f"{self.backend}_latent"
                 pred_grid_z, pred_eval_z, _, self.W, self.R = fit_vectorized_log_poly(
                     X=z_train,
                     t=t_np,
@@ -322,6 +378,12 @@ class Nature2026Model(nn.Module):
 
             pred_z_tensor = torch.tensor(pred_grid_z, dtype=torch.float32).unsqueeze(0).unsqueeze(2)
             self.fitted = True
+            report_status(
+                "nature2026.fit_and_predict",
+                STATUS_NORMAL,
+                f"Fitted Nature2026 latent-space model (backend={self.actual_backend}).",
+                logger_obj=logger,
+            )
             return (
                 mean_pred_x.astype(np.float32),
                 std_pred_x.astype(np.float32),
@@ -331,6 +393,7 @@ class Nature2026Model(nn.Module):
 
         # Full gene space fitting or zero-shot inference
         if not refit and self.fitted and self.W is not None:
+            self.actual_backend = f"{self.backend}_zeroshot"
             logger.info("Executing Zero-Shot inference using pre-fitted global Nature2026 polynomial weights...")
             mean_pred_x, pred_x_at_train, std_pred_x = predict_vectorized_log_poly(
                 X_eval=x_np,
@@ -357,6 +420,7 @@ class Nature2026Model(nn.Module):
             )
         else:
             # Default fast log_poly
+            self.actual_backend = "log_poly"
             logger.info(f"Executing Nature2026 vectorized log_poly baseline (degree={self.degree}, log={self.log_transform})...")
             mean_pred_x, pred_x_at_train, std_pred_x, self.W, self.R = fit_vectorized_log_poly(
                 X=x_np,
@@ -373,18 +437,30 @@ class Nature2026Model(nn.Module):
                 with torch.no_grad():
                     x_grid_tensor = torch.tensor(mean_pred_x, dtype=torch.float32).to(device)
                     t_grid_tensor = torch.tensor(t_grid_np, dtype=torch.float32).to(device).unsqueeze(-1)
-                    try:
-                        z_grid_encoded = ae_model.encode(x_grid_tensor, t_grid_tensor)
-                    except TypeError:
-                        z_grid_encoded = ae_model.encode(x_grid_tensor)
-                    if isinstance(z_grid_encoded, tuple):
-                        z_grid_encoded = z_grid_encoded[0]
+                    z_grid_encoded = self._encode_ae(ae_model, x_grid_tensor, t_grid_tensor)
                     pred_z_samples = z_grid_encoded.unsqueeze(0).unsqueeze(2).cpu()
             except Exception as e:
-                logger.warning(f"Could not encode gene predictions into AE latent: {e}")
+                msg = f"Could not encode gene predictions into AE latent: {e}"
+                self.fit_warnings.append(msg)
+                report_status(
+                    "nature2026.encode_latent",
+                    STATUS_DEGRADED,
+                    msg,
+                    fallback_used=True,
+                    fallback_reason="ae_latent_encode_failed",
+                    logger_obj=logger,
+                )
                 pred_z_samples = None
 
         self.fitted = True
+        report_status(
+            "nature2026.fit_and_predict",
+            STATUS_DEGRADED if self.fallback_used else STATUS_NORMAL,
+            f"Completed Nature2026 fit_and_predict (requested={self.backend}, actual={self.actual_backend}, warnings={len(self.fit_warnings)}).",
+            fallback_used=self.fallback_used,
+            fallback_reason=self.fallback_reason,
+            logger_obj=logger,
+        )
         return (
             mean_pred_x.astype(np.float32),
             std_pred_x.astype(np.float32),
@@ -415,11 +491,40 @@ class Nature2026Model(nn.Module):
             expr_df.to_csv(expr_path)
 
             if donor_ids is not None:
-                donors = [
-                    str(d) if str(d) not in ("nan", "None", "") else f"D_{i % 10}"
-                    for i, d in enumerate(donor_ids)
-                ]
+                donors = []
+                n_fabricated = 0
+                for i, d in enumerate(donor_ids):
+                    if str(d) not in ("nan", "None", ""):
+                        donors.append(str(d))
+                    else:
+                        donors.append(f"D_{i % 10}")
+                        n_fabricated += 1
+                if n_fabricated > 0:
+                    msg = f"{n_fabricated}/{len(donors)} missing donor IDs replaced with synthetic D_{{i%10}} IDs."
+                    self.fit_warnings.append(msg)
+                    self.fallback_used = True
+                    self.fallback_reason = self.fallback_reason or "synthetic_donor_ids_partial"
+                    report_status(
+                        "nature2026.dreamlet_donors",
+                        STATUS_DEGRADED,
+                        msg,
+                        fallback_used=True,
+                        fallback_reason="synthetic_donor_ids_partial",
+                        logger_obj=logger,
+                    )
             else:
+                msg = f"donor_ids=None; fabricated synthetic D_{{i%10}} IDs for {len(samples)} samples."
+                self.fit_warnings.append(msg)
+                self.fallback_used = True
+                self.fallback_reason = self.fallback_reason or "synthetic_donor_ids_all"
+                report_status(
+                    "nature2026.dreamlet_donors",
+                    STATUS_DEGRADED,
+                    msg,
+                    fallback_used=True,
+                    fallback_reason="synthetic_donor_ids_all",
+                    logger_obj=logger,
+                )
                 donors = [f"D_{i % 10}" for i in range(len(samples))]
             meta_df = pd.DataFrame({
                 "Age": t_np,
@@ -468,11 +573,35 @@ class Nature2026Model(nn.Module):
             res = subprocess.run(cmd, capture_output=True, text=True, env=env)
 
             if res.returncode != 0:
-                logger.error(
+                err_msg = (
                     f"R dreamlet execution failed (code {res.returncode}):\n{res.stderr}"
                     + (f"\n[stdout]\n{res.stdout}" if res.stdout else "")
                 )
-                logger.warning("Falling back to Python vectorized log_poly...")
+                if not self.allow_python_fallback:
+                    report_status(
+                        "nature2026.dreamlet_r",
+                        STATUS_FAILED,
+                        err_msg,
+                        fallback_used=False,
+                        fallback_reason="r_dreamlet_failed",
+                        logger_obj=logger,
+                    )
+                    raise RuntimeError(
+                        f"R dreamlet execution failed (code {res.returncode}) and allow_python_fallback=False. "
+                        f"Stderr: {res.stderr}"
+                    )
+                self.actual_backend = "log_poly_fallback"
+                self.fallback_used = True
+                self.fallback_reason = f"r_dreamlet_failed_code_{res.returncode}"
+                self.fit_warnings.append(err_msg)
+                report_status(
+                    "nature2026.dreamlet_r",
+                    STATUS_DEGRADED,
+                    f"R dreamlet failed (code {res.returncode}); falling back to Python vectorized log_poly (explicit opt-in).",
+                    fallback_used=True,
+                    fallback_reason=self.fallback_reason,
+                    logger_obj=logger,
+                )
                 pred_grid, pred_eval, std_pred, self.W, self.R = fit_vectorized_log_poly(
                     X=x_np,
                     t=t_np,
@@ -493,9 +622,20 @@ class Nature2026Model(nn.Module):
             if pred_grid_df.shape[1] != len(genes) or list(pred_grid_df.columns) != genes:
                 missing_idx = [i for i, g in enumerate(genes) if g not in pred_grid_df.columns]
                 if missing_idx:
-                    logger.warning(
+                    msg = (
                         f"R dream() dropped {len(missing_idx)}/{len(genes)} singular gene(s); "
                         f"filling dropped columns via vectorized log_poly."
+                    )
+                    self.fit_warnings.append(msg)
+                    self.fallback_used = True
+                    self.fallback_reason = self.fallback_reason or "r_dreamlet_dropped_singular_genes"
+                    report_status(
+                        "nature2026.dreamlet_r",
+                        STATUS_DEGRADED,
+                        msg,
+                        fallback_used=True,
+                        fallback_reason="r_dreamlet_dropped_singular_genes",
+                        logger_obj=logger,
                     )
                     fb_grid, fb_eval, _, _, _ = fit_vectorized_log_poly(
                         X=x_np[:, missing_idx],
