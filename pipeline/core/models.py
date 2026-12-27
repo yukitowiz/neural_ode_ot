@@ -604,13 +604,44 @@ class HillActivation(nn.Module):
 
 
 class PHOENIX_ODEFunc(nn.Module):
-    def __init__(self, num_genes: int, hill_n: float = 2.0, hill_k: float = 1.0):
+    def __init__(
+        self,
+        num_genes: int,
+        hill_n: float = 2.0,
+        hill_k: float = 1.0,
+        t_min_ref: float = -0.5,
+    ):
         super().__init__()
         # Dynamic GRN weights
         self.fc = nn.Linear(num_genes, num_genes, bias=False)
         self.hill = HillActivation(n=hill_n, k=hill_k)
         # Degradation rate
         self.decay = nn.Parameter(torch.ones(num_genes) * 0.1)
+        self.register_buffer(
+            "_t_min_ref", torch.tensor(float(t_min_ref), dtype=torch.float32)
+        )
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ):
+        if prefix + "_t_min_ref" not in state_dict and hasattr(self, "_t_min_ref"):
+            state_dict[prefix + "_t_min_ref"] = self._t_min_ref.clone()
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
 
     def forward(self, t, x):
         production = self.hill(self.fc(x))

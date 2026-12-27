@@ -215,7 +215,10 @@ class PaperManifest:
         require_ae_ckpt: bool = False,
     ) -> Path:
         """Resolve a logical alias, `exp_id`, or explicit directory name to a Path."""
-        # Direct existing path passthrough
+        aliases = self.raw.get("aliases", {})
+        runs = self.raw.get("runs", {})
+
+        # Direct existing path passthrough (only when `key` is not a configured alias/run key)
         direct = Path(key)
         if direct.is_absolute() and _is_valid_run_dir(
             direct,
@@ -224,17 +227,17 @@ class PaperManifest:
             require_ae_ckpt=require_ae_ckpt,
         ):
             return direct
-        direct_rel = self.repo_root / key
-        if direct_rel.is_dir() and _is_valid_run_dir(
-            direct_rel,
-            require_ckpt=require_ckpt,
-            subdir=subdir,
-            require_ae_ckpt=require_ae_ckpt,
-        ):
-            return direct_rel
+        if key not in runs and key not in aliases:
+            direct_rel = self.repo_root / key
+            if direct_rel.is_dir() and _is_valid_run_dir(
+                direct_rel,
+                require_ckpt=require_ckpt,
+                subdir=subdir,
+                require_ae_ckpt=require_ae_ckpt,
+            ):
+                return direct_rel
 
         canonical = self.canonical_run_key(key)
-        runs = self.raw.get("runs", {})
         pinned = runs.get(canonical)
 
         # Determine whether to use pinned value or auto-discover latest

@@ -50,14 +50,18 @@ class Logger:
         else:
             self.logger.info(f"[{level}] {msg}", stacklevel=2)
 
-    def info(self, msg: str) -> None:
-        self.logger.info(msg, stacklevel=2)
+    def info(self, msg: str, *args, **kwargs) -> None:
+        kwargs.setdefault("stacklevel", 2)
+        self.logger.info(msg, *args, **kwargs)
 
-    def warning(self, msg: str) -> None:
-        self.logger.warning(msg, stacklevel=2)
+    def warning(self, msg: str, *args, **kwargs) -> None:
+        kwargs.setdefault("stacklevel", 2)
+        self.logger.warning(msg, *args, **kwargs)
 
-    def error(self, msg: str) -> None:
-        self.logger.error(msg, stacklevel=2)
+    def error(self, msg: str, *args, **kwargs) -> None:
+        kwargs.setdefault("stacklevel", 2)
+        self.logger.error(msg, *args, **kwargs)
 
-    def debug(self, msg: str) -> None:
-        self.logger.debug(msg, stacklevel=2)
+    def debug(self, msg: str, *args, **kwargs) -> None:
+        kwargs.setdefault("stacklevel", 2)
+        self.logger.debug(msg, *args, **kwargs)

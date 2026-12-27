@@ -2,8 +2,8 @@ seed: 42
 data:
   gtex_all_h5ad: ./data/gtex.h5ad
   gtex_brain_h5ad: ./data/gtex_brain.h5ad
-  run_per_region: false
-  global_model_regional_inference: true
+  run_per_region: true
+  global_model_regional_inference: false
   target_region: null
   are_all_data_used_for_train: true
 preprocessing:

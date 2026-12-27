@@ -395,6 +395,7 @@ class Config:
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     mlflow: MLflowConfig = field(default_factory=MLflowConfig)
     output_dir: str = "./results_merged"
+    exact_output_dir: bool = False
     model_load_dir: str | None = None
     method_name: str = "leiden"
     target_name: str = "position"  # "x_gene_features", "NODE_trajectory", "position", "velocity", "acceleration", "integrated", "dynamic_features"

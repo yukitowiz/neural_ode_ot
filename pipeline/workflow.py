@@ -581,7 +581,7 @@ class NeuralODEPipeline:
             parent_name.startswith(pre) for pre in ["exp_", "exp"]
         ) or "_integrated" in parent_name or "_leiden" in parent_name
 
-        if not has_parent_suffix:
+        if not getattr(self.cfg, "exact_output_dir", False) and not has_parent_suffix:
             expected_suffix = f"_{self.cfg.target_name}_{self.cfg.method_name}"
             if cfg.data.use_integrated_data:
                 expected_suffix += "_integrated"
@@ -1381,6 +1381,7 @@ class NeuralODEPipeline:
                     latent_dim = self.cfg.ae.hidden_dim
 
             # Reconstruct NODE
+            node_pt = os.path.join(load_dir, "node_model.pt")
             is_branched = getattr(self.cfg.node, "trajectory_mode", "single") in (
                 "branched_mixture",
                 "branched_sb",
@@ -1408,8 +1409,7 @@ class NeuralODEPipeline:
                     knot_strategy=getattr(self.cfg.gam, "knot_strategy", "quantile"),
                     penalty_type=getattr(self.cfg.gam, "penalty_type", "ridge"),
                 )
-            node_pt = os.path.join(load_dir, "node_model.pt")
-            if is_branched:
+            elif is_branched:
                 cond_dim = (
                     conditions_train.shape[1]
                     if (getattr(self.cfg.node, "use_condition", False) and conditions_train is not None)
@@ -4888,16 +4888,19 @@ class NeuralODEPipeline:
 
         self.logger.info("All done.")
 
-        self.logger.info("Starting Downstream Analysis script...")
-        try:
-            run_downstream_analysis(
-                out_dir,
-                self.cfg.data.h5ad_path,
-                var_names=adata_train.var_names.tolist(),
-            )
-            self.logger.info("Downstream Analysis script completed.")
-        except Exception as e:
-            self.logger.error(f"Downstream Analysis script failed: {e}", exc_info=True)
+        if getattr(self.cfg.stages, "clustering", True):
+            self.logger.info("Starting Downstream Analysis script...")
+            try:
+                run_downstream_analysis(
+                    out_dir,
+                    self.cfg.data.h5ad_path,
+                    var_names=adata_train.var_names.tolist(),
+                )
+                self.logger.info("Downstream Analysis script completed.")
+            except Exception as e:
+                self.logger.error(f"Downstream Analysis script failed: {e}", exc_info=True)
+        else:
+            self.logger.info("Skipping run_downstream_analysis (stages.clustering=False).")
 
         overall_status = STATUS_DEGRADED if fallbacks_used else STATUS_NORMAL
         status_summary = {

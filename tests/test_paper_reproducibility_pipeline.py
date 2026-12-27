@@ -176,7 +176,23 @@ def test_master_pipeline_orchestrator_preflight_and_dry_run(tmp_path: Path):
         text=True,
         check=True,
     )
-    for stage in ("preflight", "bimodality", "bio", "gap", "audits", "catalog", "figures", "verify"):
+    for stage in (
+        "preflight",
+        "bimodality",
+        "bio",
+        "gap",
+        "audits",
+        "reg_audit",
+        "discovery",
+        "kegg",
+        "granger",
+        "collectri",
+        "tf_perturbation",
+        "aux_audits",
+        "catalog",
+        "figures",
+        "verify",
+    ):
         assert stage in res_stages.stdout
 
     rec_path = tmp_path / "preflight_record.json"
@@ -199,9 +215,18 @@ def test_master_pipeline_orchestrator_preflight_and_dry_run(tmp_path: Path):
         text=True,
         check=True,
     )
-    assert "generate_qualitative_and_holdout_audits.py" in res_dry.stdout
-    assert "generate_m1_m2_publication_figures.py" in res_dry.stdout
-    assert "verify_manuscript_provenance.py" in res_dry.stdout
+    for expected_script in (
+        "generate_qualitative_and_holdout_audits.py",
+        "run_exp033_regulatory_audit_and_tf_perturbation.py",
+        "run_systematic_plasticity_discovery.py",
+        "run_kegg_comprehensive_experiments.py",
+        "run_granger_surrogate_and_flow_audit.py",
+        "run_collectri_regulatory_audit.py",
+        "run_tf_perturbation_sensitivity_audit.py",
+        "generate_m1_m2_publication_figures.py",
+        "verify_manuscript_provenance.py",
+    ):
+        assert expected_script in res_dry.stdout
 
 
 def test_markdown_link_hygiene_and_readme_24_figure_coverage():
