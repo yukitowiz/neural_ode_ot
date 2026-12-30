@@ -111,6 +111,7 @@ class AutoencoderConfig:
     ae_finetune_epochs: int = 30
     use_condition: bool = False
     condition_columns: list[str] = field(default_factory=lambda: ["structure_acronym"])
+    region_balanced_sampling: bool = False
 
 
 @dataclass

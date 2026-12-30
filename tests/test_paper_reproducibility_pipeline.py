@@ -31,17 +31,18 @@ from scripts.sanitize_markdown_links import audit_markdown_links
 
 
 def test_paper_manifest_validates_all_runs_in_manifest_and_latest_modes():
-    """All configured runs and canonical inputs resolve cleanly in both modes."""
-    m_pinned = PaperManifest.load(resolve_mode="manifest")
-    rep_pinned = m_pinned.validate_all()
-    assert rep_pinned["ok"] is True, f"Manifest validation failed: {rep_pinned}"
-    assert rep_pinned["n_runs_resolved"] == rep_pinned["n_runs_configured"]
-    assert rep_pinned["n_runs_configured"] >= 52
+    """All configured runs and canonical inputs resolve cleanly for BOTH v2 (default) and v1."""
+    for man_path in (None, REPO_ROOT / "v1" / "paper_manifest.yaml"):
+        m_pinned = PaperManifest.load(manifest_path=man_path, resolve_mode="manifest")
+        rep_pinned = m_pinned.validate_all()
+        assert rep_pinned["ok"] is True, f"Manifest validation failed ({man_path}): {rep_pinned}"
+        assert rep_pinned["n_runs_resolved"] == rep_pinned["n_runs_configured"]
+        assert rep_pinned["n_runs_configured"] >= 52
 
-    m_latest = PaperManifest.load(resolve_mode="latest")
-    rep_latest = m_latest.validate_all()
-    assert rep_latest["ok"] is True, f"Latest validation failed: {rep_latest}"
-    assert rep_latest["n_runs_resolved"] == rep_latest["n_runs_configured"]
+        m_latest = PaperManifest.load(manifest_path=man_path, resolve_mode="latest")
+        rep_latest = m_latest.validate_all()
+        assert rep_latest["ok"] is True, f"Latest validation failed ({man_path}): {rep_latest}"
+        assert rep_latest["n_runs_resolved"] == rep_latest["n_runs_configured"]
 
 
 def test_paper_manifest_cli_overrides_and_missing_run_diagnostics():
@@ -72,15 +73,16 @@ def test_figure_registry_matches_all_31_disk_figures_and_provenance():
     for alias in ("all", "m1", "m1_main", "m1_ed", "m2", "m2_main", "m2_ed", "options"):
         assert alias in GROUP_ALIASES
 
-    prov_path = REPO_ROOT / "figures" / "paper" / "figure_provenance.json"
-    prov = json.loads(prov_path.read_text(encoding="utf-8"))
-    prov_ids = set(prov["figures"].keys())
-    assert set(ids) == prov_ids
+    for fig_root in (REPO_ROOT / "v2" / "figures" / "paper", REPO_ROOT / "v1" / "figures" / "paper"):
+        prov_path = fig_root / "figure_provenance.json"
+        prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        prov_ids = set(prov["figures"].keys())
+        assert set(ids) == prov_ids, f"Figure ID mismatch in {prov_path}"
 
-    for entry in FIGURE_REGISTRY:
-        png_path = REPO_ROOT / "figures" / "paper" / entry["rel_path"]
-        assert png_path.exists(), f"Missing registered figure on disk: {png_path}"
-        assert png_path.stat().st_size > 10_000
+        for entry in FIGURE_REGISTRY:
+            png_path = fig_root / entry["rel_path"]
+            assert png_path.exists(), f"Missing registered figure on disk: {png_path}"
+            assert png_path.stat().st_size > 10_000
 
 
 def test_sandbox_partial_figure_rebuild_and_provenance_merge(tmp_path: Path):
@@ -125,7 +127,7 @@ def test_module8_celltype_intrinsic_audit_exact_parity(tmp_path: Path):
     )
     new_audit = json.loads((tmp_path / "celltype_intrinsic_node_audit.json").read_text(encoding="utf-8"))
     ref_audit = json.loads(
-        (REPO_ROOT / "outputs" / "flagship_exp033" / "celltype_intrinsic_node_audit.json").read_text(encoding="utf-8")
+        (REPO_ROOT / "v2" / "outputs" / "flagship_exp033" / "celltype_intrinsic_node_audit.json").read_text(encoding="utf-8")
     )
     assert new_audit["reference_run_dir"] == ref_audit["reference_run_dir"]
     assert set(new_audit["comparisons"].keys()) == set(ref_audit["comparisons"].keys())
@@ -153,7 +155,7 @@ def test_pillar1_qualitative_audit_exact_parity(tmp_path: Path):
         check=True,
     )
     ref_df = pd.read_csv(
-        REPO_ROOT / "outputs" / "flagship_exp033" / "pillar1_qualitative_and_metric_validity_audit.csv"
+        REPO_ROOT / "v2" / "outputs" / "flagship_exp033" / "pillar1_qualitative_and_metric_validity_audit.csv"
     )
     new_df = pd.read_csv(tmp_path / "pillar1_qualitative_and_metric_validity_audit.csv")
     assert list(ref_df.columns) == list(new_df.columns)
@@ -230,20 +232,25 @@ def test_master_pipeline_orchestrator_preflight_and_dry_run(tmp_path: Path):
 
 
 def test_markdown_link_hygiene_and_readme_24_figure_coverage():
-    """Zero file:// URIs, zero broken links, and 24/24 figure coverage in the reproducibility README."""
+    """Zero file:// URIs, zero broken links, and full figure coverage in the reproducibility README."""
     targets = [
-        REPO_ROOT / "docs" / "manuscript" / "M1_manuscript_core_lifelong_dynamics.md",
-        REPO_ROOT / "docs" / "manuscript" / "M2_manuscript_branched_bifurcation_extension.md",
-        REPO_ROOT / "docs" / "paper_storyline_and_yaml_positioning_blueprint.md",
-        REPO_ROOT / "plans" / "OPEN_ISSUES_AND_REMAINING_ITEMS.md",
-        REPO_ROOT / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md",
-        REPO_ROOT / "figures" / "README_FIGURE_REPRODUCIBILITY.md",
+        REPO_ROOT / "v2" / "docs" / "manuscript" / "M1_manuscript_core_lifelong_dynamics.md",
+        REPO_ROOT / "v2" / "docs" / "manuscript" / "M2_manuscript_branched_bifurcation_extension.md",
+        REPO_ROOT / "v2" / "docs" / "paper_storyline_and_yaml_positioning_blueprint.md",
+        REPO_ROOT / "plans" / "20261227_110000_OPEN_ISSUES_AND_REMAINING_ITEMS.md",
+        REPO_ROOT / "plans" / "20261227_110000_REEXPERIMENTS_AND_VALIDATION_BACKLOG.md",
+        REPO_ROOT / "v2" / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md",
+        REPO_ROOT / "v1" / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md",
     ]
     for p in targets:
         errs = audit_markdown_links(p, REPO_ROOT)
         assert errs == [], f"Markdown link errors in {p}: {errs}"
 
-    readme_text = (REPO_ROOT / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md").read_text(encoding="utf-8")
-    for entry in FIGURE_REGISTRY:
-        assert entry["id"] in readme_text, f"Missing figure ID {entry['id']} in README_FIGURE_REPRODUCIBILITY.md"
-        assert entry["rel_path"] in readme_text, f"Missing figure path {entry['rel_path']} in README_FIGURE_REPRODUCIBILITY.md"
+    for readme_path in (
+        REPO_ROOT / "v2" / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md",
+        REPO_ROOT / "v1" / "figures" / "paper" / "README_FIGURE_REPRODUCIBILITY.md",
+    ):
+        readme_text = readme_path.read_text(encoding="utf-8")
+        for entry in FIGURE_REGISTRY:
+            assert entry["id"] in readme_text, f"Missing figure ID {entry['id']} in {readme_path}"
+            assert entry["rel_path"] in readme_text, f"Missing figure path {entry['rel_path']} in {readme_path}"

@@ -1,0 +1,96 @@
+seed: 42
+data:
+  brain_integrated_h5ad: benchmark/lifelong_wfr_minimax_code/simulated_anndata/brainspan_gtex_like/replicate_000/observations.h5ad
+  ground_truth_grid_path: benchmark/lifelong_wfr_minimax_code/simulated_anndata/brainspan_gtex_like/replicate_000/truth_grid.h5ad
+  use_integrated_data: true
+  run_per_region: false
+  global_model_regional_inference: false
+  target_region: null
+  are_all_data_used_for_train: false
+  split_strategy: random_subsample
+  random_holdout_frac: 0.5
+  batch_correction_method: combat
+  batch_correction_scope: global
+preprocessing:
+  age_column: age_numerical
+  standardize_on_train_only: false
+  filter_low_variance: true
+  variance_percentile: 30
+  min_genes_per_sample: 1
+  min_samples_per_gene: 1
+  drop_all_nan_genes: true
+  drop_all_nan_samples: true
+ae:
+  model_type: robust
+  hidden_dim: 64
+  batch_size: 64
+  lr: 0.001
+  use_covariance_loss: true
+  cov_loss_weight: 0.1
+  use_distribution_matching: false
+  mmd_weight: 0.0
+  swd_weight: 0.0
+ot:
+  num_bins: 15
+  reg_start: 0.1
+  reg_end: 0.01
+  sinkhorn_eps: 0.05
+  unbalanced: true
+  reg_m: 1.5
+  normalize_cells: true
+  smooth: true
+node:
+  model_type: node
+  batch_size: 128  # 65 OT trajectories % 64 == 1 causes NaN in diversity_loss var() on 1-sample remainder batch
+  dropout_p: 0.1
+  lr: 0.001
+  use_diversity_loss: true
+  diversity_weight: 0.1
+  use_covariance_loss: false
+  use_mmd_loss: false
+  use_swd_loss: false
+  trapping_enabled: true
+  trapping_weight: 0.1
+  trapping_margin: 0.0
+  method: rk4
+sindy:
+  degree: 1
+  include_interaction: false
+  threshold: 0.05
+  differentiation: SmoothedFiniteDifference
+  optimizer: STLSQ
+  alpha: 0.05
+  feature_standardize: true
+  thresholds_grid: []
+clustering:
+  n_clusters: 8
+  umap_n_neighbors: 15
+  umap_min_dist: 0.1
+  umap_metric: euclidean
+  random_state: 42
+stages:
+  train_models: true
+  run_inference: true
+  evaluate_metrics: true
+  evaluate_theoretical_metrics: true
+  downstream: true
+  clustering: true
+  sindy: true
+  grn: false
+  causal: false
+  visualization: true
+training:
+  ae_pretrain_epochs: 25
+  ae_finetune_epochs: 25
+  node_train_epochs: 60
+  mc_samples: 30
+outputs:
+  save_equations: false
+  save_plots: true
+  save_metrics: true
+  save_diagnostics: false
+  keep_code_snapshot: true
+  enable_tier3_viz: false
+  enable_tier4_viz: false
+name: exp_sim_03_node_random_subsample_50pct_ground_truth
+notes: 'Simulation 50% Subsampling: Unbranched NODE (rk4) evaluating degradation rate of ground-truth ISE under 50% data reduction.'

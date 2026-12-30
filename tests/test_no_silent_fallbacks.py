@@ -621,40 +621,43 @@ def test_generate_m1_m2_figures_require_metric_raises_keyerror():
 
 
 def test_stage_g1_g3_master_json_contracts():
-    flagship_out = REPO_ROOT / "outputs" / "flagship_exp033"
     json_names = [
         "granger_program_precedence_audit.json",
         "collectri_regulatory_prior_audit_v2.json",
         "tf_perturbation_sensitivity_audit_v2.json",
     ]
-    loaded: dict[str, dict] = {}
-    for name in json_names:
-        path = flagship_out / name
-        assert path.exists(), f"Missing Stage G1-G3 audit JSON: {path}"
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["status"] == "NORMAL"
-        assert data["fallback_used"] is False
-        loaded[name] = data
+    for flagship_out in (
+        REPO_ROOT / "v2" / "outputs" / "flagship_exp033",
+        REPO_ROOT / "v1" / "outputs" / "flagship_exp033",
+    ):
+        loaded: dict[str, dict] = {}
+        for name in json_names:
+            path = flagship_out / name
+            assert path.exists(), f"Missing Stage G1-G3 audit JSON: {path}"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            assert data["status"] == "NORMAL"
+            assert data["fallback_used"] is False
+            loaded[name] = data
 
-    collectri = loaded["collectri_regulatory_prior_audit_v2.json"]
-    u1_status_records = [
-        rec
-        for rec in collectri["status_records"]
-        if rec.get("component") == "collectri.Universe1_Top20_Variance"
-    ]
-    assert len(u1_status_records) == 1
-    assert u1_status_records[0]["status"] == "SKIPPED"
-    assert u1_status_records[0]["fallback_used"] is False
-    assert u1_status_records[0]["fallback_reason"] == "ZERO_KNOWN_EDGES_IN_UNIVERSE"
+        collectri = loaded["collectri_regulatory_prior_audit_v2.json"]
+        u1_status_records = [
+            rec
+            for rec in collectri["status_records"]
+            if rec.get("component") == "collectri.Universe1_Top20_Variance"
+        ]
+        assert len(u1_status_records) == 1
+        assert u1_status_records[0]["status"] == "SKIPPED"
+        assert u1_status_records[0]["fallback_used"] is False
+        assert u1_status_records[0]["fallback_reason"] == "ZERO_KNOWN_EDGES_IN_UNIVERSE"
 
-    u1_cov = [
-        row
-        for row in collectri["sec6_1_coverage_audit"]
-        if row.get("universe") == "Universe1_Top20_Variance"
-    ]
-    assert len(u1_cov) == 1
-    assert u1_cov[0]["n_known"] == 0
+        u1_cov = [
+            row
+            for row in collectri["sec6_1_coverage_audit"]
+            if row.get("universe") == "Universe1_Top20_Variance"
+        ]
+        assert len(u1_cov) == 1
+        assert u1_cov[0]["n_known"] == 0
 
-    u1_enr = collectri["sec6_2_to_6_5_enrichment_and_dual_nulls"]["Universe1_Top20_Variance"]
-    assert u1_enr["n_known"] == 0
-    assert u1_enr["status"] == "ZERO_KNOWN_EDGES_IN_UNIVERSE"
+        u1_enr = collectri["sec6_2_to_6_5_enrichment_and_dual_nulls"]["Universe1_Top20_Variance"]
+        assert u1_enr["n_known"] == 0
+        assert u1_enr["status"] == "ZERO_KNOWN_EDGES_IN_UNIVERSE"

@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MANIFEST_PATH = REPO_ROOT / "experiments" / "paper_manifest.yaml"
+DEFAULT_MANIFEST_PATH = REPO_ROOT / "v2" / "paper_manifest.yaml"
 
 VALID_RESOLVE_MODES = ("manifest", "latest")
 
@@ -40,22 +40,27 @@ def _find_latest_run_on_disk(
     require_ckpt: bool = False,
     subdir: str | None = None,
     require_ae_ckpt: bool = False,
+    search_roots: list[Path] | None = None,
 ) -> Path | None:
     """Locate the lexicographically newest valid run directory matching `exp_id`."""
     pat = re.compile(rf"^{re.escape(exp_id)}(?:_\d{{8}}_\d{{6}}.*)?$")
-    candidates = sorted(
-        [d for d in repo_root.iterdir() if d.is_dir() and pat.match(d.name)],
-        key=lambda p: p.name,
-        reverse=True,
-    )
-    for dp in candidates:
-        if _is_valid_run_dir(
-            dp,
-            require_ckpt=require_ckpt,
-            subdir=subdir,
-            require_ae_ckpt=require_ae_ckpt,
-        ):
-            return dp
+    roots = search_roots if search_roots is not None else [repo_root]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        candidates = sorted(
+            [d for d in root.iterdir() if d.is_dir() and pat.match(d.name)],
+            key=lambda p: p.name,
+            reverse=True,
+        )
+        for dp in candidates:
+            if _is_valid_run_dir(
+                dp,
+                require_ckpt=require_ckpt,
+                subdir=subdir,
+                require_ae_ckpt=require_ae_ckpt,
+            ):
+                return dp
     return None
 
 
@@ -264,14 +269,17 @@ class PaperManifest:
             )
 
         # Auto-discover latest matching run on disk.
-        # For keys with suffix like `_legacy_oct11`, fall back to pinned directory if present
-        # when no directory matches the synthetic alias prefix.
+        # Search inside `<manifest_dir>/runs` first (for isolated v1/v2 manifests)
+        # before falling back to repo_root so v1 and v2 manifests never cross-leak.
+        manifest_runs_dir = self.manifest_path.parent / "runs"
+        search_roots = [manifest_runs_dir] if manifest_runs_dir.is_dir() else [self.repo_root]
         found = _find_latest_run_on_disk(
             canonical,
             self.repo_root,
             require_ckpt=require_ckpt,
             subdir=subdir,
             require_ae_ckpt=require_ae_ckpt,
+            search_roots=search_roots,
         )
         if found is not None:
             return found
@@ -419,7 +427,7 @@ def add_manifest_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParse
         type=str,
         default=None,
         help=(
-            "Path to paper_manifest.yaml (default: experiments/paper_manifest.yaml). "
+            "Path to paper_manifest.yaml (default: v2/paper_manifest.yaml). "
             "Clone & edit to run an isolated comparison without touching existing outputs."
         ),
     )

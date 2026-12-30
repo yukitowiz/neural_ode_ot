@@ -27,7 +27,7 @@ from scripts.run_flagship_exp033_biological_suite import (
     compute_module_coherence_permutation,
 )
 
-OUT_DIR = REPO_ROOT / "outputs" / "flagship_exp033"
+OUT_DIR = REPO_ROOT / "v2" / "outputs" / "flagship_exp033"
 OPT_DIR = OUT_DIR / "options"
 
 
@@ -157,7 +157,8 @@ def test_flagship_outputs_exist_and_valid():
     assert p1["top200_gene_cov_corr"].between(-1.0, 1.0).all()
 
     p2_fdr = pd.read_csv(OUT_DIR / "pillar2_cluster_celltype_fdr.csv", index_col=0)
-    assert p2_fdr.shape == (14, 13)
+    n_leiden = len(p2_fdr)
+    assert n_leiden >= 14 and p2_fdr.shape == (n_leiden, 13)
     assert (p2_fdr.values >= 0.0).all() and (p2_fdr.values <= 1.0).all()
 
     p3_peaks = pd.read_csv(OUT_DIR / "pillar3_disease_peaks.csv")
@@ -172,7 +173,7 @@ def test_flagship_outputs_exist_and_valid():
     assert opt3["traj_perm_p"].between(0.0, 1.0).all()
 
     m7 = pd.read_csv(OUT_DIR / "leiden_sindy_go_summary.csv")
-    assert len(m7) == 14
+    assert len(m7) == n_leiden
     assert m7["size"].sum() == 11735
     assert m7["traj_pc1_var_ratio"].between(0.0, 1.0).all()
 
@@ -213,21 +214,22 @@ def test_gap_closure_outputs_exist_nonempty_and_finite():
 
     # G2 checks
     g2_json = json.loads((OUT_DIR / "gap_closure_multimetric_clustermap.json").read_text())
-    assert g2_json["total_genes"] == 140
+    g3_json = json.loads((OUT_DIR / "gap_closure_go_enrichment.json").read_text())
+    n_leiden = int(g3_json["n_clusters"])
+    assert n_leiden >= 14
+    assert g2_json["total_genes"] == 10 * n_leiden
     assert len(g2_json["cophenetic_correlations"]) == 4
     assert all(np.isfinite(v) and 0.0 < v <= 1.0 for v in g2_json["cophenetic_correlations"].values())
     assert len(g2_json["pairwise_2clade_ari"]) == 6
     assert np.isfinite(g2_json["mean_pairwise_ari"])
     g2_csv = pd.read_csv(OUT_DIR / "gap_closure_stratified_140genes.csv")
-    assert len(g2_csv) == 140
+    assert len(g2_csv) == 10 * n_leiden
     assert (g2_csv.groupby("leiden_cluster").size() == 10).all()
 
     # G3 checks
-    g3_json = json.loads((OUT_DIR / "gap_closure_go_enrichment.json").read_text())
-    assert g3_json["n_clusters"] == 14
     assert len(g3_json["grn_overall_top15_go_bp"]) == 15
     g3_csv = pd.read_csv(OUT_DIR / "gap_closure_go_enrichment.csv")
-    assert (g3_csv["Cluster"] >= 0).sum() == 70  # 14 clusters x top 5 GO_BP terms
+    assert (g3_csv["Cluster"] >= 0).sum() == 5 * n_leiden  # K clusters x top 5 GO_BP terms
     assert (g3_csv["Cluster"] == -1).sum() == 15  # top 15 GRN overall GO_BP terms
     assert np.isfinite(g3_csv[["P_Value", "Adjusted_P_Value", "Combined_Score"]].to_numpy()).all()
 

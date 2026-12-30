@@ -76,6 +76,199 @@ class ConditionedAutoencoder(nn.Module):
         return self.decoder(torch.cat([z, condition], dim=-1))
 
 
+class ConditionedResidualBiasAutoencoder(nn.Module):
+    """R6a: ConditionedAutoencoder with learnable per-region output bias skip decoupling static regional offsets."""
+
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, hidden_dim),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, input_dim),
+        )
+        self.region_bias = nn.Linear(condition_dim, input_dim, bias=False)
+        nn.init.zeros_(self.region_bias.weight)
+
+    def encode(self, x: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        x_centered = x - self.region_bias(condition)
+        return self.encoder(torch.cat([x_centered, condition], dim=-1))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        return self.decoder(torch.cat([z, condition], dim=-1)) + self.region_bias(condition)
+
+
+class ConditionedAffineAutoencoder(nn.Module):
+    """R6b: ConditionedAutoencoder with learnable per-region affine (bounded scale + bias) head."""
+
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, hidden_dim),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, input_dim),
+        )
+        self.region_bias = nn.Linear(condition_dim, input_dim, bias=False)
+        self.region_log_scale = nn.Linear(condition_dim, input_dim, bias=False)
+        nn.init.zeros_(self.region_bias.weight)
+        nn.init.zeros_(self.region_log_scale.weight)
+
+    def encode(self, x: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        bias = self.region_bias(condition)
+        inv_scale = torch.exp(-self.region_log_scale(condition).clamp(-0.5, 0.5))
+        x_norm = (x - bias) * inv_scale
+        return self.encoder(torch.cat([x_norm, condition], dim=-1))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        bias = self.region_bias(condition)
+        scale = torch.exp(self.region_log_scale(condition).clamp(-0.5, 0.5))
+        return self.decoder(torch.cat([z, condition], dim=-1)) * scale + bias
+
+
+class ConditionedFiLMAffineAutoencoder(nn.Module):
+    """R6c: Pre-GELU regional FiLM modulation on LayerNorm(256) + learnable per-region output affine skip."""
+
+    def __init__(self, input_dim: int, condition_dim: int, hidden_dim: int = 64):
+        super().__init__()
+        self.enc_fc1 = nn.Linear(input_dim + condition_dim, 256)
+        self.enc_ln = nn.LayerNorm(256)
+        self.enc_film_gamma = nn.Linear(condition_dim, 256, bias=False)
+        self.enc_film_beta = nn.Linear(condition_dim, 256, bias=False)
+        self.enc_fc2 = nn.Linear(256, hidden_dim)
+
+        self.dec_fc1 = nn.Linear(hidden_dim + condition_dim, 256)
+        self.dec_ln = nn.LayerNorm(256)
+        self.dec_film_gamma = nn.Linear(condition_dim, 256, bias=False)
+        self.dec_film_beta = nn.Linear(condition_dim, 256, bias=False)
+        self.dec_fc2 = nn.Linear(256, input_dim)
+
+        self.region_bias = nn.Linear(condition_dim, input_dim, bias=False)
+        self.region_log_scale = nn.Linear(condition_dim, input_dim, bias=False)
+        for layer in (
+            self.enc_film_gamma,
+            self.enc_film_beta,
+            self.dec_film_gamma,
+            self.dec_film_beta,
+            self.region_bias,
+            self.region_log_scale,
+        ):
+            nn.init.zeros_(layer.weight)
+
+    def encode(self, x: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        bias = self.region_bias(condition)
+        inv_scale = torch.exp(-self.region_log_scale(condition).clamp(-0.5, 0.5))
+        x_norm = (x - bias) * inv_scale
+        h = self.enc_ln(self.enc_fc1(torch.cat([x_norm, condition], dim=-1)))
+        h = h * (1.0 + self.enc_film_gamma(condition)) + self.enc_film_beta(condition)
+        return self.enc_fc2(F.gelu(h))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        h = self.dec_ln(self.dec_fc1(torch.cat([z, condition], dim=-1)))
+        h = h * (1.0 + self.dec_film_gamma(condition)) + self.dec_film_beta(condition)
+        out = self.dec_fc2(F.gelu(h))
+        bias = self.region_bias(condition)
+        scale = torch.exp(self.region_log_scale(condition).clamp(-0.5, 0.5))
+        return out * scale + bias
+
+
+class ConditionedEmpiricalRevINAutoencoder(nn.Module):
+    """
+    Empirical Region-Conditioned Reversible Normalization (Region-RevIN) Autoencoder.
+
+    Decouples static anatomical region location (mu_r) and optional scale (sigma_r), initialized
+    strictly from training-set per-region statistics (zero holdout leakage) and persisted as
+    state_dict buffers for exact zero-shot regional & unseen-donor rollout.
+    """
+
+    def __init__(
+        self,
+        input_dim: int,
+        condition_dim: int,
+        hidden_dim: int = 64,
+        use_scale: bool = True,
+        learnable_residual: bool = False,
+    ):
+        super().__init__()
+        self.use_scale = bool(use_scale)
+        self.learnable_residual = bool(learnable_residual)
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, hidden_dim),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(hidden_dim + condition_dim, 256),
+            nn.LayerNorm(256),
+            nn.GELU(),
+            nn.Linear(256, input_dim),
+        )
+        self.register_buffer("region_mean", torch.zeros(condition_dim, input_dim))
+        self.register_buffer("region_scale", torch.ones(condition_dim, input_dim))
+        if self.learnable_residual:
+            self.res_bias = nn.Linear(condition_dim, input_dim, bias=False)
+            self.res_log_scale = nn.Linear(condition_dim, input_dim, bias=False)
+            nn.init.zeros_(self.res_bias.weight)
+            nn.init.zeros_(self.res_log_scale.weight)
+
+    @torch.no_grad()
+    def fit_region_stats(self, x_train: torch.Tensor, conditions: torch.Tensor) -> None:
+        """Compute empirical per-region mean & clamped SD strictly on training samples."""
+        x_cpu = x_train.detach().float()
+        c_cpu = conditions.detach().float()
+        glob_mean = x_cpu.mean(dim=0)
+        glob_std = x_cpu.std(dim=0, unbiased=False).clamp(min=0.25, max=2.5)
+        n_cond = c_cpu.shape[1]
+        means = []
+        scales = []
+        for r in range(n_cond):
+            mask = c_cpu[:, r] > 0.5
+            if int(mask.sum().item()) >= 2:
+                means.append(x_cpu[mask].mean(dim=0))
+                if self.use_scale:
+                    scales.append(x_cpu[mask].std(dim=0, unbiased=False).clamp(min=0.25, max=2.5))
+                else:
+                    scales.append(torch.ones_like(glob_std))
+            else:
+                means.append(glob_mean)
+                scales.append(glob_std if self.use_scale else torch.ones_like(glob_std))
+        self.region_mean.copy_(torch.stack(means, dim=0).to(self.region_mean.device))
+        self.region_scale.copy_(torch.stack(scales, dim=0).to(self.region_scale.device))
+
+    def _effective_stats(self, condition: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        c_sum = condition.sum(dim=-1, keepdim=True)
+        c_norm = torch.where(c_sum > 1e-6, condition / c_sum.clamp(min=1e-6), condition)
+        mean = c_norm @ self.region_mean
+        scale = (c_norm @ self.region_scale).clamp(min=0.25)
+        if self.learnable_residual:
+            mean = mean + self.res_bias(c_norm)
+            if self.use_scale:
+                scale = scale * torch.exp(self.res_log_scale(c_norm).clamp(-0.5, 0.5))
+        return mean, scale
+
+    def encode(self, x: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        mean, scale = self._effective_stats(condition)
+        x_norm = (x - mean) / scale
+        return self.encoder(torch.cat([x_norm, condition], dim=-1))
+
+    def decode(self, z: torch.Tensor, condition: torch.Tensor) -> torch.Tensor:
+        mean, scale = self._effective_stats(condition)
+        return self.decoder(torch.cat([z, condition], dim=-1)) * scale + mean
+
+
 class VariationalAutoencoder(nn.Module):
     def __init__(self, input_dim: int, hidden_dim: int = 64, latent_dim: int = 32):
         super().__init__()
@@ -684,6 +877,27 @@ def train_autoencoder(
                 cfg.hidden_dim,
                 ffn_multiplier=getattr(cfg, "ffn_multiplier", 4),
             )
+        elif cfg.model_type == "region_bias":
+            model = ConditionedResidualBiasAutoencoder(
+                input_dim, conditions.shape[1], cfg.hidden_dim
+            )
+        elif cfg.model_type == "region_affine":
+            model = ConditionedAffineAutoencoder(
+                input_dim, conditions.shape[1], cfg.hidden_dim
+            )
+        elif cfg.model_type == "region_film_affine":
+            model = ConditionedFiLMAffineAutoencoder(
+                input_dim, conditions.shape[1], cfg.hidden_dim
+            )
+        elif cfg.model_type in ("region_revin_mean", "region_revin_affine", "region_revin_tunable"):
+            model = ConditionedEmpiricalRevINAutoencoder(
+                input_dim,
+                conditions.shape[1],
+                cfg.hidden_dim,
+                use_scale=(cfg.model_type != "region_revin_mean"),
+                learnable_residual=(cfg.model_type == "region_revin_tunable"),
+            )
+            model.fit_region_stats(x_train, conditions)
         else:
             model = ConditionedAutoencoder(
                 input_dim, conditions.shape[1], cfg.hidden_dim
@@ -726,6 +940,26 @@ def train_autoencoder(
 
     batch_size = getattr(cfg, "batch_size", 64)
 
+    def _build_ae_loader(dataset: TensorDataset, cond_tensor: torch.Tensor | None) -> DataLoader:
+        if (
+            getattr(cfg, "region_balanced_sampling", False)
+            and cfg.use_condition
+            and cond_tensor is not None
+            and cond_tensor.ndim == 2
+            and cond_tensor.shape[1] > 1
+        ):
+            reg_ids = cond_tensor.argmax(dim=1).cpu().numpy()
+            counts = np.bincount(reg_ids, minlength=cond_tensor.shape[1]).astype(np.float64)
+            inv_w = np.where(counts > 0, 1.0 / np.maximum(counts, 1.0), 0.0)
+            sample_w = torch.as_tensor(inv_w[reg_ids], dtype=torch.double)
+            sampler = torch.utils.data.WeightedRandomSampler(
+                weights=sample_w,
+                num_samples=len(dataset),
+                replacement=True,
+            )
+            return DataLoader(dataset, batch_size=batch_size, sampler=sampler)
+        return DataLoader(dataset, batch_size=batch_size, shuffle=True)
+
     # 1. Pre-training (Legacy support)
     if x_all is not None and t_all is not None and cfg.ae_pretrain_epochs > 0:
         opt_pre = optim.Adam(model.parameters(), lr=cfg.lr)
@@ -735,7 +969,7 @@ def train_autoencoder(
             dataset_pre = TensorDataset(x_all, t_all_2d, conditions)
         else:
             dataset_pre = TensorDataset(x_all, t_all_2d)
-        loader_pre = DataLoader(dataset_pre, batch_size=batch_size, shuffle=True)
+        loader_pre = _build_ae_loader(dataset_pre, conditions)
         for _ in tqdm(range(cfg.ae_pretrain_epochs), desc="Autoencoder Pre-training"):
             epoch_losses = []
             for batch in loader_pre:
@@ -788,7 +1022,7 @@ def train_autoencoder(
         dataset_ft = TensorDataset(x_train, t_train_2d, conditions)
     else:
         dataset_ft = TensorDataset(x_train, t_train_2d)
-    loader_ft = DataLoader(dataset_ft, batch_size=batch_size, shuffle=True)
+    loader_ft = _build_ae_loader(dataset_ft, conditions)
 
     for _ in tqdm(range(n_epochs), desc="Autoencoder Fine-tuning"):
         epoch_recon = []

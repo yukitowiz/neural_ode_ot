@@ -90,6 +90,10 @@ from pipeline.core.models import (
     ConditionedTimeAwareAutoencoder,
     ConditionedTimeAwareMLPAutoencoder,
     ConditionedAutoencoder,
+    ConditionedResidualBiasAutoencoder,
+    ConditionedAffineAutoencoder,
+    ConditionedFiLMAffineAutoencoder,
+    ConditionedEmpiricalRevINAutoencoder,
     VectorFieldNet,
     ConditionedVectorFieldNet,
     PHOENIX_ODEFunc,
@@ -1321,6 +1325,30 @@ class NeuralODEPipeline:
                             conditions_train.shape[1],
                             self.cfg.ae.hidden_dim,
                             ffn_multiplier=getattr(self.cfg.ae, "ffn_multiplier", 4),
+                        )
+                    elif self.cfg.ae.model_type == "region_bias":
+                        ae_model = ConditionedResidualBiasAutoencoder(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                    elif self.cfg.ae.model_type == "region_affine":
+                        ae_model = ConditionedAffineAutoencoder(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                    elif self.cfg.ae.model_type == "region_film_affine":
+                        ae_model = ConditionedFiLMAffineAutoencoder(
+                            input_dim, conditions_train.shape[1], self.cfg.ae.hidden_dim
+                        )
+                    elif self.cfg.ae.model_type in (
+                        "region_revin_mean",
+                        "region_revin_affine",
+                        "region_revin_tunable",
+                    ):
+                        ae_model = ConditionedEmpiricalRevINAutoencoder(
+                            input_dim,
+                            conditions_train.shape[1],
+                            self.cfg.ae.hidden_dim,
+                            use_scale=(self.cfg.ae.model_type != "region_revin_mean"),
+                            learnable_residual=(self.cfg.ae.model_type == "region_revin_tunable"),
                         )
                     else:
                         ae_model = ConditionedAutoencoder(
